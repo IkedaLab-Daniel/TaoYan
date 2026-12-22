@@ -1,13 +1,15 @@
-"""Recon without AI: every check once, in a fixed order."""
+"""Recon without AI: every check once in a fixed order, then a few linked pages."""
 from __future__ import annotations
 
 from collections.abc import Callable
+from urllib.parse import urlsplit
 
 from taoyan.scope.models import Check, Reason
-from taoyan.tools.results import CheckResult
+from taoyan.tools.results import CheckResult, UrlData
 from taoyan.tools.run import Core, Run
 
 FIXED_ORDER = (Check.dns_lookup, Check.url_recon, Check.osint_recon, Check.subdomain_enum)
+MAX_PAGES = 5
 _ENDS_RUN = frozenset({Reason.stop_file, Reason.not_active, Reason.audit_failed, Reason.internal_error})
 
 
@@ -16,8 +18,15 @@ def ends_run(result: CheckResult) -> bool:
     return result.reason in _ENDS_RUN
 
 
+def unvisited(run: Run) -> list[str]:
+    """The linked pages that this run has not opened yet, those with the shortest paths first."""
+    visited = {urlsplit(p.url).path for r in run.results if isinstance(r.data, UrlData) for p in r.data.pages}
+    return sorted(run.known_paths - visited, key=lambda p: (p.count("/"), len(p), p))
+
+
 def run_fixed(core: Core, run: Run, on_result: Callable[[CheckResult], None]) -> bool:
-    """Run the checks that apply and are not done yet, within the limits. False if the run was stopped."""
+    """Run the checks that apply and are not done yet, and open up to five linked pages, within the
+    limits. False if the run was stopped."""
     done = {r.check for r in run.results}
     for check in FIXED_ORDER:
         if check not in done and run.applies(check) and run.budget.has_check():
@@ -25,4 +34,14 @@ def run_fixed(core: Core, run: Run, on_result: Callable[[CheckResult], None]) ->
             on_result(result)
             if ends_run(result):
                 return False
+    tried: set[str] = set()
+    while len(tried) < MAX_PAGES and run.budget.has_check() and run.budget.has_request():
+        path = next((p for p in unvisited(run) if p not in tried), None)
+        if path is None:
+            break
+        tried.add(path)
+        result = core.run_check(run, Check.url_recon, {"path": path})
+        on_result(result)
+        if ends_run(result):
+            return False
     return True

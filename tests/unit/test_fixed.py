@@ -7,6 +7,7 @@ from taoyan.agents.fixed import FIXED_ORDER, run_fixed
 from taoyan.scope.models import Check, Reason
 from taoyan.tools.results import ToolOutcome
 from taoyan.tools.run import open_core
+from web_server import Page, redirect
 
 HOST = "a.example.com"
 
@@ -90,3 +91,76 @@ def test_lab_machine_gets_only_the_check_that_applies(core):
     core.add_local_target("localhost")
     assert run_fixed(core, core.start_run("localhost:8000", "none"), lambda r: None) is True
     assert core.used == [Check.url_recon]
+
+
+# --- linked pages ---
+
+HTML = [("Content-Type", "text/html")]
+
+
+@pytest.fixture
+def shop(tmp_path, clock, resolver, lab_server):
+    """A real app: shop(run) gives the paths that the fixed order opened."""
+    app = lab_server()
+    with open_core(tmp_path, create=True, clock=clock, resolver=resolver) as core:
+        core.add_local_target("localhost")
+
+        def go():
+            go.run = core.start_run(f"localhost:{app.port}", "none")
+            go.complete = run_fixed(core, go.run, lambda r: None)
+            return [path for _, _, path, _ in app.seen if not path.endswith((".txt", ".xml"))]
+        go.pages, go.core, go.root = app.pages, core, tmp_path
+        yield go
+
+
+def links(*paths):
+    return Page(200, "".join(f'<a href="{p}">x</a>' for p in paths), HTML)
+
+
+def test_a_form_two_links_away_is_found(shop):
+    shop.pages.update({"/": links("/products.php?id=1", "/contact.php"), "/products.php": links("/hidden/feedback.php"),
+                       "/hidden/feedback.php": Page(200, "<form method=post><input name=msg></form>", HTML)})
+    assert shop() == ["/", "/contact.php", "/products.php", "/hidden/feedback.php"] and shop.complete
+    assert [f.line() for r in shop.run.results for p in r.data.pages for f in p.forms] == [
+        "POST to /hidden/feedback.php: msg (text)"]
+
+
+def test_at_most_five_linked_pages_shortest_first(shop):
+    shop.pages["/"] = links("/a/b/c", "/long-name", "/a/b", *(f"/{c}" for c in "gfedc"))
+    assert shop() == ["/", "/c", "/d", "/e", "/f", "/g"]
+
+
+def test_linked_pages_stay_within_the_requests(shop):
+    shop.pages["/"] = links(*(f"/{c}" for c in "abcdef"))
+    for c in "abcdef":
+        shop.pages[f"/{c}"] = redirect(f"/{c}/1")
+        shop.pages.update({f"/{c}/{i}": redirect(f"/{c}/{i + 1}") for i in range(1, 9)})
+    assert len(shop()) == 20 - 3 and shop.complete and "20 requests" in shop.run.budget.reached()
+
+
+def test_stop_file_between_linked_pages(shop):
+    shop.pages["/"] = links("/a", "/b")
+    check = shop.core.run_check
+
+    def stop_after_a(run, name, params=None):
+        result = check(run, name, params)
+        if params:
+            (shop.root / "var" / "STOP").touch()
+        return result
+    shop.core.run_check = stop_after_a
+    assert shop() == ["/", "/a"] and shop.complete is False
+
+
+def test_a_page_that_gives_nothing_is_not_tried_again(shop):
+    shop.pages["/"] = links("/a", "/b")
+    real = shop.core._tools[Check.url_recon]
+    tried = []
+
+    def tool(run, params):
+        if params:
+            tried.append(params["path"])
+            raise RuntimeError
+        return real(run, params)
+    shop.core._tools[Check.url_recon] = tool
+    shop()
+    assert tried == ["/a", "/b"]

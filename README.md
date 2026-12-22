@@ -43,7 +43,7 @@ taoyan recon localhost:8000
 | Command | What it does |
 |---|---|
 | `taoyan recon my-site.example.com` | Recon, planned by Groq |
-| `taoyan recon my-site.example.com --no-ai` | The same checks in a fixed order, without a model |
+| `taoyan recon my-site.example.com --no-ai` | The same checks in a fixed order and up to five linked pages, without a model |
 | `taoyan check my-site.example.com` | Says whether TaoYan may contact it, without contacting it |
 | `taoyan target list` | Every entry, including expired and removed ones |
 | `taoyan target remove my-site.example.com` | Withdraws the permission |
@@ -68,9 +68,9 @@ Recon makes at most 20 requests per run to the site, one per second, all of them
 signing in. Every request is checked against your entries first and recorded in `var/audit.jsonl`. Other
 hostnames it finds, and redirects to them, are listed but never contacted.
 
-It shows what an app answers to any visitor: status, titles, headers, cookies and redirects of the pages it
-opens. With Groq it also opens pages that the site links to; with `--no-ai` only the home page. It does not
-scan for open ports, detect versions or test for vulnerabilities, and it does not list links or forms yet.
+It shows what an app answers to any visitor: status, titles, headers, cookies, redirects and forms of the
+home page and of some pages that the site links to. The other links are listed. It does not guess pages that
+nothing links to, run JavaScript, send forms, scan for open ports, detect versions or test for vulnerabilities.
 
 A run of a local machine stays on that machine and port, and a public site can never lead TaoYan to a local
 machine, even a registered one. The certificate of a local machine is not checked, because lab apps sign their

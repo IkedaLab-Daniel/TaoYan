@@ -99,7 +99,7 @@ def test_invalid_choice_told_once(xun, bad):
 def test_second_invalid_choice_uses_fixed_order(xun):
     model = Script(step("page", "/secret"))
     out = xun(model)
-    assert checks(xun) == ["dns_lookup", "url_recon", "osint_recon", "subdomain_enum"]
+    assert checks(xun) == ["dns_lookup", "url_recon", "osint_recon", "subdomain_enum", "url_recon", "url_recon"]
     assert len(model.planned) == 2 and "fixed order" in out.note and out.summary == SUMMARY
 
 
@@ -111,7 +111,7 @@ def test_a_finished_check_is_not_offered_again(xun):
 def test_model_failure_uses_fixed_order(xun):
     model = Script(ModelUnavailable("Groq could not be reached"), summary=ModelUnavailable("unused"))
     out = xun(model)
-    assert checks(xun) == ["dns_lookup", "url_recon", "osint_recon", "subdomain_enum"]
+    assert checks(xun) == ["dns_lookup", "url_recon", "osint_recon", "subdomain_enum", "url_recon", "url_recon"]
     assert "Groq could not be reached" in out.note and out.summary is None and out.complete
     assert len(model.asked) == 1        # not asked again for a summary
 
@@ -227,3 +227,8 @@ def test_lab_app(tmp_path, clock, resolver, lab_server):
     [(_, _, user, _)] = model.planned       # nothing was left to choose after the only linked page
     assert user.count("\n- ") == 2 and "- page /about" in user and "- finish" in user
     assert f"localhost:{app.port}" in user and "not on the internet" in user
+
+
+def test_fixed_order_does_not_open_a_page_again(xun):
+    xun(Script(step("page", "/about"), ModelUnavailable("Groq could not be reached")))
+    assert [path for _, _, path, _ in xun.web.seen][-2:] == ["/about", "/news"]

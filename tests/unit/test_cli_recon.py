@@ -321,11 +321,10 @@ def test_old_redirecting_port_says_that_the_certificate_is_unchecked(lab, lab_se
 
 
 def test_forms_and_links_are_shown(cli):
-    cli.web.pages["/"] = Page(200, '<a href="/b">x</a><a href="/a">x</a><a href="/robots.txt">x</a><form method=post action=/save?x=1><input name="[red]m"></form>', HTML)
+    cli.web.pages["/"] = Page(200, "".join(f'<a href="/{c}">x</a>' for c in "gfedcba") + '<a href="/robots.txt">x</a><form method=post action=/save?x=1><input name="[red]m"></form>', HTML)
     out = cli("recon", HOST, "--no-ai").output
     assert "form: POST to /save: [red]m (text)" in out
-    [line] = [x for x in out.splitlines() if "not opened" in x]
-    assert "robots.txt" not in line
+    assert "Linked pages that were not opened: /g, /f\n" in out
 
 
 def test_a_run_saved_before_forms_can_be_shown(cli):

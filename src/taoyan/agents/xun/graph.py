@@ -10,17 +10,16 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from typing import Protocol
-from urllib.parse import urlsplit
 
 from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel
 
-from taoyan.agents.fixed import ends_run, run_fixed
+from taoyan.agents.fixed import ends_run, run_fixed, unvisited
 from taoyan.agents.xun.prompts import plan_prompt, summary_prompt
 from taoyan.agents.xun.state import NextStep, XunOutcome, XunState
 from taoyan.llm.provider import InvalidAnswer, ModelUnavailable
 from taoyan.scope.models import Check
-from taoyan.tools.results import CheckResult, Summary, UrlData
+from taoyan.tools.results import CheckResult, Summary
 from taoyan.tools.run import Core, Run
 
 MAX_PATHS_OFFERED = 10
@@ -39,10 +38,7 @@ def offered(run: Run) -> list[NextStep]:
     """Every step that makes sense and is within the limits now, without `finish`. Can be empty."""
     if not run.budget.has_check():
         return []
-    visited = {urlsplit(p.url).path for r in run.results if isinstance(r.data, UrlData) for p in r.data.pages}
-    paths = sorted(run.known_paths - visited, key=lambda p: (p.count("/"), len(p), p))[:MAX_PATHS_OFFERED]
-    if not run.budget.has_request():
-        paths = []
+    paths = unvisited(run)[:MAX_PATHS_OFFERED] if run.budget.has_request() else []
     done = {r.check for r in run.results}
     return ([NextStep(action="page", path=p) for p in paths]
             + [NextStep(action=check.value) for check in _ONCE if check not in done and run.applies(check)])
