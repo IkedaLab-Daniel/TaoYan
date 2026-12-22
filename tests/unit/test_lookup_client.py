@@ -83,7 +83,7 @@ def test_crtsh_may_not_redirect(lookup):
 
 
 @pytest.mark.parametrize("page, text", [
-    (Page(404, "{}"), "no record"), (Page(429, "{}"), "busy"), (Page(500, "{}"), "error"),
+    (Page(404, "{}"), "error"), (Page(429, "{}"), "busy"), (Page(500, "{}"), "error"),
     (Page(200, "<html>"), "not valid"), (Page(200, ""), "not valid"), (Page(200, "[" * 200_000), "not valid"),
     (Page(200, b"\xff\xfe\x00"), "not valid"), (Page(200, b" " * 5_000_001), "too large"),
 ])
@@ -117,3 +117,10 @@ def test_no_lookup_without_a_record(lookup, monkeypatch):
     with pytest.raises(LookupUnavailable):
         lookup.get(CRT)
     assert lookup.web.connected == []
+
+
+def test_only_rdap_uses_404_for_no_record(lookup):
+    """crt.sh answers 404 when it is overloaded, and an empty list when it knows no names."""
+    lookup.web.default = Page(404, "{}")
+    with pytest.raises(LookupUnavailable, match="no record"):
+        lookup.get(RDAP)

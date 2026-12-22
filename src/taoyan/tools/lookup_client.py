@@ -42,7 +42,7 @@ class LookupClient:
         for _ in range(_MAX_REDIRECTS[start.netloc] + 1):
             answer = self._get(run_id, url)
             if answer.status not in REDIRECTS:
-                return _json(answer)
+                return _json(answer, start.netloc)
             location = next((v for k, v in answer.headers if k == "location"), "")
             try:
                 url = urljoin(url, location)
@@ -70,8 +70,8 @@ class LookupClient:
             raise LookupUnavailable(str(e)) from None
 
 
-def _json(answer: Answer) -> object:
-    if answer.status == 404:
+def _json(answer: Answer, service: str) -> object:
+    if answer.status == 404 and service == "rdap.org":      # crt.sh answers 404 when it is overloaded
         raise LookupUnavailable("the service has no record")
     if answer.status == 429:
         raise LookupUnavailable("the service is busy; try again later")
