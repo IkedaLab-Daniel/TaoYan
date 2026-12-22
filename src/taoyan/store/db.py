@@ -97,7 +97,7 @@ def _text(at: datetime) -> str:
 
 
 def _time(text: str | None) -> datetime | None:
-    return None if text is None else datetime.fromisoformat(text)
+    return datetime.fromisoformat(text) if text else None
 
 
 def _target(row: tuple) -> Target:
@@ -150,11 +150,12 @@ class Store:
 
     # --- targets ---
 
-    def add_target(self, hostname: str, statement: str, valid_from: datetime, valid_until: datetime,
+    def add_target(self, hostname: str, statement: str, valid_from: datetime, valid_until: datetime | None,
                    created_at: datetime) -> Target:
+        """An entry without an end date has an empty text there."""
         done = self._write(
             "INSERT INTO targets (hostname, statement, valid_from, valid_until, created_at) VALUES (?, ?, ?, ?, ?)",
-            (hostname, statement, _text(valid_from), _text(valid_until), _text(created_at)))
+            (hostname, statement, _text(valid_from), _text(valid_until) if valid_until else "", _text(created_at)))
         return Target(done.lastrowid, hostname, statement, valid_from, valid_until, created_at, None)
 
     def revoke_target(self, target_id: int, at: datetime) -> None:

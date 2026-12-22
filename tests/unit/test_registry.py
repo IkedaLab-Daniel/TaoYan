@@ -91,3 +91,35 @@ def test_remove_after_renewal_leaves_nothing_current(reg, clock):
     reg.add("a.example.com", "renewed", clock.now.date())
     reg.remove("a.example.com")
     assert reg.find("a.example.com") is None
+
+
+# --- machines of the owner's own ---
+
+@pytest.mark.parametrize("raw, name", [("localhost", "localhost"), ("127.0.0.1", "localhost"), ("192.168.64.5", "192.168.64.5")])
+def test_add_lab_machine(reg, raw, name):
+    added = reg.add_local(raw)
+    assert (added.hostname, added.statement, added.valid_from, added.valid_until) == (name, "", NOW, None)
+    assert reg.find(name) == added and reg.all() == [added]
+
+
+def test_lab_machine_is_added_once(reg, clock):
+    reg.add_local("localhost")
+    clock.now = NOW + timedelta(days=1000)
+    with pytest.raises(RegistryError, match="already registered"):
+        reg.add_local("::1")
+    assert reg.remove("127.0.0.1").hostname == "localhost"
+    assert reg.find("localhost") is None
+    assert reg.add_local("localhost").active(clock.now)
+
+
+@pytest.mark.parametrize("raw", ["a.example.com", "8.8.8.8", "169.254.169.254", "localhost:8000", "myvm", ""])
+def test_the_short_way_is_only_for_lab_machines(reg, raw):
+    with pytest.raises((RegistryError, HostnameError)):
+        reg.add_local(raw)
+    assert reg.all() == []
+
+
+@pytest.mark.parametrize("raw", ["localhost", "127.0.0.1", "192.168.64.5"])
+def test_the_public_way_is_not_for_lab_machines(reg, raw):
+    with pytest.raises(HostnameError):
+        reg.add(raw, "mine", DAY_30)

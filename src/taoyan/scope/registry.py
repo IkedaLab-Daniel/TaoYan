@@ -1,4 +1,5 @@
-"""The owner's written authorizations: one exact hostname each, for at most 90 days."""
+"""The owner's authorizations. A public site needs a written statement and ends within 90 days. A machine
+of the owner's own needs neither, and covers every port."""
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -6,6 +7,7 @@ from datetime import date, datetime, time, timedelta
 
 from taoyan.scope.hostname import parse_hostname
 from taoyan.scope.models import Target
+from taoyan.scope.site import is_local, parse_target
 from taoyan.store.db import Store
 
 MAX_DAYS = 90
@@ -33,7 +35,7 @@ class Registry:
         if valid_until > now.date() + timedelta(days=MAX_DAYS):
             raise RegistryError(f"the end date is more than {MAX_DAYS} days away")
         existing = self.find(name)
-        if existing is not None and now < existing.valid_until:
+        if existing is not None and existing.valid_until is not None and now < existing.valid_until:
             raise RegistryError("already registered; remove it first to change it")
         return name, text, datetime.combine(valid_until + timedelta(days=1), time.min, tzinfo=now.tzinfo)
 
@@ -43,9 +45,24 @@ class Registry:
         now = self._clock()
         return self._store.add_target(name, text, now, ends, now)
 
+    def check_new_local(self, name: str) -> str:
+        """The one spelling of the name of the owner's own machine, or an error."""
+        name = parse_target(name)
+        if not is_local(name):
+            raise RegistryError("a public site needs a statement and an end date")
+        if self.find(name) is not None:
+            raise RegistryError("already registered")
+        return name
+
+    def add_local(self, name: str) -> Target:
+        """Authorize a machine of the owner's own, on every port, until it is removed."""
+        name = self.check_new_local(name)
+        now = self._clock()
+        return self._store.add_target(name, "", now, None, now)
+
     def remove(self, hostname: str) -> Target:
         """Revoke every open entry for `hostname`, so that no older one becomes current again."""
-        name = parse_hostname(hostname)
+        name = parse_target(hostname)
         now = self._clock()
         newest = self.find(name)
         if newest is None:
