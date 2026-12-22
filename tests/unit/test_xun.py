@@ -6,7 +6,8 @@ from fakes import NOW
 from taoyan.agents.xun.graph import run_xun
 from taoyan.agents.xun.state import NextStep
 from taoyan.llm.provider import InvalidAnswer, ModelUnavailable
-from taoyan.tools.results import Summary, SummaryPoint
+from taoyan.scope.models import Check
+from taoyan.tools.results import Summary, SummaryPoint, ToolOutcome
 from taoyan.tools.run import open_core
 from web_server import Page, redirect
 
@@ -198,9 +199,16 @@ def test_checks_used_up_still_gives_a_summary(xun):
 
 
 def test_time_used_up_still_gives_a_summary(xun, clock):
+    xun.core._tools[Check.osint_recon] = lambda run, params: clock.sleep(400) or ToolOutcome("ok", "")
+    out = xun(Script(step("osint_recon"), step("subdomain_enum")))
+    assert checks(xun) == ["dns_lookup", "url_recon", "osint_recon"]
+    assert (out.complete, out.summary) == (True, SUMMARY) and "5 minutes" in out.note
+
+
+def test_a_slow_model_uses_no_time_of_the_run(xun, clock):
     class Slow(Script):
         def ask(self, *a):
             clock.sleep(400)
             return super().ask(*a)
-    out = xun(Slow(step("osint_recon")))
-    assert (out.complete, out.summary) == (True, SUMMARY) and "5 minutes" in out.note
+    out = xun(Slow(step("osint_recon"), step("subdomain_enum"), step("finish")))
+    assert checks(xun) == ["dns_lookup", "url_recon", "osint_recon", "subdomain_enum"] and out.note is None

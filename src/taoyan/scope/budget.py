@@ -2,7 +2,8 @@
 from __future__ import annotations
 
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 
 MAX_CHECKS = 12
 MAX_REQUESTS = 20
@@ -13,13 +14,25 @@ class Budget:
     def __init__(self, clock: Callable[[], float] = time.monotonic, max_checks: int = MAX_CHECKS,
                  max_requests: int = MAX_REQUESTS, seconds: float = MAX_SECONDS) -> None:
         self._clock = clock
-        self._ends = clock() + seconds
+        self._used = 0.0
+        self._since: float | None = None        # when the check that is running began
         self._limits = max_checks, max_requests, seconds
         self._checks = max_checks
         self._requests = max_requests
 
     def _in_time(self) -> bool:
-        return self._clock() < self._ends
+        running = 0.0 if self._since is None else self._clock() - self._since
+        return self._used + running < self._limits[2]
+
+    @contextmanager
+    def running(self) -> Iterator[None]:
+        """Around each check: only this time counts, not the time a model or a person thinks."""
+        self._since = self._clock()
+        try:
+            yield
+        finally:
+            self._used += self._clock() - self._since
+            self._since = None
 
     def has_check(self) -> bool:
         return self._checks > 0 and self._in_time()

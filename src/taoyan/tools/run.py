@@ -146,7 +146,8 @@ class Core:
 
     def _use_tool(self, run: Run, check: Check, params: dict) -> ToolOutcome:
         try:
-            return self._tools[check](run, params)
+            with run.budget.running():
+                return self._tools[check](run, params)
         except Exception:
             return ToolOutcome("failed", "the check stopped because of an unexpected problem")
 

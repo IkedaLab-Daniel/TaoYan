@@ -73,7 +73,7 @@ def test_stops_when_the_authorization_ends_mid_run(core, clock):
     core._tools[Check.dns_lookup] = lambda run, params: setattr(clock, "elapsed", 3 * 86400) or ToolOutcome("ok", "")
     core._gate._clock = clock.now
     run = core.start_run(HOST, "none")
-    run.budget._ends = float("inf")         # so that only the date can stop it
+    run.budget._limits = 12, 20, float("inf")     # so that only the date can stop it
     shown = []
     assert run_fixed(core, run, shown.append) is False
     assert shown[-1].reason is Reason.not_active and core.used == []
