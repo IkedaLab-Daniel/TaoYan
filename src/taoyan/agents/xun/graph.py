@@ -48,8 +48,9 @@ def _label(step: NextStep) -> str:
     return f"{step.action} {step.path}" if step.action == "page" else step.action
 
 
-def run_xun(core: Core, run: Run, model: Planner, on_result: Callable[[CheckResult], None]) -> XunOutcome:
-    """Do the recon. The caller finishes the run with what this returns."""
+def run_xun(core: Core, run: Run, model: Planner, on_result: Callable[[CheckResult], None],
+            goal: str | None = None) -> XunOutcome:
+    """Do the recon, for the owner's `goal` if there is one. The caller finishes the run with what this returns."""
 
     def do(check: Check, params: dict | None = None) -> XunState:
         result = core.run_check(run, check, params)
@@ -65,7 +66,7 @@ def run_xun(core: Core, run: Run, model: Planner, on_result: Callable[[CheckResu
         if not steps or model.calls_left <= 1:      # the last call is kept for the summary
             return {"step": finish}
         try:
-            choice = model.ask(*plan_prompt(run, [*steps, "finish"], state.get("corrected", False)),
+            choice = model.ask(*plan_prompt(run, [*steps, "finish"], state.get("corrected", False), goal),
                                NextStep, PLAN_OUTPUT)
         except ModelUnavailable as e:
             return {"fallback": str(e), "model_down": True}
@@ -90,7 +91,7 @@ def run_xun(core: Core, run: Run, model: Planner, on_result: Callable[[CheckResu
         end: XunState = {"limit": run.budget.reached()}
         if not state.get("model_down"):
             try:
-                end["summary"] = model.ask(*summary_prompt(run), Summary, SUMMARY_OUTPUT)
+                end["summary"] = model.ask(*summary_prompt(run, goal), Summary, SUMMARY_OUTPUT)
             except (ModelUnavailable, InvalidAnswer) as e:
                 end["summary_problem"] = str(e)
         return end

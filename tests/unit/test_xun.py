@@ -232,3 +232,10 @@ def test_lab_app(tmp_path, clock, resolver, lab_server):
 def test_fixed_order_does_not_open_a_page_again(xun):
     xun(Script(step("page", "/about"), ModelUnavailable("Groq could not be reached")))
     assert [path for _, _, path, _ in xun.web.seen][-2:] == ["/about", "/news"]
+
+
+def test_goal_reaches_the_model_each_time(xun):
+    model = Script(step("page", "/about"), step("finish"))
+    run = xun.core.start_run(HOST, "groq")
+    run_xun(xun.core, run, model, lambda r: None, goal="find the login")
+    assert len(model.asked) == 3 and all("find the login" in user for _, _, user, _ in model.asked)

@@ -34,12 +34,17 @@ class Model:
     """Asks for typed answers, within the limits per run and per minute."""
 
     def __init__(self, settings: LlmSettings, chat_factory: Callable[[int], BaseChatModel] | None = None,
-                 sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.monotonic) -> None:
+                 sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.monotonic,
+                 throttle: Throttle | None = None) -> None:
         self._settings = settings
         self._chat = chat_factory or (lambda max_tokens: make_chat(settings, max_tokens))
         self._sleep = sleep
-        self._throttle = Throttle(settings.requests_per_minute, settings.tokens_per_minute, sleep, clock)
+        self._throttle = throttle or Throttle(settings.requests_per_minute, settings.tokens_per_minute, sleep, clock)
         self.calls_left = settings.calls_per_run
+
+    def fresh(self) -> Model:
+        """The same model for another run: a new count of calls, and still the same limits per minute."""
+        return Model(self._settings, self._chat, self._sleep, throttle=self._throttle)
 
     def ask[T: BaseModel](self, system: str, user: str, schema: type[T], max_output: int) -> T:
         try:
