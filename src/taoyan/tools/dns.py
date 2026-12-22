@@ -8,7 +8,9 @@ import dns.name
 import dns.resolver
 
 from taoyan.scope.gate import ResolveError
+from taoyan.scope.hostname import registered_domain
 from taoyan.scope.models import IPAddress
+from taoyan.tools.results import DnsData, ToolOutcome, UntrustedText, clean
 
 _LIFETIME = 5.0
 
@@ -45,3 +47,37 @@ class DnsResolver:
             resolver.nameservers = list(self._nameservers)
             resolver.port = self._port
         return resolver
+
+
+# --- the check ---
+
+_HOST_KINDS = ("A", "AAAA", "CNAME", "MX", "TXT", "CAA")
+_ZONE_KINDS = ("NS", "SOA", "MX", "TXT", "CAA")
+_MAX_RECORDS = 50
+
+
+def dns_lookup(resolver: DnsResolver, hostname: str) -> ToolOutcome:
+    """Records of the hostname and of the registered domain above it. Contacts only DNS servers."""
+    missing: list[str] = []
+
+    def collect(name: str, kinds: tuple[str, ...]) -> dict[str, list[UntrustedText]]:
+        found = {}
+        for kind in kinds:
+            try:
+                records = resolver.records(name, kind)
+            except ResolveError as e:
+                missing.append(f"{kind} of {name}: {e}")
+                continue
+            if records:
+                found[kind] = [clean(r) for r in records[:_MAX_RECORDS]]
+        return found
+
+    host = collect(hostname, _HOST_KINDS)
+    if len(missing) == len(_HOST_KINDS):
+        return ToolOutcome("unavailable", missing[0].partition(": ")[2])
+    domain = registered_domain(hostname)
+    if domain.shared_platform:
+        return ToolOutcome("ok", "; ".join(missing), DnsData(host=host, zone_name=None, zone={}))
+    kinds = tuple(k for k in _ZONE_KINDS if domain.name != hostname or k not in _HOST_KINDS)
+    zone = collect(domain.name, kinds)
+    return ToolOutcome("ok", "; ".join(missing), DnsData(host=host, zone_name=domain.name, zone=zone))
