@@ -78,6 +78,8 @@ def _url_facts(d: UrlData) -> Iterator[str]:
         for c in p.cookies:
             flags = [name for name, on in (("Secure", c.secure), ("HttpOnly", c.http_only)) if on]
             yield f"cookie {c.name.value} ({', '.join(flags) or 'no flags'})"
+        for form in p.forms:
+            yield f"form: {form.line()}"
     if d.certificate:
         yield f"certificate valid until {d.certificate.not_after[:10]}"
     if d.robots_disallowed:
@@ -90,6 +92,8 @@ def _url_facts(d: UrlData) -> Iterator[str]:
         yield f"could not be read: {', '.join(d.unread_files)}"
     if d.blocked_redirects:
         yield f"redirects to unregistered {', '.join(d.blocked_redirects)}"
+    if d.links:
+        yield f"links to {_joined(d.links[:10])}"
 
 
 def _joined(texts: Sequence[UntrustedText]) -> str:

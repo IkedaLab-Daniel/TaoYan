@@ -8,6 +8,8 @@ from taoyan.tools.results import (
     CheckResult,
     CookieFact,
     DnsData,
+    FieldFact,
+    FormFact,
     OsintData,
     PageFact,
     SubdomainData,
@@ -67,3 +69,13 @@ def test_missing_and_unread_files_are_facts():
     data = UrlData(base="https://a.example.com", pages=[PAGE], absent_files=["security.txt"], unread_files=["robots.txt"])
     _, user = summary_prompt(make_run(data))
     assert "not published: security.txt" in user and "could not be read: robots.txt" in user
+
+
+def test_forms_and_links_are_facts():
+    form = FormFact(action=clean("https://a.example.com/hidden/save.php"), elsewhere=False, method="post",
+                    fields=[FieldFact(name=clean("msg"), type="text"), FieldFact(name=clean(""), type="file")])
+    away = FormFact(action=clean("https://b.example.com/x"), elsewhere=True, method="get", fields=[])
+    page = PageFact(url="https://a.example.com/hidden/", status=200, forms=[form, away])
+    _, user = summary_prompt(make_run(UrlData(base="https://a.example.com", pages=[page], links=[clean("/other")])))
+    assert "form: POST to /hidden/save.php: msg (text), no name (file)" in user
+    assert "form: GET to https://b.example.com/x, another site: no fields" in user and "links to /other" in user

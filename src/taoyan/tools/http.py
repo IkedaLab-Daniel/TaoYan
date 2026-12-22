@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 import ssl
 from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from html import unescape
 from html.parser import HTMLParser
@@ -18,6 +19,8 @@ from taoyan.tools.exchange import NO_CONNECTION, REDIRECTS
 from taoyan.tools.results import (
     CertificateFact,
     CookieFact,
+    FieldFact,
+    FormFact,
     PageFact,
     ToolOutcome,
     UntrustedText,
@@ -38,6 +41,10 @@ _LOC = re.compile(r"<loc>\s*(?:<!\[CDATA\[\s*)?([^<\s\]]{1,2000})\s*(?:\]\]>\s*)
 _CONTACT = re.compile(r"^[ \t]*contact[ \t]*:[ \t]*\S", re.IGNORECASE | re.MULTILINE)
 _MAX_PATHS, _MAX_PATH_LENGTH, _MAX_RULES, _MAX_COOKIES, _MAX_NAMES = 50, 200, 100, 30, 100
 _MAX_FILE_HOPS = 3
+_MAX_FORMS, _MAX_FIELDS = 10, 30
+_INPUT_TYPES = frozenset("""button checkbox color date datetime-local email file hidden image month number password
+                            radio range reset search submit tel text time url week""".split())
+_BUTTONS = frozenset({"button", "image", "reset", "submit"})
 # These end the whole check. Any other refusal of a redirect only ends that redirect.
 _ENDS_CHECK = frozenset({Reason.stop_file, Reason.not_active, Reason.budget_spent, Reason.audit_failed,
                          Reason.internal_error})
@@ -188,8 +195,13 @@ class _Visit:
             redirect_disallowed=self._is_disallowed(target),
             headers={name: clean(value) for name in _KEPT_HEADERS if (value := f.header(name)) is not None},
             missing_security_headers=_missing_headers(f), cookies=_cookies(f),
-            title=clean(html.title) if html.title else None,
+            title=clean(html.title) if html.title else None, forms=[self._form(f.url, form) for form in html.forms],
             technologies=[clean(t) for t in technologies], truncated=f.truncated))
+
+    def _form(self, page_url: str, form: _Form) -> FormFact:
+        target = without_secrets(_join(page_url, form.action) or "not a valid address")
+        return FormFact(action=clean(target), method=form.method, fields=form.fields,
+                        elsewhere=target.startswith(("http:", "https:")) and not self._site.covers(target))
 
     def _note_refused_redirect(self, f: Fetched) -> None:
         self.pages[-1] = self.pages[-1].model_copy(update={"redirect_refused": f.refused.reason})
@@ -212,7 +224,7 @@ class _Visit:
                        robots_disallowed=[clean(d) for d in self._disallowed],
                        robots_allowed=[clean(a) for a in self._allowed], sitemap_found=self._sitemap,
                        security_txt_found=self._security_txt, absent_files=self._absent, unread_files=self._unread,
-                       blocked_redirects=self._blocked)
+                       blocked_redirects=self._blocked, links=[clean(p) for p in self._links[:_MAX_PATHS]])
 
     def known_paths(self) -> frozenset[str]:
         """The pages that may be visited next: none if robots.txt could not be read."""
@@ -236,12 +248,21 @@ class _Visit:
         return tuple(found)
 
 
+@dataclass
+class _Form:
+    action: str
+    method: str
+    fields: list[FieldFact] = field(default_factory=list)
+
+
 class _Html(HTMLParser):
-    """The first title, the generator and the links. Never fails on broken HTML."""
+    """The first title, the generator, the links and the forms. Never fails on broken HTML."""
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
         self.links: list[str] = []
+        self.forms: list[_Form] = []
+        self._form: _Form | None = None
         self.generator: str | None = None
         self._title: list[str] = []
         self._in_title = self._title_done = False
@@ -265,10 +286,31 @@ class _Html(HTMLParser):
             self.links.append(values["href"].strip())
         elif tag == "meta" and (values.get("name") or "").lower() == "generator" and self.generator is None:
             self.generator = values.get("content")
+        elif tag == "form" and self._form is None and len(self.forms) < _MAX_FORMS:     # a form in a form is ignored
+            method = (values.get("method") or "").strip().lower()
+            self._form = _Form((values.get("action") or "").strip(), method if method in ("post", "dialog") else "get")
+            self.forms.append(self._form)
+        elif tag in ("input", "select", "textarea", "button") and self._form is not None:
+            self._add_field(tag, values)
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag == "form":                   # browsers ignore the slash, so its fields still follow
+            self.handle_starttag(tag, attrs)
+        else:
+            super().handle_startendtag(tag, attrs)
+
+    def _add_field(self, tag: str, values: dict[str, str | None]) -> None:
+        kind = (values.get("type") or "").strip().lower()
+        kind = tag if tag != "input" else kind if kind in _INPUT_TYPES else "text"
+        name = (values.get("name") or values.get("id") or "").strip()
+        if len(self._form.fields) < _MAX_FIELDS and (kind not in _BUTTONS or values.get("name")):
+            self._form.fields.append(FieldFact(name=clean(name), type=kind))
 
     def handle_endtag(self, tag: str) -> None:
         if tag == "title" and self._in_title:
             self._in_title, self._title_done = False, True
+        elif tag == "form":
+            self._form = None
 
     def handle_data(self, data: str) -> None:
         if self._in_title:

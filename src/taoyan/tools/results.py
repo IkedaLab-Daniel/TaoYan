@@ -4,6 +4,7 @@ from __future__ import annotations
 import unicodedata
 from dataclasses import dataclass
 from typing import Annotated, Literal
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
@@ -55,6 +56,33 @@ class CertificateFact(_Strict):
     names: list[str]
 
 
+class FieldFact(_Strict):
+    """A form field. Its value is never kept: hidden fields often hold tokens."""
+    name: UntrustedText                 # empty if the page gives it no name
+    type: str                           # one of a fixed list
+
+
+class FormFact(_Strict):
+    action: UntrustedText               # where it sends to, without the query
+    elsewhere: bool                     # to another site, machine or port
+    method: Literal["get", "post", "dialog"]
+    fields: list[FieldFact]
+
+    def line(self) -> str:
+        """`POST to /save: msg (text)`"""
+        to = f"{self.action.value}, another site" if self.elsewhere else self.path
+        fields = ", ".join(f"{f.name.value or 'no name'} ({f.type})" for f in self.fields)
+        return f"{self.method.upper()} to {to}: {fields or 'no fields'}"
+
+    @property
+    def path(self) -> str:
+        try:
+            parts = urlsplit(self.action.value)
+        except ValueError:
+            return self.action.value
+        return (parts.path or "/") if parts.scheme in ("http", "https") else self.action.value
+
+
 class PageFact(_Strict):
     """One request. URLs have no query, because it can hold secrets."""
     url: str
@@ -69,6 +97,7 @@ class PageFact(_Strict):
     cookies: list[CookieFact] = []
     title: UntrustedText | None = None
     technologies: list[UntrustedText] = []
+    forms: list[FormFact] = []
     truncated: bool = False
 
 
@@ -84,6 +113,7 @@ class UrlData(_Strict):
     absent_files: list[str] = []
     unread_files: list[str] = []        # they may exist, but gave no usable answer
     blocked_redirects: list[str] = []   # valid hostnames that are not registered
+    links: list[UntrustedText] = []     # paths of this site that were linked to, opened or not
 
 
 class OsintData(_Strict):

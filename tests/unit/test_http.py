@@ -485,3 +485,58 @@ def test_certificate_of_another_site_is_not_taken_as_this_one(site):
     site.core._site._connector = lambda ip, port: closed.pop() if closed else site.connector(ip, port)
     r = site.recon()
     assert [p.status for p in r.data.pages] == [None, 301, 404] and r.data.certificate is None
+
+
+# --- forms and links ---
+
+def forms_of(site, html, path="/"):
+    site.pages[path] = Page(200, html, HTML)
+    return [(f.action.value, f.method, f.elsewhere, [(x.name.value, x.type) for x in f.fields])
+            for f in site.recon().data.pages[0].forms]
+
+
+def test_form_and_its_fields(site):
+    html = '''<form action="/save.php?token=s3cret" method="POST"><input name=msg value="s3cret">
+        <input type=hidden name=csrf value=s3cret><input type=FILE name=doc><input type=password name=pw>
+        <select name=kind><option value=s3cret>a</select><textarea name=note>s3cret</textarea>
+        <input type=submit value=Send><button>Go</button><button name=act value=s3cret>x</button></form>'''
+    assert forms_of(site, html) == [(f"https://{HOST}/save.php", "post", False, [
+        ("msg", "text"), ("csrf", "hidden"), ("doc", "file"), ("pw", "password"), ("kind", "select"),
+        ("note", "textarea"), ("act", "button")])]
+    saved = site.core.store.results(site.run.id)[0].data_json
+    assert "s3cret" not in saved and "s3cret" not in str(read_audit(site.root))
+
+
+@pytest.mark.parametrize("attributes, action, method, elsewhere", [
+    ("", f"https://{HOST}/", "get", False), ("action=''", f"https://{HOST}/", "get", False),
+    ("action=sub/x method=post", f"https://{HOST}/sub/x", "post", False), ("method=PUT", f"https://{HOST}/", "get", False),
+    ("method=dialog", f"https://{HOST}/", "dialog", False), ("action=//b.example.com/x", "https://b.example.com/x", "get", True),
+    ("action=https://u:pw@b.example.com/x", "https://b.example.com/x", "get", True),
+    (f"action=http://{HOST}/x", f"http://{HOST}/x", "get", False), (f"action=https://{HOST}:8443/x", f"https://{HOST}:8443/x", "get", True),
+    ("action=http://[bad", "not a valid address", "get", False), ("action=javascript:void(0)", "javascript:void(0)", "get", False),
+    ("action=mailto:me@x.example", "mailto:me@x.example", "get", False),
+])
+def test_where_a_form_sends_to(site, attributes, action, method, elsewhere):
+    assert forms_of(site, f"<form {attributes}><input name=a></form>") == [(action, method, elsewhere, [("a", "text")])]
+
+
+def test_broken_forms(site):
+    # A browser ignores a form that starts inside another one, so the fields belong to the first.
+    a, c = forms_of(site, "<input name=outside><form action=/a><input name=x><form action=/b/><input name=y type=nonsense></form>"
+                             "<input name=after><form action=/c /><input id=z><input><textarea>")
+    assert a[0].endswith("/a") and a[3] == [("x", "text"), ("y", "text")]
+    assert c[3] == [("z", "text"), ("", "text"), ("", "textarea")]
+
+
+def test_form_limits(site):
+    got = forms_of(site, "<form>" + "<input name=a>" * 500 + "</form>" + f"<form><input name={'n' * 999}></form>" * 500)
+    assert len(got) == 10 and len(got[0][3]) == 30 and len(got[1][3][0][0]) == 256
+
+
+def test_links_are_kept_with_the_result(site):
+    site.pages["/"] = Page(200, '<a href="/b">x</a><a href="/a?t=1">x</a><a href="/admin">x</a><a href="https://b.example.com/x">x</a>', HTML)
+    site.pages["/robots.txt"] = Page(200, "User-agent: *\nDisallow: /admin", TEXT)
+    assert [x.value for x in site.recon().data.links] == ["/b", "/a", "/admin"]
+    assert site.run.known_paths == {"/a", "/b"}
+    site.pages["/a"] = Page(200, "".join(f"<a href=/n{i}>x</a>" for i in range(200)), HTML)
+    assert len(site.recon(path="/a").data.links) == 50

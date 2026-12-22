@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import shlex
 from collections.abc import Iterator
+from urllib.parse import urlsplit
 
 import typer
 
@@ -13,6 +14,7 @@ from taoyan.scope.models import Reason
 from taoyan.scope.site import Site, parse_site, site_of
 from taoyan.store.db import ResultRow, RunRow
 from taoyan.tools.results import (
+    Data,
     DnsData,
     OsintData,
     PageFact,
@@ -23,6 +25,9 @@ from taoyan.tools.results import (
     load_data,
 )
 from taoyan.tools.run import Core
+
+_MAX_SHOWN = 30
+_FILES = {"/robots.txt", "/sitemap.xml", "/.well-known/security.txt"}      # looked at in every run
 
 
 def runs(name: str = typer.Argument(None, help="Only runs of this site or machine.")) -> None:
@@ -69,8 +74,13 @@ def render_run(core: Core, run_id: str) -> str:
     lines = [f"{run.hostname}  {run.started_at:%Y-%m-%d %H:%M}  {run.status}"]
     if run.note:
         lines.append(f"Note: {run.note}")
-    for result in core.store.results(run_id):
-        lines += ["", *_result(result)]
+    results = [(r, load_data(r.data_json) if r.data_json else None) for r in core.store.results(run_id)]
+    for result, data in results:
+        lines += ["", *_result(result, data)]
+    left = _not_opened([d for _, d in results if isinstance(d, UrlData)])
+    if left:
+        more = f" and {len(left) - _MAX_SHOWN} more" if len(left) > _MAX_SHOWN else ""
+        lines += ["", f"Linked pages that were not opened: {', '.join(left[:_MAX_SHOWN])}{more}"]
     found = core.store.candidates(run_id)
     if found:
         lines += ["", "Other hostnames found, not contacted. Add one only if it is yours: taoyan target add NAME"]
@@ -82,10 +92,14 @@ def render_run(core: Core, run_id: str) -> str:
     return "\n".join(lines)
 
 
-def _result(r: ResultRow) -> Iterator[str]:
+def _not_opened(results: list[UrlData]) -> list[str]:
+    opened = _FILES | {urlsplit(p.url).path for d in results for p in d.pages}
+    return [path for path in dict.fromkeys(x.value for d in results for x in d.links) if path not in opened]
+
+
+def _result(r: ResultRow, data: Data | None) -> Iterator[str]:
     page = f" {r.params['path']}" if r.params.get("path") else ""
     yield f"[{r.number}] {r.check}{page}: {r.status}" + (f" ({r.detail})" if r.detail else "")
-    data = load_data(r.data_json) if r.data_json else None
     if isinstance(data, DnsData):
         yield from _dns(data)
     elif isinstance(data, UrlData):
@@ -179,6 +193,8 @@ def _page(p: PageFact) -> Iterator[str]:
         flags = [name for name, on in (("Secure", c.secure), ("HttpOnly", c.http_only),
                                        (f"SameSite={c.same_site}", c.same_site)) if on]
         yield f"      cookie {c.name.value}: {', '.join(flags) or 'no protection flags'}"
+    for form in p.forms:
+        yield f"      form: {form.line()}"
 
 
 def _joined(texts: list[UntrustedText]) -> str:

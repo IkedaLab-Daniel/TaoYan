@@ -1,4 +1,5 @@
 import json
+import sqlite3
 import subprocess
 import sys
 from functools import partial
@@ -317,3 +318,26 @@ def test_old_redirecting_port_says_that_the_certificate_is_unchecked(lab, lab_se
     app = lab_server(both=True)
     app.pages["http", "/"] = redirect(f"https://localhost:{app.port}/")
     assert "certificate: not checked" in lab("recon", f"localhost:{app.port}", "--no-ai").output
+
+
+def test_forms_and_links_are_shown(cli):
+    cli.web.pages["/"] = Page(200, '<a href="/b">x</a><a href="/a">x</a><a href="/robots.txt">x</a><form method=post action=/save?x=1><input name="[red]m"></form>', HTML)
+    out = cli("recon", HOST, "--no-ai").output
+    assert "form: POST to /save: [red]m (text)" in out
+    [line] = [x for x in out.splitlines() if "not opened" in x]
+    assert "robots.txt" not in line
+
+
+def test_a_run_saved_before_forms_can_be_shown(cli):
+    cli("recon", HOST, "--no-ai")
+    db = sqlite3.connect(cli.root / "var" / "taoyan.db")
+    [[text]] = db.execute("SELECT data_json FROM results WHERE check_name = 'url_recon'").fetchall()
+    data = json.loads(text)
+    del data["links"]
+    for page in data["pages"]:
+        del page["forms"]
+    with db:
+        db.execute("UPDATE results SET data_json = ? WHERE check_name = 'url_recon'", [json.dumps(data)])
+    db.close()
+    r = cli("show", runs(cli)[0].split()[2])
+    assert r.exit_code == 0 and "My shop" in r.output and "form" not in r.output
