@@ -1,8 +1,8 @@
 # The chat, and listing forms: design
 
-Status: draft for owner review
+Status: approved by the owner, 2026-12-23, together with listing the links that were found
 Needs: local/lab targets (`2026-12-23-local-targets-and-mcp-design.md`, Part A)
-Comes before: the MCP server (Part B of that document)
+Comes before: rendering pages with Playwright (its own design), then the MCP server (Part B of that document)
 
 `(Owner)` marks what the owner decided. `(Call)` marks a choice made while designing, which the owner can
 still change.
@@ -28,7 +28,8 @@ running at localhost:8000, I hid a vulnerable form there, see if you can find it
 - Testing a form, or anything else, for vulnerabilities. Port scans and version detection. These belong to
   later agents. The chat says so when it is asked to attack something.
 - Finding a page that nothing links to. TaoYan does not guess paths.
-- Forms that a page builds with JavaScript. TaoYan reads HTML and runs no scripts.
+- Forms that a page builds with JavaScript. TaoYan reads HTML and runs no scripts. Playwright is the next step
+  after the chat. (Owner)
 - Keeping conversations between sessions.
 
 ## What would make it a failure
@@ -128,6 +129,10 @@ For each form on a page that `url_recon` opens, the result keeps:
 It never keeps a field's value, because hidden fields often hold tokens. At most 10 forms a page and 30
 fields a form are kept. Names come from the site, so they are treated as untrusted text. Forms are shown by
 `recon`, `show` and the chat, and are part of the facts for Groq. Nothing is ever sent to a form.
+
+## Listing links
+
+A run also lists the pages of the site that it found links to but did not open. (Owner)
 
 ## The fixed order also opens pages
 
