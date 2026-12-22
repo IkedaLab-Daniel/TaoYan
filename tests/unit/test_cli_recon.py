@@ -6,8 +6,11 @@ from functools import partial
 import pytest
 from typer.testing import CliRunner
 
-from taoyan.cli import common, target
+from taoyan.agents.xun.state import NextStep
+from taoyan.cli import common, recon, target
 from taoyan.cli.main import app
+from taoyan.llm.provider import ModelUnavailable
+from taoyan.tools.results import Summary, SummaryPoint
 from taoyan.tools.run import open_core
 from web_server import Page, redirect
 
@@ -132,3 +135,65 @@ def test_works_without_ai_packages():
             "from typer.testing import CliRunner\n"
             "sys.exit(CliRunner().invoke(app, ['recon', '--help']).exit_code)\n")
     assert subprocess.run([sys.executable, "-c", code], timeout=30).returncode == 0
+
+
+# --- with AI ---
+
+class ScriptedModel:
+    calls_left = 8
+
+    def ask(self, system, user, schema, max_output):
+        self.calls_left -= 1
+        if schema is Summary:
+            return Summary(points=[SummaryPoint(text="No security headers.", results=[2]),
+                                   SummaryPoint(text="Invented.", results=[42])])
+        return NextStep(action="finish", path=None)
+
+
+def with_model(monkeypatch, model):
+    monkeypatch.setattr(recon, "_load_model", lambda: (model, None))
+
+
+def test_recon_shows_ai_summary_apart(cli, monkeypatch):
+    with_model(monkeypatch, ScriptedModel())
+    r = cli("recon", HOST)
+    assert r.exit_code == 0, r.output
+    facts, summary = r.output.split("AI-written")
+    assert "My shop" in facts and "No security headers. [2]" in summary
+    assert "Invented" not in r.output and "2 of 8" in r.output and "groq" in runs(cli)[0]
+
+
+def test_no_ai_never_loads_a_model(cli, monkeypatch):
+    monkeypatch.setattr(recon, "_load_model", lambda: 1 / 0)
+    r = cli("recon", HOST, "--no-ai")
+    assert r.exit_code == 0 and "AI" not in r.output
+
+
+def test_recon_without_key(cli):
+    r = cli("recon", HOST)
+    assert r.exit_code == 0 and "ran without AI" in r.output and "GROQ_API_KEY" in r.output
+    assert "subdomain_enum" in r.output and "none" in runs(cli)[0]
+
+
+def test_recon_with_a_bad_setting(cli):
+    (cli.root / ".env").write_text("GROQ_API_KEY=gsk_secret\nTAOYAN_LLM_CALLS_PER_RUN=lots\n")
+    r = cli("recon", HOST)
+    assert r.exit_code == 0 and "TAOYAN_LLM_CALLS_PER_RUN" in r.output and "gsk_secret" not in r.output
+
+
+def test_recon_with_a_rejected_key(cli, monkeypatch):
+    class Rejected(ScriptedModel):
+        def ask(self, *a):
+            raise ModelUnavailable("Groq rejected the API key")
+    with_model(monkeypatch, Rejected())
+    r = cli("recon", HOST)
+    assert r.exit_code == 0 and "Groq rejected the API key" in r.output and "subdomain_enum" in r.output
+
+
+def test_recon_without_the_ai_packages(cli, monkeypatch):
+    (cli.root / ".env").write_text("GROQ_API_KEY=gsk_secret\n")
+    for name in [m for m in sys.modules if m.startswith("taoyan.llm")]:
+        monkeypatch.delitem(sys.modules, name)
+    monkeypatch.setitem(sys.modules, "langchain_groq", None)
+    r = cli("recon", HOST)
+    assert r.exit_code == 0 and "not installed" in r.output

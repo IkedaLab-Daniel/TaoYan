@@ -26,3 +26,9 @@ def web():
     server = WebServer("a.example.com", "www.example.com")
     yield server
     server.close()
+
+
+@pytest.fixture(autouse=True)
+def no_real_key(monkeypatch):
+    """No test may use the owner's Groq quota."""
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)

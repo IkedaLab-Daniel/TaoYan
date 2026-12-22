@@ -1,0 +1,125 @@
+"""Xún, the recon agent.
+
+    baseline -> plan -> act -> plan -> ... -> summarize
+                  \\-> fixed -> summarize
+
+The model only ever picks from a list made here. What it picks still goes through `Core.run_check`, so
+the scope check and the limits hold whatever the model says.
+"""
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Protocol
+from urllib.parse import urlsplit
+
+from langgraph.graph import END, START, StateGraph
+from pydantic import BaseModel
+
+from taoyan.agents.fixed import ends_run, run_fixed
+from taoyan.agents.xun.prompts import plan_prompt, summary_prompt
+from taoyan.agents.xun.state import NextStep, XunOutcome, XunState
+from taoyan.llm.provider import InvalidAnswer, ModelUnavailable
+from taoyan.scope.models import Check
+from taoyan.tools.results import CheckResult, Summary, UrlData
+from taoyan.tools.run import Core, Run
+
+MAX_PATHS_OFFERED = 10
+PLAN_OUTPUT, SUMMARY_OUTPUT = 500, 1000
+_MAX_STEPS = 60             # far above what the model's call limit allows
+_ONCE = (Check.osint_recon, Check.subdomain_enum)
+
+
+class Planner(Protocol):
+    calls_left: int
+
+    def ask[T: BaseModel](self, system: str, user: str, schema: type[T], max_output: int) -> T: ...
+
+
+def offered(run: Run) -> list[NextStep]:
+    """Every step that makes sense now, without `finish`. Empty if nothing is left to do."""
+    visited = {urlsplit(p.url).path for r in run.results if isinstance(r.data, UrlData) for p in r.data.pages}
+    paths = sorted(run.known_paths - visited, key=lambda p: (p.count("/"), len(p), p))[:MAX_PATHS_OFFERED]
+    done = {r.check for r in run.results}
+    return ([NextStep(action="page", path=p) for p in paths]
+            + [NextStep(action=check.value) for check in _ONCE if check not in done])
+
+
+def _label(step: NextStep) -> str:
+    return f"{step.action} {step.path}" if step.action == "page" else step.action
+
+
+def run_xun(core: Core, run: Run, model: Planner, on_result: Callable[[CheckResult], None]) -> XunOutcome:
+    """Do the recon. The caller finishes the run with what this returns."""
+
+    def do(check: Check, params: dict | None = None) -> XunState:
+        result = core.run_check(run, check, params)
+        on_result(result)
+        return {"stopped": result.detail} if ends_run(result) else {}
+
+    def baseline(state: XunState) -> XunState:
+        return do(Check.dns_lookup) or do(Check.url_recon)
+
+    def plan(state: XunState) -> XunState:
+        steps = {_label(s): s for s in offered(run)}
+        finish = NextStep(action="finish")
+        if not steps or model.calls_left <= 1:      # the last call is kept for the summary
+            return {"step": finish}
+        try:
+            choice = model.ask(*plan_prompt(run, [*steps, "finish"], state.get("corrected", False)),
+                               NextStep, PLAN_OUTPUT)
+        except ModelUnavailable as e:
+            return {"fallback": str(e), "model_down": True}
+        except InvalidAnswer:
+            choice = None
+        if choice is not None and choice.action == "finish":
+            return {"step": finish}
+        if choice is not None and _label(choice) in steps:
+            return {"step": steps[_label(choice)]}
+        if state.get("corrected"):
+            return {"fallback": "the model twice chose a step that was not on the list"}
+        return {"step": None, "corrected": True}
+
+    def act(state: XunState) -> XunState:
+        step = state["step"]
+        return do(Check.url_recon, {"path": step.path}) if step.action == "page" else do(Check(step.action))
+
+    def fixed(state: XunState) -> XunState:
+        return {} if run_fixed(core, run, on_result) else {"stopped": run.results[-1].detail}
+
+    def summarize(state: XunState) -> XunState:
+        if state.get("model_down"):
+            return {}
+        try:
+            return {"summary": model.ask(*summary_prompt(run), Summary, SUMMARY_OUTPUT)}
+        except (ModelUnavailable, InvalidAnswer) as e:
+            return {"summary_problem": str(e)}
+
+    def after_plan(state: XunState) -> str:
+        if state.get("fallback"):
+            return "fixed"
+        if state["step"] is None:
+            return "plan"
+        return "summarize" if state["step"].action == "finish" else "act"
+
+    def unless_stopped(following: str) -> Callable[[XunState], str]:
+        return lambda state: END if state.get("stopped") else following
+
+    graph = StateGraph(XunState)
+    for node in (baseline, plan, act, fixed, summarize):
+        graph.add_node(node.__name__, node)
+    graph.add_edge(START, "baseline")
+    graph.add_conditional_edges("baseline", unless_stopped("plan"), ["plan", END])
+    graph.add_conditional_edges("plan", after_plan, ["plan", "act", "fixed", "summarize"])
+    graph.add_conditional_edges("act", unless_stopped("plan"), ["plan", END])
+    graph.add_conditional_edges("fixed", unless_stopped("summarize"), ["summarize", END])
+    graph.add_edge("summarize", END)
+    end = graph.compile().invoke({}, {"recursion_limit": _MAX_STEPS})
+
+    notes = []
+    if end.get("stopped"):
+        notes.append(f"stopped early: {end['stopped']}")
+    if end.get("fallback"):
+        notes.append(f"ran in the fixed order: {end['fallback']}")
+    if end.get("summary_problem"):
+        notes.append(f"no AI summary: {end['summary_problem']}")
+    return XunOutcome(end.get("summary"), "; ".join(notes) or None, not end.get("stopped"))

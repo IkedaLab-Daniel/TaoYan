@@ -19,6 +19,58 @@ cp example.env .env && chmod 600 .env
 Get a Groq key at <https://console.groq.com/keys> and paste it after `GROQ_API_KEY=` in `.env`. Git ignores
 `.env`. Never put a key in `example.env`, which is committed.
 
+Commands below are written as `taoyan`. Either run `source .venv/bin/activate` first, or type
+`.venv/bin/taoyan`. Run them from this folder, or set `TAOYAN_ROOT` to it: the data is in its `var/` folder.
+
+## Use
+
+Register a site you own. TaoYan asks why you may test it, until when (at most 90 days), and for the name again:
+
+```sh
+taoyan target add my-site.example.com
+```
+
+One entry covers one exact hostname: `example.com` does not cover `www.example.com`.
+
+| Command | What it does |
+|---|---|
+| `taoyan recon my-site.example.com` | Recon, planned by Groq |
+| `taoyan recon my-site.example.com --no-ai` | The same checks in a fixed order, without a model |
+| `taoyan check my-site.example.com` | Says whether TaoYan may contact it, without contacting it |
+| `taoyan target list` | Every entry, including expired and removed ones |
+| `taoyan target remove my-site.example.com` | Withdraws the permission |
+| `taoyan runs` | Past runs |
+| `taoyan show 1a2b3c4d` | One run; add `--json` for everything that was saved |
+| `taoyan audit verify` | Checks that the log was not changed |
+
+To stop a run and refuse new ones, press Ctrl-C or create the STOP file; delete it to go on:
+
+```sh
+touch var/STOP
+rm var/STOP
+```
+
+If there is no key, or Groq fails or its quota is used up, `recon` goes on in the fixed order and says so.
+
+## What it does and does not do
+
+Recon makes at most 20 requests per run to the site, one per second, all of them plain page views without
+signing in. Every request is checked against your entries first and recorded in `var/audit.jsonl`. Other
+hostnames it finds, and redirects to them, are listed but never contacted.
+
+Others see some of this:
+
+- **DNS, RDAP (rdap.org and the domain's registry) and crt.sh** see the name being looked up.
+- **Groq** gets shortened results, but never cookie values. Use `--no-ai` to keep results on your computer.
+
+## Known limits
+
+- The scope check covers TaoYan's own tools. A program or AI assistant that can run commands or edit files as
+  you can go around it. Do not let one run `taoyan target` or change `var/`.
+- The audit log shows edits, but not whether its newest records were removed.
+- crt.sh is often slow or down. The check is then marked unavailable.
+- Public addresses only: no local, private-network or bare-IP targets.
+
 ## Tests
 
 ```sh
