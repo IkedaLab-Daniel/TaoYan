@@ -186,11 +186,11 @@ class Store:
         return self._write("UPDATE runs SET status = 'interrupted', finished_at = ? WHERE status = 'running'",
                            (_text(at),)).rowcount
 
-    def runs(self, name: str | None = None) -> list[RunRow]:
-        """Newest first. `localhost` also finds the runs of `localhost:8000`."""
+    def runs(self, name: str | None = None, target: str | None = None) -> list[RunRow]:
+        """Newest first: all, or those of `name` (`localhost:8000`) and of every port of `target`."""
         return [_run(r) for r in self._read(
             f"SELECT {_RUN} FROM runs WHERE ?1 IS NULL OR hostname = ?1 "
-            "OR target_id IN (SELECT id FROM targets WHERE hostname = ?1) ORDER BY seq DESC", name)]
+            "OR target_id IN (SELECT id FROM targets WHERE hostname = ?2) ORDER BY seq DESC", name, target)]
 
     def run(self, run_id: str) -> RunRow | None:
         rows = self._read(f"SELECT {_RUN} FROM runs WHERE id = ?", run_id)

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import shlex
 from collections.abc import Iterator
 
 import typer
@@ -27,11 +28,12 @@ from taoyan.tools.run import Core
 def runs(name: str = typer.Argument(None, help="Only runs of this site or machine.")) -> None:
     """List past runs, newest first."""
     try:
-        name = None if name is None else str(parse_site(name))
+        site = None if name is None else parse_site(name)
     except HostnameError as e:
         fail(str(e), USAGE)
     with opened() as core:
-        rows = core.store.runs(name)
+        rows = (core.store.runs() if site is None
+                else core.store.runs(str(site), site.name if site.port is None else None))
     for r in rows:
         typer.echo(f"{r.started_at:%Y-%m-%d %H:%M}  {r.id}  {r.status:<11}  {r.planner:<5}  {r.hostname}")
     if not rows:
@@ -150,7 +152,7 @@ def _url(data: UrlData) -> Iterator[str]:
         away = {there for p in data.pages if p.redirect_refused is Reason.outside_run
                 and (there := _there(p.redirect_to.value))}
         for name in sorted(str(there if there.local else there.name) for there in away):
-            yield f"    It redirects to {name}. To map that: taoyan recon {name}"
+            yield f"    It redirects to {name}. To map that: taoyan recon {shlex.quote(name)}"
 
 
 def _why_refused(p: PageFact) -> str | None:

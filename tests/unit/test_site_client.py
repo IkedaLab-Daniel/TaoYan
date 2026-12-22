@@ -1,5 +1,7 @@
 import gzip
 import socket
+import ssl
+import struct
 import threading
 from datetime import timedelta
 from ipaddress import ip_address
@@ -253,3 +255,36 @@ def test_public_site_cannot_lead_to_a_registered_lab_app(site, lab_server):
     site.web.pages["/"] = redirect(f"http://localhost:{app.port}/")
     got = site.client().follow("r1", f"https://{HOST}/", site.budget, site=Site(HOST))
     assert got[-1].refused.reason is Reason.outside_run and app.seen == []
+
+
+def test_after_an_answer_the_other_address_is_not_asked(lab, lab_server):
+    app = lab_server()
+    other = lab_server("::1", secure=True, port=app.port)
+    r = lab.get(f"https://localhost:{app.port}/", app.port)
+    assert r.error == "the secure connection failed" and other.seen == []
+
+
+def test_the_address_in_the_url_is_asked_first(lab, lab_server):
+    four = lab_server()
+    six = lab_server("::1", port=four.port)
+    lab.get(f"http://[::1]:{four.port}/", four.port)
+    lab.get(f"http://127.0.0.1:{four.port}/", four.port)
+    assert len(six.seen) == len(four.seen) == 1
+
+
+def test_reset_during_the_handshake_is_not_a_closed_port(lab):
+    def serve():
+        with server.accept()[0] as connection:
+            connection.recv(4096)
+            connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))     # close with a reset
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        threading.Thread(target=serve, daemon=True).start()
+        port = server.getsockname()[1]
+        assert lab.get(f"https://localhost:{port}/", port).error == "the secure connection failed"
+
+
+@pytest.mark.parametrize("old", [(ssl.TLSVersion.TLSv1, "ALL"), (ssl.TLSVersion.TLSv1_2, "AES128-SHA")])
+def test_lab_machine_with_old_https(lab, lab_server, old):
+    app = lab_server(secure=True, old=old)
+    r = lab.get(f"https://localhost:{app.port}/", app.port)
+    assert (r.status, r.error) == (404, None)

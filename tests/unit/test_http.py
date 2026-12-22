@@ -341,8 +341,8 @@ def lab(tmp_path, clock, resolver):
     with open_core(tmp_path, create=True, clock=clock, resolver=resolver) as core:
         core.add_local_target("localhost")
 
-        def start(port):
-            lab.run = core.start_run(f"localhost:{port}", "none")
+        def start(port, name="localhost"):
+            lab.run = core.start_run(f"{name}:{port}", "none")
             lab.recon = lambda **params: core.run_check(lab.run, "url_recon", params)
             return lab.recon()
         lab = start
@@ -429,6 +429,7 @@ def test_which_scheme_is_asked_first(site, port, asked):
     site.run = site.core.start_run(VM if port is None else f"{VM}:{port}", "none")
     r = site.recon()
     assert r.status == "ok" and [scheme for scheme, _, path, _ in site.seen if path == "/"] == asked
+    assert len(site.connected) == len(asked) + len(FILES)       # none was wasted on the wrong scheme
     assert {a for a, _ in site.connected} == {VM}
 
 
@@ -438,3 +439,49 @@ def test_ipv6_lab_machine(site):
     site.run = site.core.start_run("[fd00::5]:80", "none")
     assert site.recon().data.base == "http://[fd00::5]:80" and site.run.known_paths == {"/x"}
     assert site.seen[0][1] == "[fd00::5]" and site.recon(path="/x").status == "ok"
+
+
+@pytest.mark.parametrize("name", ["127.0.0.1", "[::1]"])
+def test_lab_app_is_asked_by_the_name_that_was_typed(lab, lab_server, name):
+    app = lab_server(name.strip("[]"))
+    app.pages["/"] = Page(200, '<a href="/x">x</a>', HTML)
+    r = lab(app.port, name)
+    lab.recon(path="/x")
+    assert {host for _, host, _, _ in app.seen} == {f"{name}:{app.port}"} and len(app.seen) == 5
+    assert r.data.base == f"http://{name}:{app.port}" and str(lab.run.site) == f"localhost:{app.port}"
+
+
+def test_port_that_answers_400_to_http_and_speaks_https(lab, lab_server):
+    app = lab_server(both=True)
+    app.pages["http", "/"] = Page(400, "The plain HTTP request was sent to HTTPS port")
+    app.pages["/"] = Page(200, "<title>Hi</title>", HTML)
+    r = lab(app.port)
+    assert r.data.base.startswith("https:") and [p.status for p in r.data.pages] == [200]
+
+
+def test_port_that_sends_http_to_https(lab, lab_server):
+    app = lab_server(both=True)
+    app.pages["http", "/"] = redirect(f"https://localhost:{app.port}/")
+    app.pages["/"] = Page(200, '<a href="/x">x</a>', HTML)
+    r = lab(app.port)
+    assert [p.status for p in r.data.pages] == [301, 200] and r.data.base == f"https://localhost:{app.port}"
+    lab.recon(path="/x")
+    assert [scheme for scheme, *_ in app.seen] == ["http"] + ["https"] * 5
+
+
+def test_robots_rules_are_only_for_the_site_that_wrote_them(site):
+    site.core.add_target("www.example.com", "I own it", NOW.date())
+    site.pages["/"] = Page(200, '<a href="/go">x</a>', HTML)
+    site.pages["/robots.txt"] = Page(200, "User-agent: *\nDisallow: /home", TEXT)
+    site.pages["/go"] = redirect("https://www.example.com/home")
+    site.recon()
+    assert [p.status for p in site.recon(path="/go").data.pages] == [301, 404]
+
+
+def test_certificate_of_another_site_is_not_taken_as_this_one(site):
+    site.core.add_target("www.example.com", "I own it", NOW.date())
+    site.pages["http", "/"] = redirect("https://www.example.com/")
+    closed = [("127.0.0.1", 1)]             # only the first connection, to this site over https, fails
+    site.core._site._connector = lambda ip, port: closed.pop() if closed else site.connector(ip, port)
+    r = site.recon()
+    assert [p.status for p in r.data.pages] == [None, 301, 404] and r.data.certificate is None

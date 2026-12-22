@@ -302,3 +302,18 @@ def test_no_port_given_and_nothing_there(cli):
 def test_recon_of_a_wrong_or_new_lab_name(cli, raw, hint):
     r = cli("recon", raw, "--no-ai")
     assert r.exit_code == 3 and hint in r.output
+
+
+def test_ipv6_machine_in_the_commands(cli):
+    r = cli("target", "add", "fd00::5", answers="y\n")
+    assert "taoyan recon '[fd00::5]:8000'" in r.output      # zsh reads bare brackets as a pattern
+    cli("recon", "[fd00::5]:80", "--no-ai")
+    for name in ("fd00::5", "[fd00::5]", "[fd00::5]:80"):
+        assert cli("runs", name).output.endswith("[fd00::5]:80\n")
+    assert cli("runs", "[fd00::5]:81").output == "No runs yet.\n"
+
+
+def test_old_redirecting_port_says_that_the_certificate_is_unchecked(lab, lab_server):
+    app = lab_server(both=True)
+    app.pages["http", "/"] = redirect(f"https://localhost:{app.port}/")
+    assert "certificate: not checked" in lab("recon", f"localhost:{app.port}", "--no-ai").output

@@ -68,8 +68,9 @@ Recon makes at most 20 requests per run to the site, one per second, all of them
 signing in. Every request is checked against your entries first and recorded in `var/audit.jsonl`. Other
 hostnames it finds, and redirects to them, are listed but never contacted.
 
-It shows what an app answers to any visitor: pages, titles, headers, cookies and links. It does not scan for
-open ports, detect versions or test for vulnerabilities, and it does not list forms.
+It shows what an app answers to any visitor: status, titles, headers, cookies and redirects of the pages it
+opens. With Groq it also opens pages that the site links to; with `--no-ai` only the home page. It does not
+scan for open ports, detect versions or test for vulnerabilities, and it does not list links or forms yet.
 
 A run of a local machine stays on that machine and port, and a public site can never lead TaoYan to a local
 machine, even a registered one. The certificate of a local machine is not checked, because lab apps sign their

@@ -123,3 +123,9 @@ def test_the_short_way_is_only_for_lab_machines(reg, raw):
 def test_the_public_way_is_not_for_lab_machines(reg, raw):
     with pytest.raises(HostnameError):
         reg.add(raw, "mine", DAY_30)
+
+
+def test_damaged_public_entry_can_be_replaced(reg):
+    reg.add("a.example.com", "mine", DAY_30)
+    reg._store._write("UPDATE targets SET valid_until = ''", ())
+    assert reg.add("a.example.com", "again", DAY_30).active(NOW)

@@ -24,10 +24,12 @@ def _unchecked() -> ssl.SSLContext:
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     context.check_hostname = False
     context.verify_mode = ssl.CERT_NONE
+    context.minimum_version = ssl.TLSVersion.MINIMUM_SUPPORTED
+    context.set_ciphers("DEFAULT:@SECLEVEL=0")
     return context
 
 
-# Only for machines of the owner's own: apps there sign their own certificates.
+# Only for machines of the owner's own: apps there sign their own certificates, and practice VMs are old.
 _UNCHECKED = _unchecked()
 
 

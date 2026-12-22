@@ -73,7 +73,7 @@ def url_recon(client: SiteClient, run_id: str, site: Site, path: str | None, bud
 class _Visit:
     def __init__(self, client: SiteClient, run_id: str, site: Site, budget: Budget) -> None:
         self._client, self._run_id, self._site, self._budget = client, run_id, site, budget
-        self._base = f"https://{site}"
+        self._base = site.origin("https")
         self._links: list[str] = []         # paths, in the order found
         self._certificate: dict | None = None
         self._set_robots([], [])
@@ -101,22 +101,25 @@ class _Visit:
                 self._unread.append(_file_name(path))
 
     def _both_schemes(self) -> bool:
-        secure = self._open(f"https://{self._site}/")
-        insecure = self._open(f"http://{self._site}/", lambda url: url == f"https://{self._site}/")
+        home = self._site.origin("https") + "/"
+        secure = self._open(home)
+        insecure = self._open(self._site.origin("http") + "/", lambda url: url == home)
         if insecure and not secure:
-            self._base = f"http://{self._site}"
+            self._base = self._site.origin("http")
         return secure or insecure
 
     def _one_port(self) -> bool:
         """One port speaks http or https. A server that is asked in the wrong one gives an error or a 400."""
         first, other = ("https", "http") if self._site.port in (443, 8443) else ("http", "https")
-        self._base = f"{first}://{self._site}"
+        self._base = self._site.origin(first)
         answered = self._open(self._base + "/")
         if self.pages[0].error == NO_CONNECTION or self.pages[0].status not in (None, 400):
+            if any(p.status and p.url.startswith(other + ":") and self._site.covers(p.url) for p in self.pages):
+                self._base = self._site.origin(other)       # it sent us there, so ask there from now on
             return answered
         wrong = len(self.pages)
-        if self._open(f"{other}://{self._site}/"):
-            self._base = f"{other}://{self._site}"
+        if self._open(self._site.origin(other) + "/"):
+            self._base = self._site.origin(other)
             del self.pages[:wrong]
             return True
         return answered

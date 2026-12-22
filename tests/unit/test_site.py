@@ -49,8 +49,9 @@ def test_sites(raw, name, port, text):
 
 @pytest.mark.parametrize("raw, hint", [
     ("http://localhost:8000/", "use localhost:8000 instead"), ("https://192.168.64.5/x?y=1", "use 192.168.64.5 instead"),
-    ("http://127.0.0.1:8000", "use localhost:8000 instead"), ("https://a.example.com/x", "use a.example.com instead"),
-    ("0.0.0.0:8000", "localhost"), ("a.example.com:8080", "port"), ("a.example.com:443", "port"),
+    ("http://127.0.0.1:8000", "use 127.0.0.1:8000 instead"), ("https://a.example.com/x", "use a.example.com instead"),
+    ("0.0.0.0:8000", "use localhost:8000"), ("[::]:8000", "use localhost:8000"), ("http://0.0.0.0:8000/", "use localhost:8000"),
+    ("0.0.0.0:x", "use localhost"), ("a.example.com:8080", "port"), ("a.example.com:443", "port"),
     ("localhost:0", "port"), ("localhost:65536", "port"), ("localhost:", "port"), ("localhost:x", "port"),
     ("localhost:8000/admin", "port"), ("localhost:80:80", ""), ("localhost: 8000", "port"), ("localhost:٨٠", "port"),
     ("me@localhost:8000", ""), ("[::1:8000", ""), ("[localhost]:80", ""), ("http://[bad", ""), ("8.8.8.8:80", "hostname"), (None, ""),
@@ -102,3 +103,15 @@ def test_active():
     assert lab.active(NOW + 10_000 * day) and not lab.active(NOW - day)
     # A public entry without an end date can only be damaged data.
     assert not replace(public, valid_until=None).active(NOW)
+
+
+@pytest.mark.parametrize("raw, origin", [("127.0.0.1:8000", "http://127.0.0.1:8000"), ("[::1]:8000", "http://[::1]:8000"),
+                                         ("LOCALHOST:8000", "http://localhost:8000"), ("192.168.64.5", "http://192.168.64.5"),
+                                         ("A.example.com", "http://a.example.com")])
+def test_origin_keeps_the_spelling_that_was_typed(raw, origin):
+    assert parse_site(raw).origin("http") == origin
+    assert site_of(origin + "/x").origin("http").removesuffix(":80") == origin
+
+
+def test_spelling_does_not_make_another_site():
+    assert parse_site("127.0.0.1:8000") == parse_site("localhost:8000") and str(parse_site("[::1]:8000")) == "localhost:8000"

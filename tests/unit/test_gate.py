@@ -242,7 +242,7 @@ def test_lab_run_allowed(lab, raw, name, port):
 
 @pytest.mark.parametrize("site, url, addresses, port", [
     ("localhost:8000", "http://localhost:8000/x", LOOPBACK, 8000), ("localhost:8000", "https://localhost:8000/", LOOPBACK, 8000),
-    ("localhost:8000", "http://127.0.0.1:8000/", LOOPBACK, 8000), ("localhost", "http://localhost/", LOOPBACK, 80),
+    ("localhost:8000", "http://127.0.0.1:8000/", LOOPBACK, 8000), ("localhost:8000", "http://[::1]:8000/", LOOPBACK[::-1], 8000), ("localhost", "http://localhost/", LOOPBACK, 80),
     (VM, f"https://{VM}/", (ip_address(VM),), 443), (f"{VM}:8080", f"http://{VM}:8080/", (ip_address(VM),), 8080),
 ])
 def test_lab_request_allowed_in_its_own_run(lab, site, url, addresses, port):

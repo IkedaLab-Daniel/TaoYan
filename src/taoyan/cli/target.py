@@ -1,6 +1,7 @@
 """Registering targets. Only a person at a terminal can add or remove one."""
 from __future__ import annotations
 
+import shlex
 import sys
 from datetime import date
 
@@ -52,7 +53,8 @@ def _add_local(core: Core, name: str) -> None:
         core.add_local_target(name)
     except RegistryError as e:
         fail(f"{e}: {name}")
-    typer.echo(f"\nRegistered {name}. Next: taoyan recon {Site(name, 8000)} (with the port of your app)")
+    example = shlex.quote(str(Site(name, 8000)))
+    typer.echo(f"\nRegistered {name}. Next: taoyan recon {example} (with the port of your app)")
 
 
 @app.command()

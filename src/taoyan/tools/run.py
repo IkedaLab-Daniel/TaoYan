@@ -16,7 +16,7 @@ from taoyan.scope.budget import Budget
 from taoyan.scope.gate import Gate
 from taoyan.scope.models import Check, Decision, Denied, Target
 from taoyan.scope.registry import Registry
-from taoyan.scope.site import Site
+from taoyan.scope.site import Site, parse_site
 from taoyan.state import StateDir
 from taoyan.store.db import Store
 from taoyan.tools.dns import DnsResolver, dns_lookup
@@ -125,7 +125,7 @@ class Core:
         decision = self._gate.authorize_run(run_id, hostname)
         if not decision.allowed:
             raise Denied(decision.reason, decision.detail, decision.hostname)
-        site = Site(decision.hostname, decision.port)
+        site = parse_site(hostname)
         self.store.create_run(run_id, self.registry.find(site.name).id, str(site), planner, self.now())
         return Run(run_id, site, planner, Budget(self._clock.monotonic))
 

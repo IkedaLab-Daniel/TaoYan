@@ -123,7 +123,9 @@ class Gate:
     def _addresses(self, site: Site) -> tuple[IPAddress, ...]:
         """Where to connect. The owner's own machines are never looked up, so DNS cannot move them."""
         if site.local:
-            return LOOPBACK if site.name == LOCALHOST else (ip_address(site.name),)
+            if site.name != LOCALHOST:
+                return (ip_address(site.name),)
+            return tuple(sorted(LOOPBACK, key=lambda ip: str(ip) != site.spelling))     # the written one first
         try:
             found = self._resolver.addresses(site.name)
         except ResolveError as e:

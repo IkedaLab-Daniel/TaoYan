@@ -124,7 +124,9 @@ def _problem(error: Exception) -> str:
     if any(isinstance(e, ssl.SSLError) for e in _chain(error)):
         return "the secure connection failed"
     if isinstance(error, httpx.ConnectError):
-        return NO_CONNECTION
+        # A closed port refuses. A reset came from a server that got the start of a secure connection.
+        reset = any(isinstance(e, (ConnectionResetError, BrokenPipeError)) for e in _chain(error))
+        return "the secure connection failed" if reset else NO_CONNECTION
     if isinstance(error, httpx.RemoteProtocolError):
         return "the answer was not valid"
     if isinstance(error, httpx.TransportError):
