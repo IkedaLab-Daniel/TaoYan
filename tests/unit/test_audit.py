@@ -479,3 +479,13 @@ def test_pread_oserror_becomes_audit_error(tmp_path, monkeypatch):
     monkeypatch.setattr(os, "pread", boom)
     with pytest.raises(AuditError):
         verify(p)
+
+
+def test_closed_log_takes_no_records(tmp_path):
+    p = make(tmp_path, 1)
+    log = AuditLog(p, clock)
+    log.close()
+    log.close()
+    with pytest.raises(AuditError):
+        log.append("allow", "r9")
+    assert len(lines(p)) == 1

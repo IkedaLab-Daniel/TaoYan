@@ -1,0 +1,38 @@
+"""The `taoyan` command."""
+from __future__ import annotations
+
+import typer
+
+from taoyan.audit.log import AuditError, verify
+from taoyan.cli import target
+from taoyan.cli.common import REFUSED, data_root, fail, opened, refusal
+from taoyan.state import StateDir
+
+app = typer.Typer(no_args_is_help=True, add_completion=False, pretty_exceptions_enable=False,
+                  help="Recon for sites you own.")
+audit = typer.Typer(no_args_is_help=True, help="The log of everything that was asked and done.")
+app.add_typer(target.app, name="target")
+app.add_typer(audit, name="audit")
+
+
+@app.command()
+def check(hostname: str) -> None:
+    """Say whether TaoYan may contact a hostname, without contacting it."""
+    with opened() as core:
+        decision = core.check_scope(hostname)
+    if not decision.allowed:
+        fail(refusal(decision), REFUSED)
+    typer.echo(f"allowed: {decision.hostname} at {decision.address}")
+
+
+@audit.command(name="verify")
+def verify_() -> None:
+    """Check that no record was changed or removed from the middle."""
+    path = StateDir(data_root()).audit_path
+    if not path.is_file():
+        fail(f"there is no audit log in {path.parent}. Is TAOYAN_ROOT set to your TaoYan folder?")
+    try:
+        last = verify(path)
+    except AuditError as e:
+        fail(str(e))
+    typer.echo(f"The audit log is intact. Last record: {last}")

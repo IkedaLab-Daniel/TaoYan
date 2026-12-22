@@ -111,3 +111,9 @@ class StateDir:
                 raise EngineLocked(f"{self.lock_path} is held by another engine") from None
             raise
         self._lock_file = f
+
+    def release_lock(self) -> None:
+        """Give the lock up, if this object holds it."""
+        if self._lock_file is not None:
+            self._lock_file.close()
+            self._lock_file = None

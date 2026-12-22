@@ -21,8 +21,8 @@ class Registry:
         self._store = store
         self._clock = clock
 
-    def add(self, hostname: str, statement: str, valid_until: date) -> Target:
-        """Authorize `hostname` until the end of the day `valid_until`."""
+    def check_new(self, hostname: str, statement: str, valid_until: date) -> tuple[str, str, datetime]:
+        """The hostname, statement and end time as they would be saved, or an error."""
         name = parse_hostname(hostname)
         text = statement.strip() if isinstance(statement, str) else ""
         if not text or len(text) > MAX_STATEMENT or not text.isprintable():
@@ -35,7 +35,12 @@ class Registry:
         existing = self.find(name)
         if existing is not None and now < existing.valid_until:
             raise RegistryError("already registered; remove it first to change it")
-        ends = datetime.combine(valid_until + timedelta(days=1), time.min, tzinfo=now.tzinfo)
+        return name, text, datetime.combine(valid_until + timedelta(days=1), time.min, tzinfo=now.tzinfo)
+
+    def add(self, hostname: str, statement: str, valid_until: date) -> Target:
+        """Authorize `hostname` until the end of the day `valid_until`."""
+        name, text, ends = self.check_new(hostname, statement, valid_until)
+        now = self._clock()
         return self._store.add_target(name, text, now, ends, now)
 
     def remove(self, hostname: str) -> Target:

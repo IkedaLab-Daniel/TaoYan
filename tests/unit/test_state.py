@@ -181,3 +181,14 @@ def test_prepare_dir_sync_failure_raises(tmp_path, monkeypatch):
     monkeypatch.setattr(os, "fsync", boom)
     with pytest.raises(OSError):
         StateDir(tmp_path).prepare()
+
+
+def test_released_lock_can_be_taken_again(tmp_path):
+    a, b = StateDir(tmp_path), StateDir(tmp_path)
+    a.prepare()
+    a.release_lock()  # nothing held: fine
+    a.acquire_lock()
+    a.release_lock()
+    b.acquire_lock()
+    with pytest.raises(EngineLocked):
+        a.acquire_lock()

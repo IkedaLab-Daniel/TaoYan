@@ -188,6 +188,14 @@ class AuditLog:
         self._lock.release()
         return True
 
+    def close(self) -> None:
+        """Take no further records and close the file."""
+        with self._lock:
+            if self._fd >= 0:
+                self._sealed = True
+                os.close(self._fd)
+                self._fd = -1
+
     @staticmethod
     def _validate(event: Any, run_id: Any, fields: dict) -> dict:
         for name, val in (("event", event), ("run_id", run_id)):
