@@ -1,7 +1,8 @@
 # Local/lab targets and the MCP server: design
 
 Date: 2026-12-23
-Status: draft for owner review
+Status: approved by the owner, 2026-12-23, to be built as two plans: Part A, then Part B.
+Corrected the same day, before building. The corrections are marked "Corrected".
 Covers: extending the recon core to accept local/lab targets, and a stdio MCP server that exposes
 the recon tools to an MCP client such as the Claude CLI.
 Builds on: `2026-12-23-recon-cli-mvp-design.md` (the recon CLI, Xún). Read that first.
@@ -32,10 +33,9 @@ driving them, or whether there is one.** Groq, Claude-over-MCP and `--no-ai` all
   at registration. (Owner)
 - **Local targets use a lighter flow:** a quick confirmation at the terminal, no written statement and
   no expiry, still fully audited. Public targets keep the written statement + 90-day expiry. (Owner)
-- **Assumption, to confirm:** a local target is loopback or a private-range address (`127.0.0.1`,
-  `::1`, `10/8`, `172.16/12`, `192.168/16`, link-local, unique-local). A public machine is reached by
-  its hostname through the existing public path, not as a "local" target. (Call — correct if a VM of
-  yours sits on a public IP.)
+- **Lab machines are local:** the owner's VMs all run on their own computer. (Owner) A local target is
+  `localhost` or a private address: `10/8`, `172.16/12`, `192.168/16`, or IPv6 `fc00::/7`. Link-local
+  addresses are not accepted: `169.254.169.254` is where cloud servers keep their credentials. (Corrected)
 
 ## Goals
 
@@ -51,7 +51,9 @@ driving them, or whether there is one.** Groq, Claude-over-MCP and `--no-ai` all
 
 - Port scanning, service/version detection, directory guessing, exploit or vulnerability testing
   (rungs 3–4; the Cè agent and later).
-- A Claude plugin package, marketplace entry, persona or chat front-end.
+- A Claude plugin package, marketplace entry or persona.
+- The chat ("Hello" → "Recon test, look at localhost:8000") that the owner described as the main way to use
+  TaoYan with Groq. It needs Part A and its own short design. (Corrected: this was listed as unwanted.)
 - Public targets by bare IP. A public server is registered by hostname.
 - Changing what the four checks collect.
 
@@ -61,6 +63,7 @@ Any of these is a failure even if lab recon works:
 
 - A request reaches an address that is not a registered target (by redirect, discovered link, or a
   planner naming one).
+- A public site leads TaoYan to a lab machine, even a registered one. (Corrected)
 - The lighter local flow lets something be authorized without a person at the terminal.
 - The MCP server exposes a way to add, change or remove a target, or to reach `var/`.
 - The time limit expires a run while Claude is thinking or waiting for the owner to approve a call.
@@ -74,14 +77,16 @@ This is a change to `scope/` and the registry, so the CLI gains local targets to
 
 ## Target kinds
 
-A target gains a **kind**: `public` or `local`. (Call)
+A target is `public` or `local`. The name alone decides which, since a public hostname can never be
+`localhost` or an IP. Nothing extra is stored, so the two can never disagree. (Corrected)
 
 | | `public` (today) | `local` (new) |
 |---|---|---|
 | Identified by | an exact hostname (`my-site.example.com`) | `localhost` or an IP literal (`192.168.1.50`, `::1`) |
 | Authorization | written statement + end date (≤ 90 days) | a quick terminal confirmation, no statement, no expiry |
 | Address rule | resolves only to public addresses | the registered loopback/private address only |
-| Port | 80/443 | any port, given at recon time |
+| Port | 80/443 | any port, given at recon time; the run stays on it |
+| Certificate | must be valid | not checked, because lab apps sign their own (Corrected) |
 | Checks that apply | all four | `url_recon` only (the rest report "not applicable") |
 
 Both kinds are still **registered only by a person at a terminal**, both are **audited**, and both can
@@ -100,14 +105,14 @@ Everything TaoYan does to it will be recorded. [y/N]:
 
 No statement, no date. A public hostname keeps today's three prompts. Which branch is taken is decided
 by what was typed, not by a flag. (Call) An IP that is not loopback/private (i.e. a public IP) is
-refused here with a message to register the hostname instead — unless the assumption above is
-overturned.
+refused here with a message to register the hostname instead.
 
 ## Identifying and pinning a local target
 
-- A `local` target's authorized address is the literal itself (for an IP), or loopback (for
-  `localhost`, resolved to `127.0.0.1`/`::1` and required to be loopback). No public DNS is involved,
-  so there is no re-resolution and no rebinding surface. (Call)
+- A `local` target's authorized address is the literal itself, or for `localhost` the fixed pair
+  `127.0.0.1` and `::1`. No name is looked up, so DNS cannot change where it leads. (Call)
+- `127.0.0.1` and `::1` are other spellings of `localhost`. Both addresses are tried, because development
+  servers such as `php -S localhost:8000` often listen on only one of them. (Corrected)
 - `taoyan recon <target>` accepts an optional port: `recon localhost:8000`, or `recon 192.168.1.50:8080`.
   With no port, 80 then 443 as today. The port reaches `url_recon`; the gate allows any port for a
   `local` target and still only 80/443 for a `public` one. (Call)
@@ -123,13 +128,16 @@ overturned.
 - **`local` target:** the connection address must equal the target's registered loopback/private
   address. `is_public` is not applied.
 
-Redirects and discovered links are unchanged: each goes through the gate again, matched against the
-*registered targets*. So a lab app that redirects to `169.254.169.254`, `10.0.0.1` or any address you
-did not register is still refused and recorded. You open a door only to exactly what you registered.
-(Call)
+A run also has a place it may not leave when a lab machine is involved. (Corrected)
 
-New reason code, if one is needed: `address_not_registered` for a `local` target reached at the wrong
-address (Builder may fold this into the existing `address_refused`).
+- A lab machine is only visited in its own run, on the port that was given.
+- A public site that redirects to `http://localhost:9200/` is refused, even if `localhost` is registered.
+  Without this rule, any public site could make TaoYan read services on the owner's computer and send
+  the answers to Groq.
+- A lab run does not follow redirects to another port, machine or public site. It reports them.
+
+Between public sites nothing changes: each redirect goes through the gate and must be registered. The new
+reason code is `outside_run`.
 
 ## Which checks apply to a local target
 
@@ -155,9 +163,9 @@ bounding. (Call) This also helps the CLI when Groq throttling makes a run wait.
 
 ## Schema and model changes (high level; columns left to the builder)
 
-- `targets`: add `kind` (`public`/`local`); `valid_from`/`valid_until`/`statement` become optional for
-  `local`. Existing rows are `public`. A schema version bump, handled by `store/`.
-- `scope/models.py`: `Target` gains `kind`; `valid_until`/`statement` nullable.
+- No new columns, so existing databases keep working. A `local` entry has an empty statement and end date.
+  A run is saved under what was mapped, such as `localhost:8000`. (Corrected)
+- `scope/models.py`: `Target.valid_until` can be `None`, and only for a `local` name.
 - `scope/hostname.py` / a new small parser: accept an IP literal or `localhost` as a `local` target
   identifier, separate from `parse_hostname`.
 - `scope/gate.py`: `_active_target` matches either kind; `_host_of` accepts a port and keeps the
