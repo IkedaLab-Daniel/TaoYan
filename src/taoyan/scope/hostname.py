@@ -59,7 +59,7 @@ def parse_hostname(raw: object) -> str:
         raise HostnameError("not a hostname: write it like my-site.example.com, without a scheme, port or path")
     found = _SUFFIXES(name)
     if not found.suffix:
-        raise HostnameError("the name does not end in a public domain ending such as .com")
+        raise HostnameError("the name does not end in a public domain ending such as .com; for a machine of your own, use its IP")
     if not found.domain:
         raise HostnameError("that is a shared domain ending, which no single owner controls")
     return name

@@ -6,6 +6,8 @@ from datetime import datetime
 from enum import StrEnum
 from ipaddress import IPv4Address, IPv6Address
 
+from taoyan.scope.site import is_local
+
 IPAddress = IPv4Address | IPv6Address
 
 
@@ -49,9 +51,14 @@ class Target:
     hostname: str
     statement: str
     valid_from: datetime
-    valid_until: datetime
+    valid_until: datetime | None    # None only for a machine of the owner's own
     created_at: datetime
     revoked_at: datetime | None
+
+    def active(self, now: datetime) -> bool:
+        if now < self.valid_from:
+            return False
+        return is_local(self.hostname) if self.valid_until is None else now < self.valid_until
 
 
 @dataclass(frozen=True)
