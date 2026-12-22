@@ -25,7 +25,7 @@ def cli(tmp_path, clock, resolver, web, monkeypatch):
     monkeypatch.setenv("TAOYAN_ROOT", str(tmp_path))
     monkeypatch.setattr(common, "open_core", partial(
         open_core, clock=clock, resolver=resolver, connector=web.connector, ssl_context=web.client_context))
-    monkeypatch.setattr(target, "_is_interactive", lambda: True)
+    monkeypatch.setattr(target, "is_interactive", lambda: True)
     runner = CliRunner()
 
     def run(*args, answers=""):
@@ -183,7 +183,7 @@ class ScriptedModel:
 
 
 def with_model(monkeypatch, model):
-    monkeypatch.setattr(recon, "_load_model", lambda: (model, None))
+    monkeypatch.setattr(recon, "load_model", lambda: (model, None))
 
 
 def test_recon_shows_ai_summary_apart(cli, monkeypatch):
@@ -196,7 +196,7 @@ def test_recon_shows_ai_summary_apart(cli, monkeypatch):
 
 
 def test_no_ai_never_loads_a_model(cli, monkeypatch):
-    monkeypatch.setattr(recon, "_load_model", lambda: 1 / 0)
+    monkeypatch.setattr(recon, "load_model", lambda: 1 / 0)
     r = cli("recon", HOST, "--no-ai")
     assert r.exit_code == 0 and "AI" not in r.output
 

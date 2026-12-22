@@ -17,12 +17,12 @@ from taoyan.tools.run import Core
 app = typer.Typer(no_args_is_help=True, help="Register the sites and machines you own.")
 
 
-def _is_interactive() -> bool:
+def is_interactive() -> bool:
     return sys.stdin.isatty() and sys.stdout.isatty()
 
 
 def _require_person() -> None:
-    if not _is_interactive():
+    if not is_interactive():
         fail("targets can only be changed by a person at a terminal")
 
 

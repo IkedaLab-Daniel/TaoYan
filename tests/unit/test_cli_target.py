@@ -18,7 +18,7 @@ HOST = "a.example.com"
 def cli(tmp_path, clock, resolver, monkeypatch):
     monkeypatch.setenv("TAOYAN_ROOT", str(tmp_path))
     monkeypatch.setattr(common, "open_core", partial(open_core, clock=clock, resolver=resolver))
-    monkeypatch.setattr(target, "_is_interactive", lambda: True)
+    monkeypatch.setattr(target, "is_interactive", lambda: True)
     runner = CliRunner()
 
     def run(*args, answers=""):
@@ -52,7 +52,7 @@ def test_add_needs_a_terminal(cli):
 
 def test_remove_needs_a_terminal(cli):
     add(cli)
-    cli.monkeypatch.setattr(target, "_is_interactive", lambda: False)
+    cli.monkeypatch.setattr(target, "is_interactive", lambda: False)
     assert cli("target", "remove", HOST).exit_code == 1
     assert names(cli) == ["target_added"]
 
@@ -191,7 +191,7 @@ def test_lab_machine_needs_a_yes(cli, answer):
 
 
 def test_add_lab_machine_needs_a_terminal(cli):
-    cli.monkeypatch.setattr(target, "_is_interactive", lambda: False)
+    cli.monkeypatch.setattr(target, "is_interactive", lambda: False)
     r = cli("target", "add", "localhost", answers="y\n")
     assert r.exit_code == 1 and "terminal" in r.output and names(cli) == []
 
