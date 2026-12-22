@@ -5,7 +5,7 @@ import typer
 
 from taoyan.audit.log import AuditError, verify
 from taoyan.cli import recon, show, target
-from taoyan.cli.common import REFUSED, data_root, fail, opened, refusal
+from taoyan.cli.common import REFUSED, data_root, fail, log_help, opened, refusal
 from taoyan.state import StateDir
 
 app = typer.Typer(no_args_is_help=True, add_completion=False, pretty_exceptions_enable=False,
@@ -37,5 +37,5 @@ def verify_() -> None:
     try:
         last = verify(path)
     except AuditError as e:
-        fail(str(e))
+        fail(f"{e}\n{log_help(path)}")
     typer.echo(f"The audit log is intact. Last record: {last}")

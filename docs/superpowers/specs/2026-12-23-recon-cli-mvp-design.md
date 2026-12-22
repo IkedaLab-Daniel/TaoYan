@@ -177,7 +177,8 @@ Names follow the project document.
 
 - `url_recon` sends only GET requests, without credentials. A follow-up call may fetch one page that the
   site itself linked to in this run, without its query string. Paths listed in `robots.txt` as
-  disallowed are recorded, not fetched. (Call)
+  disallowed for every visitor, or for TaoYan by name, are recorded, not fetched, also when another page
+  redirects to them. If `robots.txt` cannot be read, no linked page is fetched. (Call)
 - `osint_recon` looks up the registered domain above the hostname. A name on a shared platform, such as
   `my-app.vercel.app`, has no registration of its own, and the result says so.
 - `subdomain_enum` never asks about the parent domain. Names it finds, and names in the TLS certificate,
@@ -187,7 +188,8 @@ Names follow the project document.
   only that client may follow redirects, over HTTPS to public addresses.
 
 Limits per run (Call): 12 checks, 20 requests to the site, 1 request per second, 10 seconds and 1 MB per
-response, 5 minutes in total.
+response, 5 minutes in total. Reaching a limit is not a failure: what is still possible goes on, the summary
+is written, and the run is saved as completed with a note.
 
 ## Xún, the agent
 

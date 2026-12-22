@@ -93,6 +93,37 @@ def test_site_down_still_completes(cli):
     assert r.exit_code == 0 and "could not connect" in r.output
 
 
+def test_missing_files_are_named(cli):
+    r = cli("recon", HOST, "--no-ai")
+    assert "not published: robots.txt, sitemap.xml, security.txt" in r.output
+
+
+def test_unreadable_robots_is_explained(cli):
+    cli.web.pages["/robots.txt"] = Page(503, "busy")
+    r = cli("recon", HOST, "--no-ai")
+    assert "could not be read: robots.txt" in r.output and "no linked pages" in r.output
+
+
+def test_redirect_to_a_registered_site_suggests_recon_there(cli):
+    assert cli("target", "add", "www.example.com", answers="I own it\n2026-12-31\nwww.example.com\n").exit_code == 0
+    cli.web.pages["/"] = redirect("https://www.example.com/home")
+    cli.web.pages["/home"] = Page(200, "x", HTML)
+    r = cli("recon", HOST, "--no-ai")
+    assert r.exit_code == 0 and r.output.count("taoyan recon www.example.com") == 1
+    assert "taoyan recon" not in cli("recon", "www.example.com", "--no-ai").output
+
+
+def test_a_limit_is_a_note_not_a_failure(cli):
+    send = common.open_core.keywords["connector"]
+
+    def slow(address, port):
+        cli.clock.elapsed += 400
+        return send(address, port)
+    common.open_core.keywords["connector"] = slow
+    r = cli("recon", HOST, "--no-ai")
+    assert r.exit_code == 0 and "reached the limit of 5 minutes" in r.output and "completed" in runs(cli)[0]
+
+
 def test_runs_and_show(cli):
     assert runs(cli) == ["No runs yet."]
     cli("recon", HOST, "--no-ai")

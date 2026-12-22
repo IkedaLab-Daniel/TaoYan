@@ -43,7 +43,7 @@ def _load_model() -> tuple[object | None, str | None]:
 def recon(hostname: str, no_ai: bool = typer.Option(False, "--no-ai", help="Run every check in a fixed order.")) -> None:
     """Map a site you registered."""
     model, problem = (None, None) if no_ai else _load_model()
-    note = f"ran without AI: {problem}" if problem else None
+    notes = [f"ran without AI: {problem}"] if problem else []
     summary = None
     with opened() as core:
         try:
@@ -52,15 +52,20 @@ def recon(hostname: str, no_ai: bool = typer.Option(False, "--no-ai", help="Run 
             fail(refusal(e), REFUSED)
         if model is None:
             complete = run_fixed(core, run, _progress)
+            limit = run.budget.reached()
             if not complete:
-                note = f"stopped early: {run.results[-1].detail}"
+                notes.append(f"stopped early: {run.results[-1].detail}")
+            elif limit:
+                notes.append(f"reached {limit}")
         else:
             from taoyan.agents.xun.graph import run_xun
             allowed = model.calls_left
             outcome = run_xun(core, run, model, _progress)
-            summary, note, complete = outcome.summary, outcome.note, outcome.complete
+            summary, complete = outcome.summary, outcome.complete
+            notes += [outcome.note] if outcome.note else []
             typer.echo(f"  requests to Groq: {allowed - model.calls_left} of {allowed}")
-        core.finish_run(run, summary, status="completed" if complete else "interrupted", note=note)
+        core.finish_run(run, summary, status="completed" if complete else "interrupted",
+                        note="; ".join(notes) or None)
         typer.echo(f"\n{render_run(core, run.id)}\n\nSaved. To see it again: taoyan show {run.id[:8]}")
     if not complete:
         raise typer.Exit(FAILED)

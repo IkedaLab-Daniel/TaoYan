@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterator
+from urllib.parse import urlsplit
 
 import typer
 
@@ -119,14 +120,22 @@ def _url(data: UrlData) -> Iterator[str]:
                                       ("security.txt", data.security_txt_found)) if found]
     if files:
         yield f"    also found: {', '.join(files)}"
+    if data.absent_files:
+        yield f"    not published: {', '.join(data.absent_files)}"
+    if data.unread_files:
+        yield (f"    could not be read: {', '.join(data.unread_files)}"
+               + (". Without robots.txt, no linked pages are visited" if "robots.txt" in data.unread_files else ""))
     for host in data.blocked_redirects:
         yield f"    It redirects to {host}, which is not registered. If it is yours: taoyan target add {host}"
+    for host in sorted({urlsplit(p.url).hostname for p in data.pages} - {urlsplit(data.base).hostname}):
+        yield f"    It redirects to {host}, which has its own entry. To map that site: taoyan recon {host}"
 
 
 def _page(p: PageFact) -> Iterator[str]:
     yield f"    {p.url}  {p.error if p.status is None else p.status}" + (f"  {p.title.value}" if p.title else "")
     if p.redirect_to:
-        refused = f"  (not followed: {p.redirect_refused.value})" if p.redirect_refused else ""
+        why = "robots.txt disallows it" if p.redirect_disallowed else p.redirect_refused and p.redirect_refused.value
+        refused = f"  (not followed: {why})" if why else ""
         yield f"      redirects to {p.redirect_to.value}{refused}"
     if p.technologies:
         yield f"      technology: {_joined(p.technologies)}"

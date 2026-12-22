@@ -1,3 +1,4 @@
+import shlex
 from functools import partial
 
 import pytest
@@ -138,8 +139,32 @@ def test_second_process_is_refused(cli):
     other.acquire_lock()
     r = cli("check", HOST)
     assert r.exit_code == 1 and "another TaoYan command is running" in r.output
+    other.release_lock()
 
 
 def test_statement_cannot_inject_terminal_codes(cli):
     r = cli("target", "add", HOST, answers=f"own\x1b[31m\n2026-12-31\n{HOST}\n")
     assert r.exit_code == 1 and names(cli) == []
+
+
+def test_cut_off_log_says_how_to_go_on(cli):
+    add(cli)
+    log = cli.root / "var" / "audit.jsonl"
+    with log.open("ab") as f:
+        f.write(b'{"address":nu')
+    for args in (("target", "list"), ("runs",), ("audit", "verify")):
+        r = cli(*args)
+        assert r.exit_code == 1 and "torn line" in r.output
+        command = shlex.split(r.output.strip().splitlines()[-1])
+        assert command[:2] == ["mv", str(log)]
+    damaged = log.read_bytes()
+    log.rename(command[2])
+    assert HOST in cli("target", "list").output and cli("audit", "verify").exit_code == 0
+    assert (cli.root / "var" / command[2]).read_bytes() == damaged
+
+
+def test_other_log_problems_do_not_suggest_moving_it(cli):
+    add(cli)
+    (cli.root / "var" / "audit.jsonl").chmod(0o644)
+    r = cli("runs")
+    assert r.exit_code == 1 and "private" in r.output and "mv " not in r.output

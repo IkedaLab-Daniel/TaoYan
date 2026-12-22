@@ -27,3 +27,15 @@ def test_time_runs_out():
     assert b.has_check() and b.has_request()
     clock.now += 0.1
     assert not b.has_check() and not b.has_request()
+
+
+def test_reached_names_the_limit():
+    now = [0.0]
+    b = Budget(lambda: now[0], max_checks=2, max_requests=1, seconds=300)
+    assert b.reached() is None
+    b.take_request()
+    assert b.reached() == "the limit of 1 requests to the site"
+    b.take_check(), b.take_check()
+    assert b.reached() == "the limit of 2 checks"
+    now[0] = 300
+    assert b.reached() == "the limit of 5 minutes"

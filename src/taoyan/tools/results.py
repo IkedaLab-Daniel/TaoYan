@@ -62,7 +62,8 @@ class PageFact(_Strict):
     error: str | None = None
     address: str | None = None
     redirect_to: UntrustedText | None = None
-    redirect_refused: Reason | None = None      # why the redirect was not followed
+    redirect_refused: Reason | None = None      # why the scope check did not allow the redirect
+    redirect_disallowed: bool = False           # not followed because of robots.txt
     headers: dict[str, UntrustedText] = {}
     missing_security_headers: list[str] = []
     cookies: list[CookieFact] = []
@@ -76,9 +77,12 @@ class UrlData(_Strict):
     base: str                           # the scheme and hostname that answered
     pages: list[PageFact]
     certificate: CertificateFact | None = None
-    robots_disallowed: list[UntrustedText] = []
+    robots_disallowed: list[UntrustedText] = []     # only rules that apply to TaoYan
+    robots_allowed: list[UntrustedText] = []
     sitemap_found: bool = False
     security_txt_found: bool = False
+    absent_files: list[str] = []
+    unread_files: list[str] = []        # they may exist, but gave no usable answer
     blocked_redirects: list[str] = []   # valid hostnames that are not registered
 
 

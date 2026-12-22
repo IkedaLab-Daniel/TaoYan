@@ -1,4 +1,5 @@
 import hashlib
+import errno
 import json
 import os
 import threading
@@ -489,3 +490,28 @@ def test_closed_log_takes_no_records(tmp_path):
     with pytest.raises(AuditError):
         log.append("allow", "r9")
     assert len(lines(p)) == 1
+
+
+def test_a_record_cut_short_by_a_full_disk_is_taken_back(tmp_path, monkeypatch):
+    p = tmp_path / "a.jsonl"
+    log = AuditLog(p, clock)
+    log.append("allow", "r1")
+    before, write, sizes = p.read_bytes(), os.write, []
+
+    def disk_fills_up(fd, data):
+        sizes.append(len(data))
+        if len(sizes) > 1:
+            raise OSError(errno.ENOSPC, "No space left on device")
+        return write(fd, bytes(data)[:60])
+    monkeypatch.setattr(os, "write", disk_fills_up)
+    with pytest.raises(AuditError):
+        log.append("allow", "r2")
+    monkeypatch.undo()
+    assert p.read_bytes() == before
+    with pytest.raises(AuditError):         # still closed for this run
+        log.append("allow", "r3")
+    log.close()
+    again = AuditLog(p, clock)
+    again.append("allow", "r4")
+    again.close()
+    verify(p)

@@ -60,3 +60,9 @@ def test_site_text_cannot_close_the_data_block(text):
     page = PageFact(url="https://a.example.com/", status=200, title=clean(text))
     _, user = summary_prompt(make_run(UrlData(base="https://a.example.com", pages=[page])))
     assert user.lower().count("<data>") == user.lower().count("</data>") == 1
+
+
+def test_missing_and_unread_files_are_facts():
+    data = UrlData(base="https://a.example.com", pages=[PAGE], absent_files=["security.txt"], unread_files=["robots.txt"])
+    _, user = summary_prompt(make_run(data))
+    assert "not published: security.txt" in user and "could not be read: robots.txt" in user

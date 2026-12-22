@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import ssl
 import time
-from collections.abc import Callable, Collection
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from urllib.parse import urljoin
 
@@ -65,9 +65,9 @@ class SiteClient:
         return Fetched(url, a.status, decision.address, a.headers, a.body, a.truncated, a.certificate)
 
     def follow(self, run_id: str, url: str, budget: Budget, max_hops: int = MAX_HOPS,
-               known: Collection[str] = ()) -> list[Fetched]:
+               stop_at: Callable[[str], bool] = lambda url: False) -> list[Fetched]:
         """A GET and its redirects, each authorized again. Ends at an answer, a refusal or an error,
-        or at a redirect to a URL in `known`, which the caller already has."""
+        or at a redirect to a URL that `stop_at` holds for, which is then not requested."""
         got = [self.fetch(run_id, url, budget)]
         while len(got) <= max_hops and got[-1].status in REDIRECTS:
             location = got[-1].header("location")
@@ -77,7 +77,7 @@ class SiteClient:
                 following = urljoin(got[-1].url, location)
             except ValueError:
                 following = location        # not a URL: the gate refuses and records it
-            if following in known:
+            if stop_at(following):
                 break
             got.append(self.fetch(run_id, following, budget))
         return got

@@ -69,7 +69,7 @@ def _url_facts(d: UrlData) -> Iterator[str]:
     for p in d.pages:
         yield f"{p.url} {p.error if p.status is None else p.status}" + (f' "{p.title.value}"' if p.title else "")
         if p.redirect_to:
-            yield f"redirects to {p.redirect_to.value}" + (" (not followed)" if p.redirect_refused else "")
+            yield f"redirects to {p.redirect_to.value}" + (" (not followed)" if p.redirect_refused or p.redirect_disallowed else "")
         if p.technologies:
             yield f"technology {_joined(p.technologies)}"
         if p.missing_security_headers:
@@ -83,6 +83,10 @@ def _url_facts(d: UrlData) -> Iterator[str]:
         yield f"robots.txt disallows {_joined(d.robots_disallowed)}"
     if d.security_txt_found:
         yield "has security.txt"
+    if d.absent_files:
+        yield f"not published: {', '.join(d.absent_files)}"
+    if d.unread_files:
+        yield f"could not be read: {', '.join(d.unread_files)}"
     if d.blocked_redirects:
         yield f"redirects to unregistered {', '.join(d.blocked_redirects)}"
 

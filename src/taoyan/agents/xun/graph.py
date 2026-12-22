@@ -36,9 +36,13 @@ class Planner(Protocol):
 
 
 def offered(run: Run) -> list[NextStep]:
-    """Every step that makes sense now, without `finish`. Empty if nothing is left to do."""
+    """Every step that makes sense and is within the limits now, without `finish`. Can be empty."""
+    if not run.budget.has_check():
+        return []
     visited = {urlsplit(p.url).path for r in run.results if isinstance(r.data, UrlData) for p in r.data.pages}
     paths = sorted(run.known_paths - visited, key=lambda p: (p.count("/"), len(p), p))[:MAX_PATHS_OFFERED]
+    if not run.budget.has_request():
+        paths = []
     done = {r.check for r in run.results}
     return ([NextStep(action="page", path=p) for p in paths]
             + [NextStep(action=check.value) for check in _ONCE if check not in done])
@@ -87,12 +91,13 @@ def run_xun(core: Core, run: Run, model: Planner, on_result: Callable[[CheckResu
         return {} if run_fixed(core, run, on_result) else {"stopped": run.results[-1].detail}
 
     def summarize(state: XunState) -> XunState:
-        if state.get("model_down"):
-            return {}
-        try:
-            return {"summary": model.ask(*summary_prompt(run), Summary, SUMMARY_OUTPUT)}
-        except (ModelUnavailable, InvalidAnswer) as e:
-            return {"summary_problem": str(e)}
+        end: XunState = {"limit": run.budget.reached()}
+        if not state.get("model_down"):
+            try:
+                end["summary"] = model.ask(*summary_prompt(run), Summary, SUMMARY_OUTPUT)
+            except (ModelUnavailable, InvalidAnswer) as e:
+                end["summary_problem"] = str(e)
+        return end
 
     def after_plan(state: XunState) -> str:
         if state.get("fallback"):
@@ -118,6 +123,8 @@ def run_xun(core: Core, run: Run, model: Planner, on_result: Callable[[CheckResu
     notes = []
     if end.get("stopped"):
         notes.append(f"stopped early: {end['stopped']}")
+    if end.get("limit"):
+        notes.append(f"reached {end['limit']}")
     if end.get("fallback"):
         notes.append(f"ran in the fixed order: {end['fallback']}")
     if end.get("summary_problem"):

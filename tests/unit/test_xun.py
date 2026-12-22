@@ -8,7 +8,7 @@ from taoyan.agents.xun.state import NextStep
 from taoyan.llm.provider import InvalidAnswer, ModelUnavailable
 from taoyan.tools.results import Summary, SummaryPoint
 from taoyan.tools.run import open_core
-from web_server import Page
+from web_server import Page, redirect
 
 HOST = "a.example.com"
 HTML = [("Content-Type", "text/html")]
@@ -161,3 +161,46 @@ def test_site_down(xun):
     xun.web.ports.update({80: 1, 443: 1})
     out = xun(Script(step("finish")))
     assert out.complete and xun.run.results[1].status == "failed"
+
+
+# --- limits: the run did its job, so it still gets its lookups and its summary ---
+
+def linked(web, *paths):
+    web.pages["/"] = Page(200, "".join(f'<a href="{p}">x</a>' for p in paths), HTML)
+
+
+def test_requests_used_up_still_gives_lookups_and_summary(xun):
+    linked(xun.web, *(f"/p{i}" for i in range(9)))
+    xun.web.pages.update({f"/p{i}": redirect("/auth/start") for i in range(9)})
+    xun.web.pages.update({"/auth/start": redirect("/login"), "/login": Page(200, "x", HTML)})
+    model = Script(*[step("page", f"/p{i}") for i in range(5)], step("osint_recon"), step("finish"))
+    out = xun(model)
+    assert len(xun.web.seen) == 20 and "osint_recon" in checks(xun)
+    assert "- page" not in model.planned[5][2] and "- osint_recon" in model.planned[5][2]
+    assert (out.complete, out.summary) == (True, SUMMARY) and "20 requests" in out.note
+
+
+def test_requests_used_up_inside_a_page(xun):
+    linked(xun.web, *(f"/p{i}" for i in range(9)))
+    xun.web.pages.update({f"/p{i}": redirect("/auth/start") for i in range(1, 9)})
+    xun.web.pages.update({"/p0": Page(200, "x", HTML), "/auth/start": redirect("/login"), "/login": Page(200, "x", HTML)})
+    out = xun(Script(*[step("page", f"/p{i}") for i in range(6)], step("finish")))
+    assert xun.run.results[-1].reason == "budget_spent" and len(xun.web.seen) == 20
+    assert (out.complete, out.summary) == (True, SUMMARY) and "20 requests" in out.note
+
+
+def test_checks_used_up_still_gives_a_summary(xun):
+    linked(xun.web, *(f"/p{i}" for i in range(10)))
+    model = Script(*[step("page", f"/p{i}") for i in range(10)], step("osint_recon"), calls=20)
+    out = xun(model)
+    assert len(checks(xun)) == 12 and len(model.planned) == 10
+    assert (out.complete, out.summary) == (True, SUMMARY) and "12 checks" in out.note
+
+
+def test_time_used_up_still_gives_a_summary(xun, clock):
+    class Slow(Script):
+        def ask(self, *a):
+            clock.sleep(400)
+            return super().ask(*a)
+    out = xun(Slow(step("osint_recon")))
+    assert (out.complete, out.summary) == (True, SUMMARY) and "5 minutes" in out.note

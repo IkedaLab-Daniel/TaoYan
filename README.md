@@ -51,6 +51,7 @@ rm var/STOP
 ```
 
 If there is no key, or Groq fails or its quota is used up, `recon` goes on in the fixed order and says so.
+When a run reaches one of its limits, it still finishes with what it has, and a note names the limit.
 
 ## What it does and does not do
 
@@ -62,6 +63,15 @@ Others see some of this:
 
 - **DNS, RDAP (rdap.org and the domain's registry) and crt.sh** see the name being looked up.
 - **Groq** gets shortened results, but never cookie values. Use `--no-ai` to keep results on your computer.
+
+Pages that your `robots.txt` disallows for every visitor, or for `TaoYan` by name, are not opened. If
+`robots.txt` cannot be read, only the home page is.
+
+## If the audit log is damaged
+
+A crash can cut off the last line of `var/audit.jsonl`. TaoYan then stops at every command and prints an `mv`
+command. Run it to keep the old log under another name and go on with a new one. Your sites and past runs are
+in another file and stay as they are. If nothing crashed, first find out what changed the log.
 
 ## Known limits
 

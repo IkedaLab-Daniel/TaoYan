@@ -2,16 +2,18 @@
 from __future__ import annotations
 
 import os
+import shlex
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import datetime
 from pathlib import Path
 from typing import NoReturn
 
 import typer
 
-from taoyan.audit.log import AuditError
+from taoyan.audit.log import AuditError, verify
 from taoyan.scope.models import Decision, Denied, Reason
-from taoyan.state import EngineLocked, StateDirError
+from taoyan.state import EngineLocked, StateDir, StateDirError
 from taoyan.store.db import StoreError
 from taoyan.tools.run import Core, NoDataError, open_core
 
@@ -39,9 +41,21 @@ def opened(*, create: bool = False) -> Iterator[Core]:
     except EngineLocked:
         fail("another TaoYan command is running in this folder; wait for it to finish")
     except AuditError as e:
-        fail(f"the audit log cannot be used: {e}\nSee what happened with `taoyan audit verify`.")
+        fail(f"the audit log cannot be used: {e}\n{log_help(StateDir(data_root()).audit_path)}")
     except (StateDirError, StoreError) as e:
         fail(str(e))
+
+
+def log_help(path: Path) -> str:
+    """How to go on. A damaged log is never repaired or replaced silently: the owner should know."""
+    try:
+        verify(path)
+    except AuditError:
+        aside = path.with_name(f"audit-damaged-{datetime.now():%Y%m%d-%H%M%S}.jsonl")
+        return ("A crash can cut off the last line. Any other damage means that something changed the file.\n"
+                "To keep it and go on with a new log:\n"
+                f"  mv {shlex.quote(str(path))} {shlex.quote(str(aside))}")
+    return "The records in it are intact. If the disk is full, make room and try again."
 
 
 def refusal(refused: Decision | Denied) -> str:

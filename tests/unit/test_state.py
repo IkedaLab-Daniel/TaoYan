@@ -119,6 +119,7 @@ def test_second_lock_holder_is_refused(tmp_path):
     s.prepare()
     s.acquire_lock()
     assert run_child(tmp_path) == 3
+    s.release_lock()
 
 
 def test_lock_released_when_holder_dies(tmp_path):
@@ -127,6 +128,7 @@ def test_lock_released_when_holder_dies(tmp_path):
     assert run_child(tmp_path) == 0   # child takes and drops it by exiting
     s.acquire_lock()
     assert run_child(tmp_path) == 3
+    s.release_lock()
 
 
 def test_reacquire_same_object_is_noop(tmp_path):
@@ -135,6 +137,7 @@ def test_reacquire_same_object_is_noop(tmp_path):
     s.acquire_lock()
     s.acquire_lock()
     assert run_child(tmp_path) == 3  # still held
+    s.release_lock()
 
 
 def test_other_object_same_root_is_refused(tmp_path):
@@ -143,6 +146,7 @@ def test_other_object_same_root_is_refused(tmp_path):
     a.acquire_lock()
     with pytest.raises(EngineLocked):
         b.acquire_lock()
+    a.release_lock()
 
 
 def test_lock_symlink_refused(tmp_path):
@@ -192,3 +196,4 @@ def test_released_lock_can_be_taken_again(tmp_path):
     b.acquire_lock()
     with pytest.raises(EngineLocked):
         a.acquire_lock()
+    b.release_lock()

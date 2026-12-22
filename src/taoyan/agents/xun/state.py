@@ -22,6 +22,7 @@ class XunState(TypedDict, total=False):
     fallback: str               # why the fixed order took over
     model_down: bool            # the model cannot be asked again in this run
     stopped: str                # why the run ended early
+    limit: str | None           # the limit that was reached, if any
     summary: Summary | None
     summary_problem: str
 

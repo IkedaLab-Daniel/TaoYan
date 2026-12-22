@@ -17,6 +17,7 @@ from taoyan.scope.budget import Budget
 from taoyan.scope.hostname import HostnameError, parse_hostname
 from taoyan.scope.models import Check, Decision, Denied, IPAddress, Reason
 from taoyan.scope.registry import Registry
+from taoyan.scope.url import without_secrets
 from taoyan.state import StateDir
 
 _PORTS = {"http": 80, "https": 443}
@@ -45,8 +46,7 @@ def _shown_params(params: object) -> dict[str, str] | str:
 
 
 def _shown_url(url: object) -> str:
-    """Without its query and fragment, which can hold secrets."""
-    return _shown(url).split("?")[0].split("#")[0]
+    return _shown(without_secrets(url) if type(url) is str else url)
 
 
 class Gate:

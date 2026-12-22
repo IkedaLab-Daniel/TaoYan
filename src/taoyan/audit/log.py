@@ -230,11 +230,25 @@ class AuditLog:
         record = dict(body, hash=_hash(body))
         line = (_canonical(record) + "\n").encode("ascii")
         view, written = memoryview(line), 0
-        while written < len(line):
-            n = os.write(self._fd, view[written:])
-            if n <= 0:
-                raise AuditError("audit write made no progress")
-            written += n
-        sync_fd(self._fd)
+        try:
+            while written < len(line):
+                n = os.write(self._fd, view[written:])
+                if n <= 0:
+                    raise AuditError("audit write made no progress")
+                written += n
+            sync_fd(self._fd)
+        except BaseException:
+            self._take_back_partial(len(line))
+            raise
         self._size += len(line)
         self._last = record["hash"]
+
+    def _take_back_partial(self, length: int) -> None:
+        """Remove a record that was cut short, as on a full disk: with it, the log could not be opened
+        again. Nothing was allowed because of it. A complete record stays."""
+        try:
+            if self._size < os.fstat(self._fd).st_size < self._size + length:
+                os.ftruncate(self._fd, self._size)
+                sync_fd(self._fd)
+        except OSError:
+            pass

@@ -231,3 +231,100 @@ def test_long_redirect_urls_are_cut(site):
     site.pages["/"] = redirect("/" + "y" * 5000)
     r = site.recon()
     assert r.status == "ok" and max(len(p.url) for p in r.data.pages) <= 256
+
+
+LINKS = "".join(f'<a href="{p}">x</a>' for p in ("/a", "/doc.pdf", "/admin/x", "/admin/open"))
+ALL = {"/a", "/doc.pdf", "/admin/x", "/admin/open"}
+
+
+@pytest.mark.parametrize("robots, visitable, disallowed", [
+    ("User-agent: *\nAllow: /\n\nUser-agent: GPTBot\nUser-agent: CCBot\nDisallow: /", ALL, []),
+    ("User-agent: *\nDisallow: /*?s=\nDisallow: /*.pdf$", ALL - {"/doc.pdf"}, ["/*?s=", "/*.pdf$"]),
+    ("User-agent: *\nDisallow: /admin\nAllow: /admin/open", ALL - {"/admin/x"}, ["/admin"]),
+    ("User-agent: *\nDisallow: /\n\nUser-agent: TaoYan\nDisallow: /admin", {"/a", "/doc.pdf"}, ["/admin"]),
+    ("\ufeffUser-Agent: *\r\nCrawl-delay: 5\r\nDisallow: /admin # x\r\n", {"/a", "/doc.pdf"}, ["/admin"]),
+    ("User-agent: *\nDisallow: /a\n\nUser-agent: *\nDisallow: /doc", set(), ["/a", "/doc"]),
+    ("User-agent: *\nDisallow: /", set(), ["/"]),
+    ("User-agent: *\nDisallow:", ALL, []),
+])
+def test_robots_rules_that_apply_to_us(site, robots, visitable, disallowed):
+    site.pages["/"] = Page(200, LINKS, HTML)
+    site.pages["/robots.txt"] = Page(200, robots, TEXT)
+    data = site.recon().data
+    assert site.run.known_paths == visitable
+    assert [d.value for d in data.robots_disallowed] == disallowed
+
+
+def test_robots_rules_hold_for_links_found_later(site):
+    site.pages["/"] = Page(200, '<a href="/a">x</a>', HTML)
+    site.pages["/a"] = Page(200, LINKS, HTML)
+    site.pages["/robots.txt"] = Page(200, "User-agent: *\nDisallow: /admin\nAllow: /admin/open", TEXT)
+    site.recon()
+    site.recon(path="/a")
+    assert site.run.known_paths == ALL - {"/admin/x"}
+
+
+def test_redirect_to_a_disallowed_page_is_not_followed(site):
+    site.pages["/"] = Page(200, '<a href="/account">x</a>', HTML)
+    site.pages["/account"] = redirect("/admin/login")
+    site.pages["/robots.txt"] = Page(200, "User-agent: *\nDisallow: /admin", TEXT)
+    site.recon()
+    r = site.recon(path="/account")
+    assert r.status == "ok" and "/admin/login" not in [p for _, p in paths(site)]
+    (page,) = r.data.pages
+    assert page.redirect_disallowed and page.redirect_to.value == f"https://{HOST}/admin/login"
+
+
+def test_well_known_files_that_redirect(site):
+    site.pages.update({
+        "/": Page(200, LINKS, HTML),
+        FILES[0]: redirect("/r.txt"), "/r.txt": Page(200, "User-agent: *\nDisallow: /admin", TEXT),
+        FILES[1]: redirect("/wp-sitemap.xml"),
+        "/wp-sitemap.xml": Page(200, f"<loc>https://{HOST}/post</loc>", [("Content-Type", "application/xml")]),
+        FILES[2]: redirect("/s.txt"), "/s.txt": Page(200, "Contact: mailto:me@example.com", TEXT)})
+    data = site.recon().data
+    assert [d.value for d in data.robots_disallowed] == ["/admin"]
+    assert data.sitemap_found and data.security_txt_found and (data.absent_files, data.unread_files) == ([], [])
+    assert site.run.known_paths == {"/a", "/doc.pdf", "/post"}
+    assert len(data.pages) == 2         # the files are not pages
+
+
+@pytest.mark.parametrize("answer", [
+    Page(503, "busy", TEXT), Page(429, "slow down", TEXT), redirect("https://www.example.com/robots.txt"),
+    redirect("/robots.txt"), Page(200, b"\x0b\x02\x80abc", TEXT + [("Content-Encoding", "br")])])
+def test_unreadable_robots_offers_no_pages(site, answer):
+    site.pages["/"] = Page(200, LINKS, HTML)
+    site.pages["/robots.txt"] = answer
+    r = site.recon()
+    assert r.status == "ok" and r.data.unread_files == ["robots.txt"] and "robots.txt" not in r.data.absent_files
+    assert site.run.known_paths == set()
+    assert not any(host == "www.example.com" for _, host, _, _ in site.seen)
+
+
+@pytest.mark.parametrize("answer", [Page(404, "no", TEXT), Page(403, "<Error/>", [("Content-Type", "application/xml")]),
+                                    Page(200, "<!DOCTYPE html><title>App</title>", HTML), Page(200, "", TEXT)])
+def test_absent_files_are_named(site, answer):
+    site.default = answer
+    site.pages["/"] = Page(200, LINKS, HTML)
+    data = site.recon().data
+    assert data.absent_files == ["robots.txt", "sitemap.xml", "security.txt"] and data.unread_files == []
+    assert site.run.known_paths == ALL
+
+
+def test_files_with_unexpected_content_are_not_called_absent(site):
+    site.pages.update({FILES[1]: Page(200, '{"error": "x"}', TEXT), FILES[2]: Page(200, "hello", TEXT)})
+    data = site.recon().data
+    assert data.unread_files == ["sitemap.xml", "security.txt"] and data.absent_files == ["robots.txt"]
+
+
+def test_sitemap_with_cdata(site):
+    site.pages["/sitemap.xml"] = Page(200, f"<urlset><loc>\n<![CDATA[https://{HOST}/c]]>\n</loc></urlset>",
+                                      [("Content-Type", "application/xml")])
+    assert site.recon().data.sitemap_found and site.run.known_paths == {"/c"}
+
+
+def test_password_in_a_redirect_is_not_kept(site):
+    site.pages["/"] = redirect(f"https://admin:s3cret@{HOST}/in")
+    r = site.recon()
+    assert r.data.pages[0].redirect_to.value == f"https://{HOST}/in"
+    assert "s3cret" not in r.model_dump_json() and "s3cret" not in json.dumps(read_audit(site.root))
