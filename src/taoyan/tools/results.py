@@ -5,7 +5,7 @@ import unicodedata
 from dataclasses import dataclass
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
 from taoyan.scope.models import Reason
 
@@ -83,6 +83,14 @@ class UrlData(_Strict):
 
 
 Data = Annotated[DnsData | UrlData, Field(discriminator="kind")]
+
+
+_DATA = TypeAdapter(Data)
+
+
+def load_data(text: str) -> Data:
+    """The typed data of a saved result."""
+    return _DATA.validate_json(text)
 
 
 class CheckResult(_Strict):

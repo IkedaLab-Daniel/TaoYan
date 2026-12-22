@@ -47,7 +47,7 @@ class WebServer:
                 path = self.path.split("?")[0]
                 page = site.pages.get((scheme, path)) or site.pages.get(path) or site.default
                 time.sleep(page.delay)
-                self.send_response(page.status)
+                self.send_response_only(page.status)    # no Server header of its own
                 for name, value in page.headers:
                     self.send_header(name, value)
                 if page.chunks is None:

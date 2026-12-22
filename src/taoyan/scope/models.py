@@ -32,12 +32,14 @@ class Reason(StrEnum):
 
 
 class Denied(Exception):
-    """The scope check refused. `detail` is short fixed text, never raw input."""
+    """The scope check refused. `detail` is short fixed text, never raw input. `hostname` is set
+    for a valid name, so that the caller can suggest registering it."""
 
-    def __init__(self, reason: Reason, detail: str) -> None:
+    def __init__(self, reason: Reason, detail: str, hostname: str = "") -> None:
         super().__init__(f"{reason.value}: {detail}")
         self.reason = reason
         self.detail = detail
+        self.hostname = hostname
 
 
 @dataclass(frozen=True)

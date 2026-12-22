@@ -1,0 +1,134 @@
+import json
+import subprocess
+import sys
+from functools import partial
+
+import pytest
+from typer.testing import CliRunner
+
+from taoyan.cli import common, target
+from taoyan.cli.main import app
+from taoyan.tools.run import open_core
+from web_server import Page, redirect
+
+HOST = "a.example.com"
+HTML = [("Content-Type", "text/html")]
+
+
+@pytest.fixture
+def cli(tmp_path, clock, resolver, web, monkeypatch):
+    resolver.record_sets.update({(HOST, "A"): ["93.184.215.14"], ("example.com", "NS"): ["ns1.example.net."]})
+    monkeypatch.setenv("TAOYAN_ROOT", str(tmp_path))
+    monkeypatch.setattr(common, "open_core", partial(
+        open_core, clock=clock, resolver=resolver, connector=web.connector, ssl_context=web.client_context))
+    monkeypatch.setattr(target, "_is_interactive", lambda: True)
+    runner = CliRunner()
+
+    def run(*args, answers=""):
+        return runner.invoke(app, args, input=answers)
+    run.root, run.web, run.clock = tmp_path, web, clock
+    web.pages["/"] = Page(200, "<title>My shop</title>", HTML + [("Server", "nginx"), ("Set-Cookie", "sid=1")])
+    assert run("target", "add", HOST, answers=f"I own it\n2026-12-31\n{HOST}\n").exit_code == 0
+    return run
+
+
+def runs(cli):
+    return cli("runs").output.splitlines()
+
+
+def test_recon_no_ai(cli):
+    r = cli("recon", HOST, "--no-ai")
+    assert r.exit_code == 0, r.output
+    for text in ("dns_lookup", "url_recon", "osint_recon", "subdomain_enum", "My shop", "nginx", "93.184.215.14",
+                 "content-security-policy", "sid", "ns1.example.net", "taoyan show"):
+        assert text in r.output
+    assert "completed" in runs(cli)[0]
+
+
+def test_unregistered_host(cli):
+    r = cli("recon", "other.example.com", "--no-ai")
+    assert r.exit_code == 3 and "taoyan target add other.example.com" in r.output
+    assert cli.web.seen == [] and runs(cli) == ["No runs yet."]
+
+
+def test_blocked_redirect_is_explained(cli):
+    cli.web.pages["/"] = redirect("https://www.example.com/")
+    r = cli("recon", HOST, "--no-ai")
+    assert r.exit_code == 0 and "taoyan target add www.example.com" in r.output
+
+
+def test_other_refused_redirect_is_explained(cli):
+    cli.web.pages["/"] = redirect("http://127.0.0.1/")
+    r = cli("recon", HOST, "--no-ai")
+    assert "not followed" in r.output and "target add 127" not in r.output
+
+
+def test_stop_file_mid_run(cli):
+    send = cli.web.connector
+
+    def stop(address, port):
+        (cli.root / "var" / "STOP").touch()
+        return send(address, port)
+    cli.web.connector = stop
+    common.open_core.keywords["connector"] = stop
+    r = cli("recon", HOST, "--no-ai")
+    assert r.exit_code == 1 and "stop_file" in r.output and "osint_recon" not in r.output
+    assert "interrupted" in runs(cli)[0]
+
+
+def test_ctrl_c(cli):
+    def press(address, port):
+        raise KeyboardInterrupt
+    common.open_core.keywords["connector"] = press
+    r = cli("recon", HOST, "--no-ai")
+    assert r.exit_code != 0 and "interrupted" in runs(cli)[0]
+
+
+def test_site_down_still_completes(cli):
+    cli.web.ports.update({80: 1, 443: 1})
+    r = cli("recon", HOST, "--no-ai")
+    assert r.exit_code == 0 and "could not connect" in r.output
+
+
+def test_runs_and_show(cli):
+    assert runs(cli) == ["No runs yet."]
+    cli("recon", HOST, "--no-ai")
+    cli.clock.elapsed += 60
+    cli("recon", HOST, "--no-ai")
+    newest, oldest = runs(cli)
+    assert newest > oldest and HOST in newest
+    run_id = newest.split()[2]
+    shown = cli("show", run_id)
+    assert shown.exit_code == 0 and "My shop" in shown.output
+    data = json.loads(cli("show", run_id, "--json").output)
+    assert data["hostname"] == HOST and [r["number"] for r in data["results"]] == [1, 2, 3, 4]
+    assert data["results"][1]["data"]["pages"][0]["title"]["value"] == "My shop"
+    assert cli("runs", "b.example.com").output == "No runs yet.\n"
+
+
+def test_show_unknown_and_short_ids(cli):
+    cli("recon", HOST, "--no-ai")
+    run_id = runs(cli)[0].split()[2]
+    assert cli("show", run_id[:8]).exit_code == 0
+    assert cli("show", "zzzz").exit_code == 1 and cli("show", "").exit_code == 1
+
+
+def test_candidates_shown_as_not_contacted(cli):
+    r = cli("recon", HOST, "--no-ai")
+    line = next(x for x in r.output.splitlines() if "www.example.com" in x)
+    assert "not contacted" in r.output and "certificate" in line
+
+
+def test_markup_from_the_site_is_plain_text(cli):
+    cli.web.pages["/"] = Page(200, "<title>[red]x[/red] [link=http://e]</title>", HTML)
+    assert "[red]x[/red] [link=http://e]" in cli("recon", HOST, "--no-ai").output
+
+
+def test_works_without_ai_packages():
+    code = ("import sys\n"
+            "for name in ('langgraph', 'langchain_core', 'langchain_groq', 'groq', 'langsmith', 'dotenv'):\n"
+            "    sys.modules[name] = None\n"
+            "from taoyan.cli.main import app\n"
+            "from typer.testing import CliRunner\n"
+            "sys.exit(CliRunner().invoke(app, ['recon', '--help']).exit_code)\n")
+    assert subprocess.run([sys.executable, "-c", code], timeout=30).returncode == 0

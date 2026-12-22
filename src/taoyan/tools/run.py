@@ -106,7 +106,7 @@ class Core:
         run_id = uuid4().hex
         decision = self._gate.authorize_run(run_id, hostname)
         if not decision.allowed:
-            raise Denied(decision.reason, decision.detail)
+            raise Denied(decision.reason, decision.detail, decision.hostname)
         target = self.registry.find(decision.hostname)
         self.store.create_run(run_id, target.id, target.hostname, planner, self.now())
         return Run(run_id, target.hostname, planner, Budget(self._clock.monotonic))

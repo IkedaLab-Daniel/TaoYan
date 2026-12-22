@@ -4,7 +4,7 @@ from __future__ import annotations
 import typer
 
 from taoyan.audit.log import AuditError, verify
-from taoyan.cli import target
+from taoyan.cli import recon, show, target
 from taoyan.cli.common import REFUSED, data_root, fail, opened, refusal
 from taoyan.state import StateDir
 
@@ -13,6 +13,9 @@ app = typer.Typer(no_args_is_help=True, add_completion=False, pretty_exceptions_
 audit = typer.Typer(no_args_is_help=True, help="The log of everything that was asked and done.")
 app.add_typer(target.app, name="target")
 app.add_typer(audit, name="audit")
+app.command()(recon.recon)
+app.command()(show.runs)
+app.command()(show.show)
 
 
 @app.command()

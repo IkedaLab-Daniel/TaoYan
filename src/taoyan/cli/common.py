@@ -10,7 +10,7 @@ from typing import NoReturn
 import typer
 
 from taoyan.audit.log import AuditError
-from taoyan.scope.models import Decision, Reason
+from taoyan.scope.models import Decision, Denied, Reason
 from taoyan.state import EngineLocked, StateDirError
 from taoyan.store.db import StoreError
 from taoyan.tools.run import Core, NoDataError, open_core
@@ -44,8 +44,8 @@ def opened(*, create: bool = False) -> Iterator[Core]:
         fail(str(e))
 
 
-def refusal(decision: Decision) -> str:
-    text = f"refused ({decision.reason.value}): {decision.detail}"
-    if decision.reason is Reason.not_registered:
-        text += f"\nIf it is yours, register it: taoyan target add {decision.hostname}"
+def refusal(refused: Decision | Denied) -> str:
+    text = f"refused ({refused.reason.value}): {refused.detail}"
+    if refused.reason is Reason.not_registered:
+        text += f"\nIf it is yours, register it: taoyan target add {refused.hostname}"
     return text

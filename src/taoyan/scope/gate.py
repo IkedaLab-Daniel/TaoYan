@@ -108,9 +108,9 @@ class Gate:
             raise Denied(Reason.hostname_invalid, "not a valid public hostname") from None
         target = self._registry.find(name)
         if target is None:
-            raise _NotRegistered(name)
+            raise Denied(Reason.not_registered, "this exact hostname is not registered", name)
         if not target.valid_from <= self._clock() < target.valid_until:
-            raise Denied(Reason.not_active, "the authorization is not valid at this time")
+            raise Denied(Reason.not_active, "the authorization is not valid at this time", name)
         return name
 
     def _address(self, name: str) -> IPAddress:
@@ -126,10 +126,8 @@ class Gate:
                 fields: dict[str, Any], take: Callable[[], None] | None = None) -> Decision:
         try:
             decision = checks()
-        except _NotRegistered as e:
-            decision = Decision(False, e.reason, e.detail, e.hostname)
         except Denied as e:
-            decision = Decision(False, e.reason, e.detail, "")
+            decision = Decision(False, e.reason, e.detail, e.hostname)
         except Exception:
             decision = Decision(False, Reason.internal_error, "internal error", "")
         event = "dry_run" if kind is None else f"{kind}_{'allowed' if decision.allowed else 'denied'}"
@@ -143,14 +141,6 @@ class Gate:
             return replace(decision, allowed=False, reason=Reason.audit_failed,
                            detail="the audit log could not be written", address=None)
         return decision
-
-
-class _NotRegistered(Denied):
-    """Carries the valid name, so that the caller can suggest registering it."""
-
-    def __init__(self, hostname: str) -> None:
-        super().__init__(Reason.not_registered, "this exact hostname is not registered")
-        self.hostname = hostname
 
 
 def _allow(hostname: str, address: IPAddress | None = None) -> Decision:
