@@ -10,7 +10,7 @@ import asyncio
 import ssl
 import time
 import zlib
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Collection, Iterator
 from dataclasses import dataclass, field
 from urllib.parse import urljoin, urlsplit
 
@@ -78,8 +78,10 @@ class SiteClient:
         except Exception as e:
             return Fetched(url, address=decision.address, error=_problem(e))
 
-    def follow(self, run_id: str, url: str, budget: Budget, max_hops: int = MAX_HOPS) -> list[Fetched]:
-        """A GET and its redirects, each authorized again. Ends at an answer, a refusal or an error."""
+    def follow(self, run_id: str, url: str, budget: Budget, max_hops: int = MAX_HOPS,
+               known: Collection[str] = ()) -> list[Fetched]:
+        """A GET and its redirects, each authorized again. Ends at an answer, a refusal or an error,
+        or at a redirect to a URL in `known`, which the caller already has."""
         got = [self.fetch(run_id, url, budget)]
         while len(got) <= max_hops and got[-1].status in REDIRECTS:
             location = got[-1].header("location")
@@ -89,6 +91,8 @@ class SiteClient:
                 following = urljoin(got[-1].url, location)
             except ValueError:
                 following = location        # not a URL: the gate refuses and records it
+            if following in known:
+                break
             got.append(self.fetch(run_id, following, budget))
         return got
 

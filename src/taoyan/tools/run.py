@@ -1,6 +1,7 @@
 """The core: the only way to do anything. Every caller, with or without AI, goes through here."""
 from __future__ import annotations
 
+import ssl
 import time
 from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager
@@ -18,10 +19,13 @@ from taoyan.scope.registry import Registry
 from taoyan.state import StateDir
 from taoyan.store.db import Store
 from taoyan.tools.dns import DnsResolver, dns_lookup
-from taoyan.tools.results import CheckResult, Summary, SummaryPoint, ToolOutcome, plain
+from taoyan.tools.http import url_recon
+from taoyan.tools.results import CheckResult, Summary, SummaryPoint, ToolOutcome, UrlData, plain
+from taoyan.tools.site_client import Connector, SiteClient
 
 MAX_POINTS = 10
 MAX_POINT_TEXT = 500
+MAX_PATHS = 50
 _MAX_CHECK_NAME = 64
 
 
@@ -57,15 +61,18 @@ class SystemClock:
 
 class Core:
     def __init__(self, state: StateDir, store: Store, audit: AuditLog, clock: SystemClock,
-                 resolver: DnsResolver) -> None:
+                 resolver: DnsResolver, connector: Connector | None = None,
+                 ssl_context: ssl.SSLContext | None = None) -> None:
         self.store = store
         self.audit = audit
         self.registry = Registry(store, clock.now)
         self._clock = clock
         self._resolver = resolver
         self._gate = Gate(self.registry, resolver, audit, state, clock.now)
+        self._site = SiteClient(self._gate, connector, ssl_context, clock.sleep, clock.monotonic)
         self._tools: dict[Check, Callable[[Run, dict], ToolOutcome]] = {
             Check.dns_lookup: lambda run, params: dns_lookup(resolver, run.hostname),
+            Check.url_recon: self._url_recon,
         }
 
     def now(self) -> datetime:
@@ -113,9 +120,10 @@ class Core:
         if decision.allowed:
             outcome = self._use_tool(run, Check(check), params)
         else:
-            outcome = ToolOutcome("refused", decision.detail)
-        run.known_paths |= outcome.known_paths
-        return self._save(run, check, params, outcome, None if decision.allowed else decision)
+            outcome = ToolOutcome("refused", decision.detail, reason=decision.reason)
+        room = MAX_PATHS - len(run.known_paths)
+        run.known_paths.update(sorted(outcome.known_paths - run.known_paths)[:room])
+        return self._save(run, check, params if decision.allowed else {}, outcome)
 
     def finish_run(self, run: Run, summary: Summary | None = None, *,
                    status: Literal["completed", "interrupted", "failed"] = "completed",
@@ -138,17 +146,20 @@ class Core:
         except Exception:
             return ToolOutcome("failed", "the check stopped because of an unexpected problem")
 
-    def _save(self, run: Run, check: object, params: object, outcome: ToolOutcome,
-              refused: Decision | None) -> CheckResult:
+    def _url_recon(self, run: Run, params: dict) -> ToolOutcome:
+        earlier = next((r.data for r in run.results if isinstance(r.data, UrlData)), None)
+        return url_recon(self._site, run.id, run.hostname, params.get("path"), run.budget, earlier)
+
+    def _save(self, run: Run, check: object, params: dict, outcome: ToolOutcome) -> CheckResult:
+        """`params` is empty for a refused check: those can be anything, and the audit log has them."""
         name = plain(check, _MAX_CHECK_NAME) if isinstance(check, str) else "?"
-        saved = {} if refused is not None else params     # refused ones can be anything; the log has them
         data = None if outcome.data is None else outcome.data.model_dump_json()
-        detail = outcome.detail if refused is None else f"{refused.reason.value}: {outcome.detail}"
-        number = self.store.add_result(run.id, name, saved, outcome.status, detail, data, self.now())
+        detail = outcome.detail if outcome.reason is None else f"{outcome.reason.value}: {outcome.detail}"
+        number = self.store.add_result(run.id, name, params, outcome.status, detail, data, self.now())
         for source, hostname in outcome.candidates:
             self.store.add_candidates(run.id, source, [hostname])
         result = CheckResult(number=number, check=name, status=outcome.status, detail=detail, data=outcome.data,
-                             reason=None if refused is None else refused.reason)
+                             reason=outcome.reason)
         run.results.append(result)
         return result
 
@@ -165,7 +176,8 @@ def _supported(summary: Summary | None, numbers: set[int]) -> Summary | None:
 
 @contextmanager
 def open_core(root: Path, *, create: bool = False, clock: SystemClock | None = None,
-              resolver: DnsResolver | None = None) -> Iterator[Core]:
+              resolver: DnsResolver | None = None, connector: Connector | None = None,
+              ssl_context: ssl.SSLContext | None = None) -> Iterator[Core]:
     """Open the data in `root`, alone. Every argument after `create` is for tests: no setting,
     command or variable reaches them."""
     state = StateDir(root)
@@ -179,7 +191,7 @@ def open_core(root: Path, *, create: bool = False, clock: SystemClock | None = N
             # The lock is held, so a run that is still open was left by a crash.
             store.interrupt_open_runs(clock.now())
             try:
-                yield Core(state, store, audit, clock, resolver or DnsResolver())
+                yield Core(state, store, audit, clock, resolver or DnsResolver(), connector, ssl_context)
             finally:
                 store.interrupt_open_runs(clock.now())
     finally:

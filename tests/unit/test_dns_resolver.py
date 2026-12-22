@@ -53,8 +53,9 @@ def dns_(server):
 
 
 def test_both_address_families(dns_):
-    assert dns_.addresses("a.example.com") == [ip_address(a) for a in (
-        "93.184.215.14", "93.184.215.15", "2606:4700::1111")]
+    # A server may send the records of one type in any order.
+    assert set(dns_.addresses("a.example.com")) == {ip_address(a) for a in (
+        "93.184.215.14", "93.184.215.15", "2606:4700::1111")}
 
 
 def test_only_ipv4(dns_):

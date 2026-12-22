@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import unicodedata
 from dataclasses import dataclass
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -41,7 +41,48 @@ class DnsData(_Strict):
     zone: dict[str, list[UntrustedText]]
 
 
-Data = DnsData
+class CookieFact(_Strict):
+    """A cookie's name and flags. Its value is never kept."""
+    name: UntrustedText
+    secure: bool
+    http_only: bool
+    same_site: Literal["strict", "lax", "none"] | None
+
+
+class CertificateFact(_Strict):
+    issuer: UntrustedText
+    not_after: str
+    names: list[str]
+
+
+class PageFact(_Strict):
+    """One request. URLs have no query, because it can hold secrets."""
+    url: str
+    status: int | None = None
+    error: str | None = None
+    address: str | None = None
+    redirect_to: UntrustedText | None = None
+    redirect_refused: Reason | None = None      # why the redirect was not followed
+    headers: dict[str, UntrustedText] = {}
+    missing_security_headers: list[str] = []
+    cookies: list[CookieFact] = []
+    title: UntrustedText | None = None
+    technologies: list[UntrustedText] = []
+    truncated: bool = False
+
+
+class UrlData(_Strict):
+    kind: Literal["url"] = "url"
+    base: str                           # the scheme and hostname that answered
+    pages: list[PageFact]
+    certificate: CertificateFact | None = None
+    robots_disallowed: list[UntrustedText] = []
+    sitemap_found: bool = False
+    security_txt_found: bool = False
+    blocked_redirects: list[str] = []   # valid hostnames that are not registered
+
+
+Data = Annotated[DnsData | UrlData, Field(discriminator="kind")]
 
 
 class CheckResult(_Strict):
@@ -61,6 +102,7 @@ class ToolOutcome:
     data: Data | None = None
     known_paths: frozenset[str] = frozenset()
     candidates: tuple[tuple[str, str], ...] = ()
+    reason: Reason | None = None        # set when the scope check refused
 
 
 class SummaryPoint(_Strict):
