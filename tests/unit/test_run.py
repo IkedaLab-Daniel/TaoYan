@@ -153,3 +153,22 @@ def test_finished_run_takes_no_more_checks(core):
         core.run_check(run, "dns_lookup")
     with pytest.raises(run_module.RunClosed):
         core.finish_run(run)
+
+
+def test_lookups_never_contact_what_they_find(tmp_path, clock, resolver):
+    from fakes import PUBLIC
+    from web_server import Page, WebServer
+    web = WebServer("crt.sh", "rdap.org")
+    resolver.names.update({"crt.sh": [PUBLIC], "rdap.org": [PUBLIC], "x.a.example.com": [PUBLIC]})
+    web.pages["/"] = Page(200, '[{"common_name": "x.a.example.com", "name_value": "x.a.example.com"}]')
+    web.pages["/domain/example.com"] = Page(200, '{"ldhName": "example.com"}')
+    with open_core(tmp_path, create=True, clock=clock, resolver=resolver, connector=web.connector,
+                   ssl_context=web.client_context) as core:
+        core.add_target(HOST, "mine", NOW.date())
+        run = core.start_run(HOST, "none")
+        assert [core.run_check(run, c).status for c in ("subdomain_enum", "osint_recon")] == ["ok", "ok"]
+        assert [c.hostname for c in core.store.candidates(run.id)] == ["x.a.example.com"]
+    web.close()
+    records = read_audit(tmp_path)
+    assert {r["hostname"] for r in records if r["event"] in ("request_allowed", "lookup")} == {"crt.sh", "rdap.org"}
+    assert "x.a.example.com" not in resolver.asked and {h for _, h, _, _ in web.seen} == {"crt.sh", "rdap.org"}

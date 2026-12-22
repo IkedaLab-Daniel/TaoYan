@@ -82,7 +82,26 @@ class UrlData(_Strict):
     blocked_redirects: list[str] = []   # valid hostnames that are not registered
 
 
-Data = Annotated[DnsData | UrlData, Field(discriminator="kind")]
+class OsintData(_Strict):
+    """Registration of the domain. No names or contact details of people."""
+    kind: Literal["osint"] = "osint"
+    domain: str
+    registrar: UntrustedText | None
+    created: UntrustedText | None
+    updated: UntrustedText | None
+    expires: UntrustedText | None
+    name_servers: list[UntrustedText]
+    statuses: list[UntrustedText]
+
+
+class SubdomainData(_Strict):
+    kind: Literal["subdomains"] = "subdomains"
+    names: list[str]
+    total: int
+    truncated: bool
+
+
+Data = Annotated[DnsData | UrlData | OsintData | SubdomainData, Field(discriminator="kind")]
 
 
 _DATA = TypeAdapter(Data)

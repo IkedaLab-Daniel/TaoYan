@@ -8,7 +8,16 @@ import typer
 
 from taoyan.cli.common import fail, opened
 from taoyan.store.db import ResultRow, RunRow
-from taoyan.tools.results import DnsData, PageFact, Summary, UntrustedText, UrlData, load_data
+from taoyan.tools.results import (
+    DnsData,
+    OsintData,
+    PageFact,
+    SubdomainData,
+    Summary,
+    UntrustedText,
+    UrlData,
+    load_data,
+)
 from taoyan.tools.run import Core
 
 
@@ -72,6 +81,21 @@ def _result(r: ResultRow) -> Iterator[str]:
         yield from _dns(data)
     elif isinstance(data, UrlData):
         yield from _url(data)
+    elif isinstance(data, OsintData):
+        yield from _osint(data)
+    elif isinstance(data, SubdomainData):
+        yield f"    {data.total} names below this one" + (f", first {len(data.names)} kept" if data.truncated else "")
+
+
+def _osint(data: OsintData) -> Iterator[str]:
+    for label, value in (("registrar", data.registrar), ("created", data.created), ("updated", data.updated),
+                         ("expires", data.expires)):
+        if value:
+            yield f"    {label}: {value.value}"
+    if data.name_servers:
+        yield f"    name servers: {_joined(data.name_servers)}"
+    if data.statuses:
+        yield f"    status: {_joined(data.statuses)}"
 
 
 def _dns(data: DnsData) -> Iterator[str]:

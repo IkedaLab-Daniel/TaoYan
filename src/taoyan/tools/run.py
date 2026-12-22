@@ -19,9 +19,13 @@ from taoyan.scope.registry import Registry
 from taoyan.state import StateDir
 from taoyan.store.db import Store
 from taoyan.tools.dns import DnsResolver, dns_lookup
+from taoyan.tools.exchange import Connector
 from taoyan.tools.http import url_recon
+from taoyan.tools.lookup_client import LookupClient
 from taoyan.tools.results import CheckResult, Summary, SummaryPoint, ToolOutcome, UrlData, plain
-from taoyan.tools.site_client import Connector, SiteClient
+from taoyan.tools.site_client import SiteClient
+from taoyan.tools.subdomains import subdomain_enum
+from taoyan.tools.whois import osint_recon
 
 MAX_POINTS = 10
 MAX_POINT_TEXT = 500
@@ -69,10 +73,13 @@ class Core:
         self._clock = clock
         self._resolver = resolver
         self._gate = Gate(self.registry, resolver, audit, state, clock.now)
+        lookup = LookupClient(resolver, audit, connector, ssl_context)
         self._site = SiteClient(self._gate, connector, ssl_context, clock.sleep, clock.monotonic)
         self._tools: dict[Check, Callable[[Run, dict], ToolOutcome]] = {
             Check.dns_lookup: lambda run, params: dns_lookup(resolver, run.hostname),
             Check.url_recon: self._url_recon,
+            Check.osint_recon: lambda run, params: osint_recon(lookup, run.id, run.hostname),
+            Check.subdomain_enum: lambda run, params: subdomain_enum(lookup, run.id, run.hostname),
         }
 
     def now(self) -> datetime:
@@ -138,11 +145,8 @@ class Core:
         return kept
 
     def _use_tool(self, run: Run, check: Check, params: dict) -> ToolOutcome:
-        tool = self._tools.get(check)
-        if tool is None:
-            return ToolOutcome("unavailable", "not built yet")
         try:
-            return tool(run, params)
+            return self._tools[check](run, params)
         except Exception:
             return ToolOutcome("failed", "the check stopped because of an unexpected problem")
 

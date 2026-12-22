@@ -12,6 +12,7 @@ from urllib.parse import urljoin, urlsplit
 from taoyan.scope.budget import Budget
 from taoyan.scope.hostname import HostnameError, parse_hostname, registered_domain
 from taoyan.scope.models import Reason
+from taoyan.tools.exchange import REDIRECTS
 from taoyan.tools.results import (
     CertificateFact,
     CookieFact,
@@ -22,7 +23,7 @@ from taoyan.tools.results import (
     clean,
     plain,
 )
-from taoyan.tools.site_client import REDIRECTS, Fetched, SiteClient
+from taoyan.tools.site_client import Fetched, SiteClient
 
 _HSTS = "strict-transport-security"
 _CSP = "content-security-policy"

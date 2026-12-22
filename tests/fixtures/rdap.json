@@ -1,0 +1,20 @@
+{
+  "objectClassName": "domain",
+  "ldhName": "MY-SITE.COM",
+  "status": ["client transfer prohibited", "active"],
+  "events": [
+    {"eventAction": "registration", "eventDate": "2020-01-02T03:04:05Z"},
+    {"eventAction": "last changed", "eventDate": "2025-01-02T03:04:05Z"},
+    {"eventAction": "expiration", "eventDate": "2027-01-02T03:04:05Z"},
+    {"eventAction": "last update of RDAP database", "eventDate": "2026-12-23T00:00:00Z"}
+  ],
+  "nameservers": [{"ldhName": "NS1.HOST.EXAMPLE"}, {"ldhName": "ns2.host.example"}],
+  "entities": [
+    {"roles": ["registrar"], "vcardArray": ["vcard", [["version", {}, "text", "4.0"],
+      ["fn", {}, "text", "Example Registrar Inc."], ["email", {}, "text", "sales@registrar.example"]]],
+     "entities": [{"roles": ["abuse"], "vcardArray": ["vcard", [["fn", {}, "text", "Abuse Desk"],
+      ["tel", {}, "uri", "tel:+1.5550100"]]]}]},
+    {"roles": ["registrant"], "vcardArray": ["vcard", [["fn", {}, "text", "Juana Example"],
+      ["email", {}, "text", "juana@my-site.example"], ["tel", {}, "uri", "tel:+63.5550101"]]]}
+  ]
+}
