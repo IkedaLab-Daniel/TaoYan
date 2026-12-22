@@ -100,9 +100,14 @@ class Site:
         name = f"[{name}]" if ":" in name else name
         return name if self.port is None else f"{name}:{self.port}"
 
+    @property
+    def typed(self) -> str:
+        """The site in the spelling that was used."""
+        return self._with_port(self.spelling or self.name)
+
     def origin(self, scheme: str) -> str:
-        """The start of its URLs, in the spelling that was used."""
-        return f"{scheme}://{self._with_port(self.spelling or self.name)}"
+        """The start of its URLs."""
+        return f"{scheme}://{self.typed}"
 
     @property
     def local(self) -> bool:
@@ -133,7 +138,7 @@ def parse_site(raw: object) -> Site:
         except UrlError:
             raise HostnameError("write it without a scheme, such as my-site.example.com or localhost:8000") from None
         there = there if there.local else Site(there.name)
-        raise HostnameError(f"that is a URL; use {there.origin('').removeprefix('://')} instead")
+        raise HostnameError(f"that is a URL; use {there.typed} instead")
     name, colon, port = raw, "", ""
     if raw.startswith("["):
         name, bracket, after = raw[1:].partition("]")

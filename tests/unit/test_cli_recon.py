@@ -165,7 +165,7 @@ def test_works_without_ai_packages():
             "    sys.modules[name] = None\n"
             "from taoyan.cli.main import app\n"
             "from typer.testing import CliRunner\n"
-            "sys.exit(CliRunner().invoke(app, ['recon', '--help']).exit_code)\n")
+            "sys.exit(CliRunner().invoke(app, ['chat', '--help']).exit_code)\n")
     assert subprocess.run([sys.executable, "-c", code], timeout=30).returncode == 0
 
 

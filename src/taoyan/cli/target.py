@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import shlex
 import sys
+import termios
 from datetime import date
 
 import typer
@@ -41,18 +42,30 @@ def _points_to(core: Core, name: str) -> str:
         return str(e)
 
 
-def _add_local(core: Core, name: str) -> None:
-    """No statement and no end date: the machine is the owner's own and nobody else can be affected."""
+def _drop_typed_ahead() -> None:
+    """Forget what was typed or pasted before a question is shown: it cannot be the answer to it."""
+    if sys.stdin.isatty():
+        termios.tcflush(sys.stdin, termios.TCIFLUSH)
+
+
+def register_local(core: Core, name: str) -> None:
+    """Ask the person, and register the machine if they say yes. There is no statement and no end date: the
+    machine is the owner's own and nobody else can be affected."""
     try:
         core.registry.check_new_local(name)
         typer.echo(f"Machine:  {name}{' (this computer)' if name == LOCALHOST else ''}\n"
                    "TaoYan may then look at every port of it that you name in `taoyan recon`, until you remove it.\n"
                    "Results of a run go to Groq, unless you use --no-ai. Only register a machine that is yours.")
+        _drop_typed_ahead()
         if not typer.confirm("Register it?"):
             fail("Nothing was registered.")
         core.add_local_target(name)
     except RegistryError as e:
         fail(f"{e}: {name}")
+
+
+def _add_local(core: Core, name: str) -> None:
+    register_local(core, name)
     example = shlex.quote(str(Site(name, 8000)))
     typer.echo(f"\nRegistered {name}. Next: taoyan recon {example} (with the port of your app)")
 

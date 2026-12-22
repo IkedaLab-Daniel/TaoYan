@@ -86,10 +86,13 @@ def render_run(core: Core, run_id: str) -> str:
         lines += ["", "Other hostnames found, not contacted. Add one only if it is yours: taoyan target add NAME"]
         lines += [f"  {c.hostname}  ({c.source})" for c in found]
     if run.summary_json:
-        lines += ["", "AI-written summary. Check it against the numbered results above."]
-        lines += [f"  - {p.text} [{', '.join(map(str, p.results))}]"
-                  for p in Summary.model_validate_json(run.summary_json).points]
+        lines += ["", *summary_lines(Summary.model_validate_json(run.summary_json))]
     return "\n".join(lines)
+
+
+def summary_lines(summary: Summary) -> list[str]:
+    return ["AI-written summary. Check it against the numbered results.",
+            *(f"  - {p.text} [{', '.join(map(str, p.results))}]" for p in summary.points)]
 
 
 def _not_opened(results: list[UrlData]) -> list[str]:
