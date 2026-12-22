@@ -9,7 +9,7 @@ from taoyan.cli.common import REFUSED, data_root, fail, log_help, opened, refusa
 from taoyan.state import StateDir
 
 app = typer.Typer(no_args_is_help=True, add_completion=False, pretty_exceptions_enable=False,
-                  help="Recon for sites you own.")
+                  help="Recon for sites and machines you own.")
 audit = typer.Typer(no_args_is_help=True, help="The log of everything that was asked and done.")
 app.add_typer(target.app, name="target")
 app.add_typer(audit, name="audit")
@@ -20,12 +20,13 @@ app.command()(show.show)
 
 @app.command()
 def check(hostname: str) -> None:
-    """Say whether TaoYan may contact a hostname, without contacting it."""
+    """Say whether TaoYan may contact a site or machine, without contacting it."""
     with opened() as core:
         decision = core.check_scope(hostname)
     if not decision.allowed:
         fail(refusal(decision), REFUSED)
-    typer.echo(f"allowed: {decision.hostname} at {decision.address}")
+    port = "" if decision.port is None else f", port {decision.port}"
+    typer.echo(f"allowed: {decision.hostname} at {' or '.join(map(str, decision.addresses))}{port}")
 
 
 @audit.command(name="verify")

@@ -64,7 +64,9 @@ def url_recon(client: SiteClient, run_id: str, site: Site, path: str | None, bud
                            reason=e.decision.reason)
     data = visit.data()
     if not any(p.status for p in data.pages):
-        return ToolOutcome("failed", f"the site did not answer: {data.pages[0].error}", data)
+        hint = f"; if it uses another port, add the port, such as {Site(site.name, 8000)}" if (
+            site.local and site.port is None) else ""
+        return ToolOutcome("failed", f"the site did not answer: {data.pages[0].error}{hint}", data)
     return ToolOutcome("ok", "", data, visit.known_paths(), visit.candidates())
 
 

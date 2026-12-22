@@ -12,7 +12,7 @@ from taoyan.cli.main import app
 from taoyan.llm.provider import ModelUnavailable
 from taoyan.tools.results import Summary, SummaryPoint
 from taoyan.tools.run import open_core
-from web_server import Page, redirect
+from web_server import Page, closed_port, redirect
 
 HOST = "a.example.com"
 HTML = [("Content-Type", "text/html")]
@@ -228,3 +228,77 @@ def test_recon_without_the_ai_packages(cli, monkeypatch):
     monkeypatch.setitem(sys.modules, "langchain_groq", None)
     r = cli("recon", HOST)
     assert r.exit_code == 0 and "not installed" in r.output
+
+
+# --- machines of the owner's own ---
+
+VM = "192.168.64.5"
+
+
+@pytest.fixture
+def lab(cli):
+    """These tests connect for real, on this computer."""
+    common.open_core.keywords["connector"] = None
+    assert cli("target", "add", "localhost", answers="y\n").exit_code == 0
+    return cli
+
+
+def test_recon_of_a_lab_app(lab, lab_server):
+    app = lab_server()
+    app.pages["/"] = Page(200, "<title>Lab shop</title>", HTML)
+    r = lab("recon", f"127.0.0.1:{app.port}", "--no-ai")
+    assert r.exit_code == 0, r.output
+    assert "Lab shop" in r.output and f"localhost:{app.port}" in r.output and "own entry" not in r.output
+    assert "dns_lookup" not in r.output and "certificate" not in r.output
+    [row] = runs(lab)
+    assert row.endswith(f"localhost:{app.port}") and "completed" in row
+    for name in ("localhost", "127.0.0.1", f"localhost:{app.port}"):
+        assert lab("runs", name).output == row + "\n"
+    assert lab("runs", "localhost:1").output == lab("runs", HOST).output == "No runs yet.\n"
+
+
+def test_lab_certificate_is_said_to_be_unchecked(lab, lab_server):
+    r = lab("recon", f"localhost:{lab_server(secure=True).port}", "--no-ai")
+    assert r.exit_code == 0 and "certificate: not checked" in r.output
+
+
+def test_lab_redirect_to_another_port_says_how_to_go_on(lab, lab_server):
+    app, other = lab_server(), lab_server()
+    app.pages["/"] = redirect(f"http://localhost:{other.port}/admin")
+    r = lab("recon", f"localhost:{app.port}", "--no-ai")
+    assert "not followed: it leads away from this machine and port" in r.output and "outside_run" not in r.output
+    assert r.output.count(f"taoyan recon localhost:{other.port}\n") == 1 and other.seen == []
+
+
+def test_lab_alias_is_not_shown_as_another_site(lab, lab_server):
+    app = lab_server()
+    app.pages["/"] = redirect(f"http://127.0.0.1:{app.port}/home")
+    app.pages["/home"] = Page(200, "x", HTML)
+    r = lab("recon", f"localhost:{app.port}", "--no-ai")
+    assert f"127.0.0.1:{app.port}/home  200" in r.output and "own entry" not in r.output
+
+
+def test_public_site_that_leads_to_a_lab_machine_is_explained(cli):
+    cli("target", "add", "localhost", answers="y\n")
+    cli.web.pages["/"] = redirect("http://localhost:9200/")
+    r = cli("recon", HOST, "--no-ai")
+    assert "not followed: a public site may not lead to a machine of your own" in r.output
+    assert "taoyan recon localhost" not in r.output and "target add localhost" not in r.output
+
+
+def test_nothing_on_the_port(lab):
+    r = lab("recon", f"localhost:{closed_port()}", "--no-ai")
+    assert r.exit_code == 0 and "could not connect" in r.output and "add the port" not in r.output
+
+
+def test_no_port_given_and_nothing_there(cli):
+    cli("target", "add", VM, answers="y\n")
+    cli.web.ports.update({80: 1, 443: 1})
+    r = cli("recon", VM, "--no-ai")
+    assert "could not connect" in r.output and f"add the port, such as {VM}:8000" in r.output
+
+
+@pytest.mark.parametrize("raw, hint", [("http://localhost:8000/", "use localhost:8000"), ("localhost:8000", "target add localhost\n")])
+def test_recon_of_a_wrong_or_new_lab_name(cli, raw, hint):
+    r = cli("recon", raw, "--no-ai")
+    assert r.exit_code == 3 and hint in r.output

@@ -40,14 +40,15 @@ def _load_model() -> tuple[object | None, str | None]:
     return Model(settings, sleep=_wait), None
 
 
-def recon(hostname: str, no_ai: bool = typer.Option(False, "--no-ai", help="Run every check in a fixed order.")) -> None:
-    """Map a site you registered."""
+def recon(name: str = typer.Argument(help="Such as my-site.example.com, localhost:8000 or 192.168.64.5:8080."),
+          no_ai: bool = typer.Option(False, "--no-ai", help="Run every check in a fixed order.")) -> None:
+    """Map a site or machine you registered."""
     model, problem = (None, None) if no_ai else _load_model()
     notes = [f"ran without AI: {problem}"] if problem else []
     summary = None
     with opened() as core:
         try:
-            run = core.start_run(hostname, "groq" if model else "none")
+            run = core.start_run(name, "groq" if model else "none")
         except Denied as e:
             fail(refusal(e), REFUSED)
         if model is None:

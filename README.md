@@ -1,9 +1,9 @@
 # TaoYan
 
 A personal, authorization-aware security-testing project. The first part is Xún, a recon agent that maps
-websites you have registered as your own and never contacts anything else.
+websites and lab machines you have registered as your own and never contacts anything else.
 
-Use it only on sites you own.
+Use it only on sites and machines you own.
 
 ## Setup
 
@@ -32,6 +32,14 @@ taoyan target add my-site.example.com
 
 One entry covers one exact hostname: `example.com` does not cover `www.example.com`.
 
+An app on your own computer or in a local VM is registered once, by `localhost` or its private IP. TaoYan
+asks only for a yes. The entry has no end date and covers every port. Name the port when you map it:
+
+```sh
+taoyan target add localhost
+taoyan recon localhost:8000
+```
+
 | Command | What it does |
 |---|---|
 | `taoyan recon my-site.example.com` | Recon, planned by Groq |
@@ -51,6 +59,7 @@ rm var/STOP
 ```
 
 If there is no key, or Groq fails or its quota is used up, `recon` goes on in the fixed order and says so.
+The limits per run are 12 checks, 20 requests and 5 minutes spent in checks.
 When a run reaches one of its limits, it still finishes with what it has, and a note names the limit.
 
 ## What it does and does not do
@@ -59,10 +68,18 @@ Recon makes at most 20 requests per run to the site, one per second, all of them
 signing in. Every request is checked against your entries first and recorded in `var/audit.jsonl`. Other
 hostnames it finds, and redirects to them, are listed but never contacted.
 
+It shows what an app answers to any visitor: pages, titles, headers, cookies and links. It does not scan for
+open ports, detect versions or test for vulnerabilities, and it does not list forms.
+
+A run of a local machine stays on that machine and port, and a public site can never lead TaoYan to a local
+machine, even a registered one. The certificate of a local machine is not checked, because lab apps sign their
+own. The DNS, RDAP and crt.sh lookups are skipped there.
+
 Others see some of this:
 
 - **DNS, RDAP (rdap.org and the domain's registry) and crt.sh** see the name being looked up.
-- **Groq** gets shortened results, but never cookie values. Use `--no-ai` to keep results on your computer.
+- **Groq** gets shortened results, also of local machines, but never cookie values. Use `--no-ai` to keep
+  results on your computer.
 
 Pages that your `robots.txt` disallows for every visitor, or for `TaoYan` by name, are not opened. If
 `robots.txt` cannot be read, only the home page is.
@@ -79,7 +96,9 @@ in another file and stay as they are. If nothing crashed, first find out what ch
   you can go around it. Do not let one run `taoyan target` or change `var/`.
 - The audit log shows edits, but not whether its newest records were removed.
 - crt.sh is often slow or down. The check is then marked unavailable.
-- Public addresses only: no local, private-network or bare-IP targets.
+- A public server is registered by its hostname, never by its IP. Local machines are `localhost` and private
+  addresses (`10.x`, `172.16.x` to `172.31.x`, `192.168.x`, `fc00::/7`). Names such as `myvm.local` are not
+  accepted; use the IP.
 
 ## Tests
 

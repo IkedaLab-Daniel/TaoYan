@@ -8,11 +8,12 @@ import typer
 
 from taoyan.cli.common import USAGE, fail, opened
 from taoyan.scope.gate import ResolveError
-from taoyan.scope.hostname import HostnameError, parse_hostname
+from taoyan.scope.hostname import HostnameError
 from taoyan.scope.registry import RegistryError
+from taoyan.scope.site import LOCALHOST, Site, is_local, parse_site
 from taoyan.tools.run import Core
 
-app = typer.Typer(no_args_is_help=True, help="Register the sites you own.")
+app = typer.Typer(no_args_is_help=True, help="Register the sites and machines you own.")
 
 
 def _is_interactive() -> bool:
@@ -24,9 +25,10 @@ def _require_person() -> None:
         fail("targets can only be changed by a person at a terminal")
 
 
-def _hostname(raw: str) -> str:
+def _name(raw: str) -> str:
+    """The name to register. A port is accepted and left out: an entry for a machine covers all of them."""
     try:
-        return parse_hostname(raw)
+        return parse_site(raw).name
     except HostnameError as e:
         fail(str(e), USAGE)
 
@@ -38,12 +40,30 @@ def _points_to(core: Core, name: str) -> str:
         return str(e)
 
 
+def _add_local(core: Core, name: str) -> None:
+    """No statement and no end date: the machine is the owner's own and nobody else can be affected."""
+    try:
+        core.registry.check_new_local(name)
+        typer.echo(f"Machine:  {name}{' (this computer)' if name == LOCALHOST else ''}\n"
+                   "TaoYan may then look at every port of it that you name in `taoyan recon`, until you remove it.\n"
+                   "Results of a run go to Groq, unless you use --no-ai. Only register a machine that is yours.")
+        if not typer.confirm("Register it?"):
+            fail("Nothing was registered.")
+        core.add_local_target(name)
+    except RegistryError as e:
+        fail(f"{e}: {name}")
+    typer.echo(f"\nRegistered {name}. Next: taoyan recon {Site(name, 8000)} (with the port of your app)")
+
+
 @app.command()
-def add(hostname: str) -> None:
-    """Register one exact hostname that you own."""
+def add(name: str = typer.Argument(help="A hostname, `localhost` or a private IP such as 192.168.64.5.")) -> None:
+    """Register one site or machine that you own."""
     _require_person()
-    name = _hostname(hostname)
+    name = _name(name)
     with opened(create=True) as core:
+        if is_local(name):
+            _add_local(core, name)
+            return
         typer.echo(f"Hostname:   {name}\nPoints to:  {_points_to(core, name)}")
         statement = typer.prompt("Why are you allowed to test this?")
         until = typer.prompt("Valid until (YYYY-MM-DD, at most 90 days away)?")
@@ -65,15 +85,16 @@ def list_() -> None:
     with opened() as core:
         now = core.now()
         for t in core.registry.all():
-            state = ("removed" if t.revoked_at else "expired" if now >= t.valid_until else "active")
-            typer.echo(f"{t.hostname:<40} {state:<8} ends {t.valid_until:%Y-%m-%d %H:%M}  {t.statement}")
+            state = "removed" if t.revoked_at else "active" if t.active(now) else "expired"
+            ends = f"ends {t.valid_until:%Y-%m-%d %H:%M}  {t.statement}" if t.valid_until else "no end date, every port"
+            typer.echo(f"{t.hostname:<40} {state:<8} {ends}")
 
 
 @app.command()
-def remove(hostname: str) -> None:
-    """Withdraw the permission for a hostname. The entry is kept as history."""
+def remove(name: str) -> None:
+    """Withdraw the permission for a site or machine. The entry is kept as history."""
     _require_person()
-    name = _hostname(hostname)
+    name = _name(name)
     with opened() as core:
         if not typer.confirm(f"Remove {name}?"):
             fail("Nothing was removed.")
