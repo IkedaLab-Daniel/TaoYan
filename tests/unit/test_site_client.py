@@ -14,10 +14,11 @@ from taoyan.scope.budget import Budget
 from taoyan.scope.gate import Gate
 from taoyan.scope.models import Reason
 from taoyan.scope.registry import Registry
+from taoyan.scope.site import Site
 from taoyan.state import StateDir
 from taoyan.store.db import Store
 from taoyan.tools.site_client import SiteClient
-from web_server import Page, redirect
+from web_server import Page, closed_port, redirect
 
 HOST = "a.example.com"
 
@@ -37,7 +38,7 @@ def site(tmp_path, clock, resolver, web):
                                    "sleep": clock.sleep, "clock": clock.monotonic, **kw})
     budget = Budget(clock.monotonic)
     c = client()
-    yield SimpleNamespace(web=web, client=client, resolver=resolver, clock=clock, root=tmp_path, budget=budget,
+    yield SimpleNamespace(web=web, client=client, registry=registry, resolver=resolver, clock=clock, root=tmp_path, budget=budget,
                           get=lambda url, c=c: c.fetch("r1", url, budget),
                           follow=lambda url, c=c: c.follow("r1", url, budget))
     store.close()
@@ -181,3 +182,74 @@ def test_sends_no_cookies_back(site):
     site.web.pages["/"] = Page(302, headers=[("Set-Cookie", "sid=s3cret"), ("Location", "/next")])
     site.follow(f"https://{HOST}/")
     assert len(site.web.seen) == 2 and "Cookie" not in site.web.seen[1][3]
+
+
+# --- machines of the owner's own; these tests connect for real, on this computer ---
+
+@pytest.fixture
+def lab(site):
+    site.registry.add_local("localhost")
+    client = site.client(connector=None, ssl_context=None)
+    site.get = lambda url, port: client.fetch("r1", url, site.budget, Site("localhost", port))
+    site.follow = lambda url, port: client.follow("r1", url, site.budget, site=Site("localhost", port))
+    return site
+
+
+@pytest.mark.parametrize("host", ["127.0.0.1", "::1"])
+@pytest.mark.parametrize("secure", [False, True])
+def test_lab_app_on_either_address(lab, lab_server, host, secure):
+    app = lab_server(host, secure=secure)
+    app.pages["/x"] = Page(200, "hello")
+    r = lab.get(f"http{'s' if secure else ''}://localhost:{app.port}/x?q=1", app.port)
+    assert (r.status, r.body, r.error, r.address) == (200, b"hello", None, ip_address(host))
+    assert app.seen[0][1:3] == (f"localhost:{app.port}", "/x?q=1")
+    assert len([e for e in read_audit(lab.root) if e["event"] == "request_allowed"]) == 1
+
+
+@pytest.mark.parametrize("name", ["127.0.0.1", "[::1]"])
+def test_lab_app_is_asked_by_the_name_in_the_url(lab, lab_server, name):
+    app = lab_server()
+    assert lab.get(f"http://{name}:{app.port}/", app.port).status == 404
+    assert app.seen[0][1] == f"{name}:{app.port}"
+
+
+def test_standard_port_is_left_out_of_the_host_header(site):
+    site.registry.add_local("192.168.64.5")
+    site.client().fetch("r1", "http://192.168.64.5:80/", site.budget, Site("192.168.64.5", 80))
+    assert site.web.connected == [("192.168.64.5", 80)] and site.web.seen[0][1] == "192.168.64.5"
+
+
+def test_lab_certificate_is_not_checked_but_a_public_one_is(site):
+    site.registry.add_local("192.168.64.5")
+    client = site.client(ssl_context=None)
+    assert client.fetch("r1", "https://192.168.64.5/", site.budget, Site("192.168.64.5")).status == 404
+    assert "certificate not valid" in client.fetch("r1", f"https://{HOST}/", site.budget, Site(HOST)).error
+
+
+def test_nothing_listens_on_the_port(lab):
+    port = closed_port()
+    r = lab.get(f"http://localhost:{port}/", port)
+    assert (r.status, r.error, r.address) == (None, "could not connect", ip_address("127.0.0.1"))
+
+
+def test_only_a_closed_port_moves_on_to_the_other_address(lab, lab_server):
+    app = lab_server()                      # speaks http, so https fails after connecting
+    r = lab.get(f"https://localhost:{app.port}/", app.port)
+    assert (r.error, r.address) == ("the secure connection failed", ip_address("127.0.0.1"))
+
+
+def test_lab_redirects_stay_on_the_port(lab, lab_server):
+    app, other = lab_server(), lab_server()
+    app.pages["/"] = redirect("/home")
+    app.pages["/home"] = redirect(f"http://localhost:{other.port}/admin")
+    got = lab.follow(f"http://localhost:{app.port}/", app.port)
+    assert [r.status for r in got] == [301, 301, None] and got[-1].refused.reason is Reason.outside_run
+    assert other.seen == []
+
+
+def test_public_site_cannot_lead_to_a_registered_lab_app(site, lab_server):
+    app = lab_server()
+    site.registry.add_local("localhost")
+    site.web.pages["/"] = redirect(f"http://localhost:{app.port}/")
+    got = site.client().follow("r1", f"https://{HOST}/", site.budget, site=Site(HOST))
+    assert got[-1].refused.reason is Reason.outside_run and app.seen == []

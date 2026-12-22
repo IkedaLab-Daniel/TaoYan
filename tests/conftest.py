@@ -28,6 +28,20 @@ def web():
     server.close()
 
 
+@pytest.fixture
+def lab_server():
+    """Starts apps on this computer: lab_server("::1", secure=True)."""
+    from web_server import LabServer
+    servers = []
+
+    def start(*args, **kw):
+        servers.append(LabServer(*args, **kw))
+        return servers[-1]
+    yield start
+    for server in servers:
+        server.close()
+
+
 @pytest.fixture(autouse=True)
 def no_real_key(monkeypatch):
     """No test may use the owner's Groq quota."""

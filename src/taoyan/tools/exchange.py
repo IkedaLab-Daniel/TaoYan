@@ -1,8 +1,8 @@
 """One web request to one given address, shared by the two clients.
 
 The address is always one that was just checked. The certificate is still verified against the
-hostname. Each request opens a new connection: a kept-open one is shared by address, so a second
-hostname would skip its certificate check.
+hostname, unless the caller passes a context that says otherwise. Each request opens a new connection:
+a kept-open one is shared by address, so a second hostname would skip its certificate check.
 """
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ from taoyan.scope.models import IPAddress
 
 USER_AGENT = "TaoYan/0.1"
 REDIRECTS = frozenset({301, 302, 303, 307, 308})
+NO_CONNECTION = "could not connect"         # nothing was sent, so another address may be tried
 
 # Where to really connect for an address and port. Only tests replace it.
 Connector = Callable[[IPAddress, int], tuple[str, int]]
@@ -42,18 +43,24 @@ def _direct(address: IPAddress, port: int) -> tuple[str, int]:
     return str(address), port
 
 
-def exchange(url: str, hostname: str, address: IPAddress, *, timeout: float, max_body: int,
+def exchange(url: str, hostname: str, address: IPAddress, *, timeout: float, max_body: int, port: int | None = None,
              connector: Connector | None = None, ssl_context: ssl.SSLContext | None = None) -> Answer:
-    """One GET to `address`. Redirects are returned, not followed. No cookies, no proxy."""
+    """One GET to `address`, on the standard port if none is given. Redirects are returned, not
+    followed. No cookies, no proxy."""
     try:
-        return asyncio.run(_exchange(url, hostname, address, timeout, max_body, connector or _direct, ssl_context))
+        return asyncio.run(_exchange(url, hostname, address, port, timeout, max_body, connector or _direct,
+                                     ssl_context))
     except Exception as e:
         raise ExchangeError(_problem(e)) from None
 
 
-async def _exchange(url: str, hostname: str, address: IPAddress, timeout: float, max_body: int,
-                    connector: Connector, ssl_context: ssl.SSLContext | None) -> Answer:
-    host, port = connector(address, 443 if urlsplit(url).scheme == "https" else 80)
+async def _exchange(url: str, hostname: str, address: IPAddress, port: int | None, timeout: float,
+                    max_body: int, connector: Connector, ssl_context: ssl.SSLContext | None) -> Answer:
+    standard = 443 if urlsplit(url).scheme == "https" else 80
+    named = f"[{hostname}]" if ":" in hostname else hostname
+    if port not in (None, standard):
+        named += f":{port}"
+    host, port = connector(address, port or standard)
     # One limit for the whole exchange, not for each chunk.
     async with asyncio.timeout(timeout):
         # The transport alone: httpx's client would also interpret redirects and cookies.
@@ -61,7 +68,7 @@ async def _exchange(url: str, hostname: str, address: IPAddress, timeout: float,
                                             trust_env=False) as transport:
             request = httpx.Request(
                 "GET", httpx.URL(url).copy_with(host=host, port=port, fragment=None),
-                headers={"Host": hostname, "User-Agent": USER_AGENT, "Accept": "*/*",
+                headers={"Host": named, "User-Agent": USER_AGENT, "Accept": "*/*",
                          "Accept-Encoding": "identity"},
                 extensions={"sni_hostname": hostname})
             response = await transport.handle_async_request(request)
@@ -117,7 +124,7 @@ def _problem(error: Exception) -> str:
     if any(isinstance(e, ssl.SSLError) for e in _chain(error)):
         return "the secure connection failed"
     if isinstance(error, httpx.ConnectError):
-        return "could not connect"
+        return NO_CONNECTION
     if isinstance(error, httpx.RemoteProtocolError):
         return "the answer was not valid"
     if isinstance(error, httpx.TransportError):

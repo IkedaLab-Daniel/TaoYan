@@ -1,4 +1,5 @@
-"""A local website for tests: one HTTP and one HTTPS server with the same pages."""
+"""Local websites for tests."""
+import socket
 import ssl
 import threading
 import time
@@ -18,8 +19,23 @@ def redirect(to, status=301):
     return Page(status, headers=[("Location", to)])
 
 
+def closed_port():
+    """A port that nothing uses on either address of localhost. It is not kept taken: macOS lets a
+    connection to a port that is taken but not listening wait for 8 seconds."""
+    while True:
+        with socket.socket() as four, socket.socket(socket.AF_INET6) as six:
+            four.bind(("127.0.0.1", 0))
+            port = four.getsockname()[1]
+            try:
+                six.bind(("::1", port))
+            except OSError:
+                continue
+            return port
+
+
 class WebServer:
-    """`pages` maps a path, or (scheme, path), to a Page; `default` answers everything else."""
+    """One HTTP and one HTTPS server with the same pages. `pages` maps a path, or (scheme, path), to a
+    Page; `default` answers everything else."""
 
     def __init__(self, *names):
         self.pages, self.default, self.seen = {}, Page(404, "not here"), []
@@ -36,7 +52,7 @@ class WebServer:
         self.connected.append((str(address), port))
         return "127.0.0.1", self.ports[port]
 
-    def _serve(self, scheme, context):
+    def _serve(self, scheme, context, host="127.0.0.1", port=0):
         site = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -70,11 +86,12 @@ class WebServer:
 
         class Server(ThreadingHTTPServer):
             daemon_threads = True
+            address_family = socket.AF_INET6 if ":" in host else socket.AF_INET
 
             def handle_error(self, request, client_address):
                 pass
 
-        server = Server(("127.0.0.1", 0), Handler)
+        server = Server((host, port), Handler)
         if context is not None:
             server.socket = context.wrap_socket(server.socket, server_side=True, do_handshake_on_connect=False)
         threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
@@ -85,3 +102,16 @@ class WebServer:
         for server in self._servers:
             server.shutdown()
             server.server_close()
+
+
+class LabServer(WebServer):
+    """An app on the owner's own computer: one server on a port of its own, on one of the two addresses
+    of localhost. With `secure` it speaks HTTPS, with a certificate that nobody trusts."""
+
+    def __init__(self, host="127.0.0.1", secure=False):
+        self.pages, self.default, self.seen = {}, Page(404, "not here"), []
+        context = None
+        if secure:
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            trustme.CA().issue_cert("lab.example.com").configure_cert(context)
+        self.port = self._serve("https" if secure else "http", context, host, closed_port())
