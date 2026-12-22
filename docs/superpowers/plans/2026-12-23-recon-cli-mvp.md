@@ -14,7 +14,6 @@
 
 - Code is in `src/taoyan`, tests in `tests`. Use the project venv: `.venv/bin/python`, `.venv/bin/pytest`.
 - Work on branch `feat/recon-cli`. Commit after each task. Do not push.
-- Commit messages end with `Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>`.
 - `scope`, `audit`, `tools`, `store` and `state.py` never import `agents`, `llm`, `cli`, LangGraph, LangChain or Groq.
 - `agents` and `cli` import from `tools` only `tools.run` and `tools.results`.
 - Only `tools/` opens network connections, except `llm/`, which talks to the model provider.
@@ -363,7 +362,7 @@ def test_missing_name(core): ...                    # NXDOMAIN: "unavailable", "
 ```
 
 - [ ] **Step 2: Run them.** Expected: FAIL
-- [ ] **Step 3: Implement.** `run_check` turns a `ToolOutcome` into a saved `CheckResult`, and stores its known paths and candidates. Summary checking belongs in `finish_run`, so that Claude's summaries get it too. `open_core` calls `interrupt_open_runs`, which is safe because it holds the lock.
+- [ ] **Step 3: Implement.** `run_check` turns a `ToolOutcome` into a saved `CheckResult`, and stores its known paths and candidates. Summary checking belongs in `finish_run`, so that summaries from any planner get it too. `open_core` calls `interrupt_open_runs`, which is safe because it holds the lock.
 - [ ] **Step 4: Run them again.** Expected: PASS
 - [ ] **Step 5: Commit**: `feat: add runs and dns_lookup`
 
