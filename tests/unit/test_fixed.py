@@ -84,3 +84,9 @@ def test_stops_when_the_audit_log_fails_mid_run(core):
     shown = []
     assert run_fixed(core, core.start_run(HOST, "none"), shown.append) is False
     assert shown[-1].reason is Reason.audit_failed and core.used == []
+
+
+def test_lab_machine_gets_only_the_check_that_applies(core):
+    core.add_local_target("localhost")
+    assert run_fixed(core, core.start_run("localhost:8000", "none"), lambda r: None) is True
+    assert core.used == [Check.url_recon]

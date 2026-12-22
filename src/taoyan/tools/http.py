@@ -12,8 +12,9 @@ from urllib.parse import urljoin, urlsplit
 from taoyan.scope.budget import Budget
 from taoyan.scope.hostname import HostnameError, parse_hostname, registered_domain
 from taoyan.scope.models import Reason
+from taoyan.scope.site import Site
 from taoyan.scope.url import without_secrets
-from taoyan.tools.exchange import REDIRECTS
+from taoyan.tools.exchange import NO_CONNECTION, REDIRECTS
 from taoyan.tools.results import (
     CertificateFact,
     CookieFact,
@@ -47,11 +48,12 @@ class _Refused(Exception):
         self.decision = fetched.refused
 
 
-def url_recon(client: SiteClient, run_id: str, hostname: str, path: str | None, budget: Budget,
+def url_recon(client: SiteClient, run_id: str, site: Site, path: str | None, budget: Budget,
               earlier: UrlData | None = None) -> ToolOutcome:
-    """The home page over https and http and three well-known files, or one page if `path` is given.
+    """The home page and three well-known files, or one page if `path` is given. The home page is asked
+    for over https and http, or on a given port over the one that it speaks.
     `earlier` is this run's first result: it says which scheme works and what robots.txt disallows."""
-    visit = _Visit(client, run_id, hostname, budget)
+    visit = _Visit(client, run_id, site, budget)
     try:
         if path is None:
             visit.home()
@@ -67,9 +69,9 @@ def url_recon(client: SiteClient, run_id: str, hostname: str, path: str | None, 
 
 
 class _Visit:
-    def __init__(self, client: SiteClient, run_id: str, hostname: str, budget: Budget) -> None:
-        self._client, self._run_id, self._hostname, self._budget = client, run_id, hostname, budget
-        self._base = f"https://{hostname}"
+    def __init__(self, client: SiteClient, run_id: str, site: Site, budget: Budget) -> None:
+        self._client, self._run_id, self._site, self._budget = client, run_id, site, budget
+        self._base = f"https://{site}"
         self._links: list[str] = []         # paths, in the order found
         self._certificate: dict | None = None
         self._set_robots([], [])
@@ -82,12 +84,8 @@ class _Visit:
     # --- requests ---
 
     def home(self) -> None:
-        secure = self._open(f"https://{self._hostname}/")
-        insecure = self._open(f"http://{self._hostname}/", lambda url: url == f"https://{self._hostname}/")
-        if not secure:
-            if not insecure:
-                return
-            self._base = f"http://{self._hostname}"
+        if not (self._both_schemes() if self._site.port is None else self._one_port()):
+            return
         self._set_robots(*rules_for_us(self._file(_ROBOTS) or ""))
         sitemap = self._file(_SITEMAP)
         locations = [unescape(x) for x in _LOC.findall(sitemap or "")]
@@ -99,6 +97,27 @@ class _Visit:
                                        (_SECURITY_TXT, security_txt, self._security_txt)):
             if text is not None and not understood:
                 self._unread.append(_file_name(path))
+
+    def _both_schemes(self) -> bool:
+        secure = self._open(f"https://{self._site}/")
+        insecure = self._open(f"http://{self._site}/", lambda url: url == f"https://{self._site}/")
+        if insecure and not secure:
+            self._base = f"http://{self._site}"
+        return secure or insecure
+
+    def _one_port(self) -> bool:
+        """One port speaks http or https. A server that is asked in the wrong one gives an error or a 400."""
+        first, other = ("https", "http") if self._site.port in (443, 8443) else ("http", "https")
+        self._base = f"{first}://{self._site}"
+        answered = self._open(self._base + "/")
+        if self.pages[0].error == NO_CONNECTION or self.pages[0].status not in (None, 400):
+            return answered
+        wrong = len(self.pages)
+        if self._open(f"{other}://{self._site}/"):
+            self._base = f"{other}://{self._site}"
+            del self.pages[:wrong]
+            return True
+        return answered
 
     def page(self, path: str, earlier: UrlData | None) -> None:
         if earlier is not None:
@@ -112,14 +131,11 @@ class _Visit:
 
     def _is_disallowed(self, url: str) -> bool:
         """robots.txt of this site asks visitors like TaoYan not to open this page."""
-        try:
-            return urlsplit(url).hostname == self._hostname and not self._rules.allow(url)
-        except ValueError:                  # not a URL: the gate refuses and records it
-            return False
+        return self._site.covers(url) and not self._rules.allow(url)
 
     def _open(self, url: str, stop_at: Callable[[str], bool] = lambda url: False) -> bool:
         """Visit a page and its redirects. True if the first request was answered."""
-        got = self._client.follow(self._run_id, url, self._budget, stop_at=stop_at)
+        got = self._client.follow(self._run_id, url, self._budget, stop_at=stop_at, site=self._site)
         for i, fetched in enumerate(got):
             if fetched.refused is not None:
                 if i == 0 or fetched.refused.reason in _ENDS_CHECK:
@@ -132,7 +148,7 @@ class _Visit:
     def _file(self, path: str) -> str | None:
         """The text of a well-known file. None, and a note, if it is absent or could not be read. Many
         single-page apps answer every path with their home page and status 200, so HTML is not a file."""
-        got = self._client.follow(self._run_id, self._base + path, self._budget, _MAX_FILE_HOPS)
+        got = self._client.follow(self._run_id, self._base + path, self._budget, _MAX_FILE_HOPS, site=self._site)
         last = got[-1]
         if last.refused is not None:
             if len(got) == 1 or last.refused.reason in _ENDS_CHECK:
@@ -152,7 +168,7 @@ class _Visit:
         if f.status is None:
             self.pages.append(PageFact(url=url, error=f.error, address=str(f.address)))
             return
-        if self._certificate is None and urlsplit(f.url).hostname == self._hostname:
+        if self._certificate is None and self._site.covers(f.url):
             self._certificate = f.certificate
         html = _Html()
         if _is_html(f):
@@ -180,7 +196,7 @@ class _Visit:
 
     def _add_links(self, page_url: str, links: Iterable[str]) -> None:
         for link in links:
-            path = _path_on_site(_join(page_url, link), self._hostname)
+            path = _path_on_site(_join(page_url, link), self._site)
             if path is not None and path not in self._links:
                 self._links.append(path)
 
@@ -201,14 +217,16 @@ class _Visit:
 
     def candidates(self) -> tuple[tuple[str, str], ...]:
         """Other names in the certificate that belong to the same registered domain."""
+        if self._site.local:
+            return ()
         found = []
-        domain = registered_domain(self._hostname).name
+        domain = registered_domain(self._site.name).name
         for raw in _certificate_names(self._certificate):
             try:
                 name = parse_hostname(raw)
             except HostnameError:       # a wildcard, for example
                 continue
-            if name != self._hostname and (name == domain or name.endswith("." + domain)):
+            if name != self._site.name and (name == domain or name.endswith("." + domain)):
                 found.append(("certificate", name))
         return tuple(found)
 
@@ -278,17 +296,15 @@ def _file_name(path: str) -> str:
     return path.rpartition("/")[2]
 
 
-def _path_on_site(url: str, hostname: str) -> str | None:
+def _path_on_site(url: str, site: Site) -> str | None:
     """The path of a link to another page of the same site, without its query."""
     try:
-        parts = urlsplit(url)
+        parts = urlsplit(url)._replace(query="", fragment="")
     except ValueError:
         return None
     path = parts.path
-    if (parts.scheme not in ("http", "https") or parts.netloc.lower() != hostname or path in ("", "/")
-            or len(path) > _MAX_PATH_LENGTH or not path.isascii() or not path.isprintable()
-            or " " in path or "\\" in path):
-        return None
+    if (not site.covers(parts.geturl()) or path in ("", "/") or len(path) > _MAX_PATH_LENGTH or not path.isascii()):
+        return None                         # `covers` also refuses spaces, backslashes and control characters
     return path
 
 

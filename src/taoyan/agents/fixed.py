@@ -17,10 +17,10 @@ def ends_run(result: CheckResult) -> bool:
 
 
 def run_fixed(core: Core, run: Run, on_result: Callable[[CheckResult], None]) -> bool:
-    """Run the checks this run has not done yet, within its limits. False if it was stopped."""
+    """Run the checks that apply and are not done yet, within the limits. False if the run was stopped."""
     done = {r.check for r in run.results}
     for check in FIXED_ORDER:
-        if check not in done and run.budget.has_check():
+        if check not in done and run.applies(check) and run.budget.has_check():
             result = core.run_check(run, check)
             on_result(result)
             if ends_run(result):

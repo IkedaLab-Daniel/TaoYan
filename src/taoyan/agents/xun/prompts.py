@@ -32,7 +32,8 @@ def summary_prompt(run: Run) -> tuple[str, str]:
 
 def _with_facts(run: Run, after: str, limit: int) -> str:
     """The results, each with an equal share of what is left of `limit`."""
-    before = f"Website: {run.hostname}\n<data>\n"
+    where = " (an app on a machine of the owner's own, not on the internet)" if run.site.local else ""
+    before = f"Website: {run.site}{where}\n<data>\n"
     end = "</data>"
     share = (limit - len(before) - len(end) - len(after)) // max(len(run.results), 1) - 1
     facts = "".join(_cut(_brief(r), share) + "\n" for r in run.results)

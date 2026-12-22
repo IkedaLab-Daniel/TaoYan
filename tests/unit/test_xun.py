@@ -212,3 +212,18 @@ def test_a_slow_model_uses_no_time_of_the_run(xun, clock):
             return super().ask(*a)
     out = xun(Slow(step("osint_recon"), step("subdomain_enum"), step("finish")))
     assert checks(xun) == ["dns_lookup", "url_recon", "osint_recon", "subdomain_enum"] and out.note is None
+
+
+def test_lab_app(tmp_path, clock, resolver, lab_server):
+    app = lab_server()
+    app.pages["/"] = Page(200, '<title>Shop</title><a href="/about">x</a>', HTML)
+    app.pages["/about"] = Page(200, "<title>About</title>", HTML)
+    model = Script(step("page", "/about"), step("finish"))
+    with open_core(tmp_path, create=True, clock=clock, resolver=resolver) as core:
+        core.add_local_target("localhost")
+        run = core.start_run(f"localhost:{app.port}", "groq")
+        out = run_xun(core, run, model, lambda r: None)
+        assert [r.check for r in run.results] == ["url_recon", "url_recon"] and out.complete
+    [(_, _, user, _)] = model.planned       # nothing was left to choose after the only linked page
+    assert user.count("\n- ") == 2 and "- page /about" in user and "- finish" in user
+    assert f"localhost:{app.port}" in user and "not on the internet" in user

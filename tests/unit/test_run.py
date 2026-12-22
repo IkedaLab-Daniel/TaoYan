@@ -172,3 +172,34 @@ def test_lookups_never_contact_what_they_find(tmp_path, clock, resolver):
     records = read_audit(tmp_path)
     assert {r["hostname"] for r in records if r["event"] in ("request_allowed", "lookup")} == {"crt.sh", "rdap.org"}
     assert "x.a.example.com" not in resolver.asked and {h for _, h, _, _ in web.seen} == {"crt.sh", "rdap.org"}
+
+
+# --- machines of the owner's own ---
+
+def test_lab_target_is_recorded_before_it_is_saved(core, tmp_path, monkeypatch):
+    assert core.add_local_target("127.0.0.1").hostname == "localhost"
+    entry = read_audit(tmp_path)[-1]
+    assert (entry["event"], entry["hostname"], entry["valid_until"]) == ("target_added", "localhost", None)
+    monkeypatch.setattr(core.audit, "append", lambda *a, **k: 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        core.add_local_target("10.0.0.5")
+    assert core.registry.find("10.0.0.5") is None
+
+
+def test_lab_run_is_saved_with_its_port(core, tmp_path):
+    core.add_local_target("localhost")
+    run = core.start_run("127.0.0.1:8000", "none")
+    assert str(run.site) == "localhost:8000" and core.store.run(run.id).hostname == "localhost:8000"
+    core.finish_run(run)
+    assert read_audit(tmp_path)[-1]["hostname"] == "localhost:8000"
+
+
+def test_public_lookups_do_not_apply_to_a_lab_machine(core, resolver):
+    core.add_local_target("localhost")
+    run = core.start_run("localhost:8000", "none")
+    asked = len(resolver.asked)
+    for check in (Check.dns_lookup, Check.osint_recon, Check.subdomain_enum):
+        r = core.run_check(run, check)
+        assert not run.applies(check) and (r.status, r.detail) == ("unavailable", "only for public sites")
+    assert run.applies(Check.url_recon) and len(resolver.asked) == asked
+    assert all(core.start_run(HOST, "none").applies(check) for check in Check)

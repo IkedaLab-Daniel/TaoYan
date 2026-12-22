@@ -3,6 +3,7 @@ import pytest
 from fakes import FakeClock
 from taoyan.agents.xun.prompts import PLAN_LIMIT, SUMMARY_LIMIT, plan_prompt, summary_prompt
 from taoyan.scope.budget import Budget
+from taoyan.scope.site import Site
 from taoyan.tools.results import (
     CheckResult,
     CookieFact,
@@ -17,7 +18,7 @@ from taoyan.tools.run import Run
 
 
 def make_run(*data):
-    run = Run("r1", "a.example.com", "groq", Budget(FakeClock().monotonic))
+    run = Run("r1", Site("a.example.com"), "groq", Budget(FakeClock().monotonic))
     run.results = [CheckResult(number=i, check="url_recon", status="ok", detail="", data=d)
                    for i, d in enumerate(data, 1)]
     return run

@@ -45,7 +45,7 @@ def offered(run: Run) -> list[NextStep]:
         paths = []
     done = {r.check for r in run.results}
     return ([NextStep(action="page", path=p) for p in paths]
-            + [NextStep(action=check.value) for check in _ONCE if check not in done])
+            + [NextStep(action=check.value) for check in _ONCE if check not in done and run.applies(check)])
 
 
 def _label(step: NextStep) -> str:
@@ -61,7 +61,7 @@ def run_xun(core: Core, run: Run, model: Planner, on_result: Callable[[CheckResu
         return {"stopped": result.detail} if ends_run(result) else {}
 
     def baseline(state: XunState) -> XunState:
-        return do(Check.dns_lookup) or do(Check.url_recon)
+        return run.applies(Check.dns_lookup) and do(Check.dns_lookup) or do(Check.url_recon)
 
     def plan(state: XunState) -> XunState:
         steps = {_label(s): s for s in offered(run)}

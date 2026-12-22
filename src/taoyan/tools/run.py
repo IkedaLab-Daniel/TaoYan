@@ -16,6 +16,7 @@ from taoyan.scope.budget import Budget
 from taoyan.scope.gate import Gate
 from taoyan.scope.models import Check, Decision, Denied, Target
 from taoyan.scope.registry import Registry
+from taoyan.scope.site import Site
 from taoyan.state import StateDir
 from taoyan.store.db import Store
 from taoyan.tools.dns import DnsResolver, dns_lookup
@@ -44,12 +45,16 @@ class RunClosed(Exception):
 @dataclass
 class Run:
     id: str
-    hostname: str
+    site: Site
     planner: str
     budget: Budget
     known_paths: set[str] = field(default_factory=set)      # pages the site linked to in this run
     results: list[CheckResult] = field(default_factory=list)
     closed: bool = False
+
+    def applies(self, check: Check) -> bool:
+        """The public lookups know nothing about a machine of the owner's own."""
+        return check == Check.url_recon or not self.site.local
 
 
 class SystemClock:
@@ -76,22 +81,27 @@ class Core:
         lookup = LookupClient(resolver, audit, connector, ssl_context)
         self._site = SiteClient(self._gate, connector, ssl_context, clock.sleep, clock.monotonic)
         self._tools: dict[Check, Callable[[Run, dict], ToolOutcome]] = {
-            Check.dns_lookup: lambda run, params: dns_lookup(resolver, run.hostname),
+            Check.dns_lookup: lambda run, params: dns_lookup(resolver, run.site.name),
             Check.url_recon: self._url_recon,
-            Check.osint_recon: lambda run, params: osint_recon(lookup, run.id, run.hostname),
-            Check.subdomain_enum: lambda run, params: subdomain_enum(lookup, run.id, run.hostname),
+            Check.osint_recon: lambda run, params: osint_recon(lookup, run.id, run.site.name),
+            Check.subdomain_enum: lambda run, params: subdomain_enum(lookup, run.id, run.site.name),
         }
 
     def now(self) -> datetime:
         return self._clock.now()
 
-    # --- targets; no agent or MCP tool may be given these two ---
+    # --- targets; no agent or MCP tool may be given these three ---
 
     def add_target(self, hostname: str, statement: str, valid_until: date) -> Target:
         name, text, ends = self.registry.check_new(hostname, statement, valid_until)
         # Recorded first: an entry that is not in the log must not exist.
         self.audit.append("target_added", "-", hostname=name, statement=text, valid_until=ends.isoformat())
         return self.registry.add(name, text, valid_until)
+
+    def add_local_target(self, name: str) -> Target:
+        name = self.registry.check_new_local(name)
+        self.audit.append("target_added", "-", hostname=name, statement="", valid_until=None)
+        return self.registry.add_local(name)
 
     def remove_target(self, hostname: str) -> Target:
         removed = self.registry.remove(hostname)
@@ -109,21 +119,22 @@ class Core:
     # --- runs: all that a planner needs, whether it is Groq, Claude or a fixed list ---
 
     def start_run(self, hostname: str, planner: str) -> Run:
-        """Open a run for a registered target, or raise Denied."""
+        """Open a run for a registered target, or raise Denied. A machine of the owner's own can have a
+        port: `localhost:8000`."""
         run_id = uuid4().hex
         decision = self._gate.authorize_run(run_id, hostname)
         if not decision.allowed:
             raise Denied(decision.reason, decision.detail, decision.hostname)
-        target = self.registry.find(decision.hostname)
-        self.store.create_run(run_id, target.id, target.hostname, planner, self.now())
-        return Run(run_id, target.hostname, planner, Budget(self._clock.monotonic))
+        site = Site(decision.hostname, decision.port)
+        self.store.create_run(run_id, self.registry.find(site.name).id, str(site), planner, self.now())
+        return Run(run_id, site, planner, Budget(self._clock.monotonic))
 
     def run_check(self, run: Run, check: str, params: dict | None = None) -> CheckResult:
         """Check the scope, record the decision, run one check and save its result."""
         if run.closed:
             raise RunClosed("the run is over")
         params = {} if params is None else params
-        decision = self._gate.authorize_check(run.id, run.hostname, check, params, run.known_paths, run.budget)
+        decision = self._gate.authorize_check(run.id, str(run.site), check, params, run.known_paths, run.budget)
         if decision.allowed:
             outcome = self._use_tool(run, Check(check), params)
         else:
@@ -139,12 +150,14 @@ class Core:
         if run.closed:
             raise RunClosed("the run is over")
         kept = _supported(summary, {r.number for r in run.results})
-        self.audit.append("run_finished", run.id, hostname=run.hostname, status=status)
+        self.audit.append("run_finished", run.id, hostname=str(run.site), status=status)
         self.store.close_run(run.id, status, note, None if kept is None else kept.model_dump_json(), self.now())
         run.closed = True
         return kept
 
     def _use_tool(self, run: Run, check: Check, params: dict) -> ToolOutcome:
+        if not run.applies(check):
+            return ToolOutcome("unavailable", "only for public sites")
         try:
             with run.budget.running():
                 return self._tools[check](run, params)
@@ -153,7 +166,7 @@ class Core:
 
     def _url_recon(self, run: Run, params: dict) -> ToolOutcome:
         earlier = next((r.data for r in run.results if isinstance(r.data, UrlData)), None)
-        return url_recon(self._site, run.id, run.hostname, params.get("path"), run.budget, earlier)
+        return url_recon(self._site, run.id, run.site, params.get("path"), run.budget, earlier)
 
     def _save(self, run: Run, check: object, params: dict, outcome: ToolOutcome) -> CheckResult:
         """`params` is empty for a refused check: those can be anything, and the audit log has them."""
