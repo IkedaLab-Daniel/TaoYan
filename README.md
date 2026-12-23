@@ -22,7 +22,27 @@ Get a Groq key at <https://console.groq.com/keys> and paste it after `GROQ_API_K
 Commands below are written as `taoyan`. Either run `source .venv/bin/activate` first, or type
 `.venv/bin/taoyan`. Run them from this folder, or set `TAOYAN_ROOT` to it: the data is in its `var/` folder.
 
-## Use
+## Chat
+
+```sh
+taoyan chat
+```
+
+Talk to it in your own words, for example:
+
+> Recon test, the php site I built at localhost:8000. I hid a form there, see if you can find it.
+
+- It maps the target you name, lists the forms it found, and answers questions about the results or earlier runs.
+- It only looks at a target that you typed yourself, with its port, in one message.
+- If a local machine is not registered yet, it asks you first. A public site has to be registered with
+  `taoyan target add`.
+- It cannot test for vulnerabilities, scan ports or detect versions yet.
+- The conversation is not saved. Runs and the audit log are. Ctrl-C stops a recon, and `/quit` ends the chat.
+
+It needs a Groq key. Each message takes one request, and a recon takes up to eight more, so a free plan's limit
+per day allows only a few recons.
+
+## Commands
 
 Register a site you own. TaoYan asks why you may test it, until when (at most 90 days), and for the name again:
 
@@ -42,6 +62,7 @@ taoyan recon localhost:8000
 
 | Command | What it does |
 |---|---|
+| `taoyan chat` | Talk to TaoYan |
 | `taoyan recon my-site.example.com` | Recon, planned by Groq |
 | `taoyan recon my-site.example.com --no-ai` | The same checks in a fixed order and up to five linked pages, without a model |
 | `taoyan check my-site.example.com` | Says whether TaoYan may contact it, without contacting it |
@@ -79,8 +100,8 @@ own. The DNS, RDAP and crt.sh lookups are skipped there.
 Others see some of this:
 
 - **DNS, RDAP (rdap.org and the domain's registry) and crt.sh** see the name being looked up.
-- **Groq** gets shortened results, also of local machines, but never cookie values. Use `--no-ai` to keep
-  results on your computer.
+- **Groq** gets what you type in the chat and shortened results, also of local machines, but never the values of
+  cookies or form fields. Use `--no-ai` to keep results on your computer.
 
 Pages that your `robots.txt` disallows for every visitor, or for `TaoYan` by name, are not opened. If
 `robots.txt` cannot be read, only the home page is.

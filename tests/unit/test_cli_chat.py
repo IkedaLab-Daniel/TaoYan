@@ -98,7 +98,7 @@ def test_from_hello_to_the_hidden_form(talk):
     r = talk(model, "Hello", ask, "y", "does it set any cookies?", "/quit")
     assert r.exit_code == 0, r.output
     assert talk.opened() == ["/", "/products.php", "/hidden/feedback.php"]
-    for text in ("TaoYan: Hello! What should I look at?", "Register it? [y/N]", "✓ url_recon  /products.php",
+    for text in ("TaoYan: Hello! What should I look at?", "Register it? [y/N]", "✓ [2] url_recon  /products.php",
                  "  /hidden/feedback.php: POST to /hidden/feedback.php: msg (text)", "AI-written summary",
                  "The form is at /hidden/feedback.php. [1]", "taoyan show ", "TaoYan: Yes, PHPSESSID."):
         assert text in r.output

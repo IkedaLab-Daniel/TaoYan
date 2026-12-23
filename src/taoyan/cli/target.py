@@ -54,7 +54,7 @@ def register_local(core: Core, name: str) -> None:
     try:
         core.registry.check_new_local(name)
         typer.echo(f"Machine:  {name}{' (this computer)' if name == LOCALHOST else ''}\n"
-                   "TaoYan may then look at every port of it that you name in `taoyan recon`, until you remove it.\n"
+                   "TaoYan may then look at every port of it that you name, until you remove it.\n"
                    "Results of a run go to Groq, unless you use --no-ai. Only register a machine that is yours.")
         _drop_typed_ahead()
         if not typer.confirm("Register it?"):
