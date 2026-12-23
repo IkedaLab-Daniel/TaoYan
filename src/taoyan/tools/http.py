@@ -15,11 +15,10 @@ from taoyan.scope.hostname import HostnameError, parse_hostname, registered_doma
 from taoyan.scope.models import Reason
 from taoyan.scope.site import Site
 from taoyan.scope.url import without_secrets
-from taoyan.tools.browser import Asked, BrowserError, Given, NotInstalled, open_page
+from taoyan.tools.browser import Asked, BrowserError, Given, open_page
 from taoyan.tools.exchange import NO_CONNECTION, REDIRECTS
 from taoyan.tools.rendering import PageFiles
 from taoyan.tools.results import (
-    NO_BROWSER,
     CertificateFact,
     CookieFact,
     FieldFact,
@@ -201,8 +200,6 @@ class _Visit:
         seen: dict[str, object] = {}
         try:
             shown = self._browser(fetched.url, files)
-        except NotInstalled:
-            seen["browser"] = files.fact(NO_BROWSER)
         except BrowserError as e:
             seen["browser"] = files.fact(str(e))
         else:

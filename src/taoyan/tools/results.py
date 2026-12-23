@@ -12,7 +12,7 @@ from taoyan.scope.models import Reason
 
 MAX_TEXT = 256
 _INPUT_BOUND = 4096
-NO_BROWSER = "no browser is installed"
+NO_PLAYWRIGHT, NO_CHROME = "Playwright is not installed", "Chrome is not installed"
 _STRIPPED = frozenset({"Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp"})
 
 Status = Literal["ok", "unavailable", "refused", "failed"]

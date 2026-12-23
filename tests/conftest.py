@@ -5,6 +5,7 @@ import pytest
 from fakes import PUBLIC, FakeClock, FakeResolver
 from taoyan.tools import run
 from taoyan.tools.browser import NotInstalled
+from taoyan.tools.results import NO_PLAYWRIGHT
 
 
 @pytest.fixture
@@ -48,7 +49,7 @@ def lab_server():
 def no_real_browser(monkeypatch):
     """Only tests that ask for a browser get one."""
     def open_page(url, give):
-        raise NotInstalled("not in tests")
+        raise NotInstalled(NO_PLAYWRIGHT)
     monkeypatch.setattr(run, "open_page", open_page)
 
 

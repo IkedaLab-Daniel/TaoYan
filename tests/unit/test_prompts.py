@@ -1,10 +1,13 @@
 import pytest
 
 from fakes import FakeClock
+from taoyan.agents.facts import facts
 from taoyan.agents.xun.prompts import PLAN_LIMIT, SUMMARY_LIMIT, plan_prompt, summary_prompt
 from taoyan.scope.budget import Budget
 from taoyan.scope.site import Site
 from taoyan.tools.results import (
+    NO_PLAYWRIGHT,
+    BrowserFact,
     CheckResult,
     CookieFact,
     DnsData,
@@ -107,3 +110,13 @@ def test_long_or_odd_goal():
         assert sum(map(len, parts)) <= limit
         user = parts[1]
         assert user.count("<data>") == user.count("</data>") == 1 and "\x1b" not in user and 200 < user.count("y") <= 320
+
+
+@pytest.mark.parametrize("browser, said", [
+    (None, None), (BrowserFact(files=1, missing=0, sends=0, elsewhere=[]), None),
+    (BrowserFact(files=1, missing=0, sends=0, elsewhere=["cdn.example.com", "localhost:8000"]), "scripts and data not loaded from cdn.example.com, localhost:8000"),
+    (BrowserFact(files=0, missing=0, sends=0, elsewhere=[], problem=NO_PLAYWRIGHT), "its scripts did not run")])
+def test_what_the_browser_missed_is_a_fact(browser, said):
+    page = PageFact(url="http://localhost:8000/", status=200, browser=browser)
+    text = facts([CheckResult(number=1, check="url_recon", status="ok", detail="", data=UrlData(base="http://localhost:8000", pages=[page]))], 1000)
+    assert text == f"[1] url_recon: ok; http://localhost:8000/ 200{'; ' + said if said else ''}\n"

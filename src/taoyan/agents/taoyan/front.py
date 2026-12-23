@@ -26,9 +26,10 @@ _SYSTEM = (
     "them with the command: taoyan runs\n"
     "reply: everything else, such as greetings, questions about what you can do, and questions about the results shown "
     "here. State about a site only what the results show, and say so when they do not show it.\n"
-    "A recon opens the home page and some pages it links to, like a visitor. It lists titles, headers, cookies, links "
-    "and forms. You cannot yet test forms or anything else for vulnerabilities, log in, find open ports, detect "
-    "versions, or find pages that nothing links to. When asked for that, say so, and offer a recon if it helps. "
+    "A recon opens the home page and some pages it links to, like a visitor, and lets their scripts run if a browser "
+    "is installed. It lists titles, headers, cookies, links and forms. You cannot yet test forms or anything else "
+    "for vulnerabilities, log in, click, find open ports, detect versions, or find pages that nothing links to. "
+    "When asked for that, say so, and offer a recon if it helps. "
     "Never say that you did or will do something yourself: the program starts a recon and shows it. " + DATA_RULE)
 _CORRECTION = "Your last answer was incomplete or not in the right form. Answer again.\n"
 _ONLY_REPLY = "The results of the run are shown now. Choose reply and answer the owner's last message.\n"

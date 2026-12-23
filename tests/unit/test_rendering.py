@@ -8,7 +8,7 @@ from conftest import read_audit
 from fakes import NOW
 from taoyan.scope.models import Reason
 from taoyan.tools.browser import Asked, BrowserError, Given, NotInstalled
-from taoyan.tools.results import NO_BROWSER, load_data
+from taoyan.tools.results import NO_CHROME, NO_PLAYWRIGHT, load_data
 from taoyan.tools.run import open_core
 from web_server import Page, redirect
 
@@ -127,7 +127,7 @@ def test_failing_files_are_missing(lab):
 
 
 @pytest.mark.parametrize("error, problem", [(BrowserError("the page did not finish in time"), "the page did not finish in time"),
-                                            (NotInstalled("Chrome is not installed"), NO_BROWSER)])
+                                            (NotInstalled(NO_CHROME), "Chrome is not installed"), (NotInstalled(NO_PLAYWRIGHT), "Playwright is not installed")])
 def test_browser_that_fails(lab, error, problem):
     lab.pages["/"] = Page(200, SHELL + "<form action=/a></form>", HTML)
     r = lab.start(Browser(shows=error))()

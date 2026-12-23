@@ -174,6 +174,25 @@ def test_runs_without_ai_are_not_sent_to_the_model(talk):
     assert "Shop" not in str(model.asked)
 
 
+def test_form_that_a_script_builds(talk):
+    register(talk)
+    talk.site.pages["/"] = Page(200, "<title>App</title><script>1</script>", HTML)
+    found = partial(common.open_core, browser=lambda url, give: FORM)
+    talk.monkeypatch.setattr(common, "open_core", found)
+    model = Talker(look(talk.at), reply())
+    r = talk(model, f"look at {talk.at}", "and?")
+    assert "  /: POST to /: msg (text), built by a script\n" in r.output and "pip install" not in r.output
+    assert "msg (text), built by a script" in model.users(Summary)[0] and "built by a script" in model.users(Move)[1]
+
+
+def test_no_browser_is_said_once_after_a_recon(talk):
+    register(talk)
+    talk.site.pages["/"] = Page(200, '<script>1</script><a href="/products.php">x</a>', HTML)
+    talk.site.pages["/products.php"] = Page(200, "<script>1</script>", HTML)
+    r = talk(Talker(look(talk.at), steps=[page("/products.php"), NextStep(action="finish")]), f"look at {talk.at}")
+    assert r.output.count("requirements-browser.lock") == 1 and "No forms on the pages that were opened." in r.output
+
+
 # --- when something goes wrong ---
 
 def test_no_key(talk):

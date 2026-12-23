@@ -11,7 +11,8 @@ from taoyan.agents.xun.state import NextStep
 from taoyan.cli import common, recon, target
 from taoyan.cli.main import app
 from taoyan.llm.provider import ModelUnavailable
-from taoyan.tools.results import Summary, SummaryPoint
+from taoyan.tools.browser import Asked, BrowserError, NotInstalled
+from taoyan.tools.results import NO_CHROME, NO_PLAYWRIGHT, Summary, SummaryPoint
 from taoyan.tools.run import open_core
 from web_server import Page, closed_port, redirect
 
@@ -340,3 +341,52 @@ def test_a_run_saved_before_forms_can_be_shown(cli):
     db.close()
     r = cli("show", runs(cli)[0].split()[2])
     assert r.exit_code == 0 and "My shop" in r.output and "form" not in r.output
+
+
+# --- pages with scripts ---
+
+SHELL = '<title>App</title><script src="/app.js"></script>'
+BUILT = '<form method=post action=/save><input name=msg></form>'
+
+
+def shown_by(lab, lab_server, browser):
+    """What recon says about an app whose page has scripts, and that `show` says the same."""
+    app = lab_server()
+    app.pages.update({"/": Page(200, SHELL, HTML), "/app.js": Page(200, "1")})
+    common.open_core.keywords["browser"] = lambda url, give: browser(url.rstrip("/"), give)
+    out = lab("recon", f"localhost:{app.port}", "--no-ai").output
+    assert out.split("\n\n", 1)[1].split("\n\nSaved.")[0] in lab("show", runs(lab)[0].split()[2]).output
+    return out
+
+
+def test_what_the_browser_found_is_shown(lab, lab_server):
+    def browser(url, give):
+        for asked in (Asked(url + "/", "GET", "document", True), Asked(url + "/app.js", "GET", "script", False),
+                      Asked("https://cdn.example.com/x.js", "GET", "script", False), Asked("http://localhost:1/api", "GET", "fetch", False),
+                      Asked(url + "/save", "POST", "fetch", False), Asked(url + "/gone.js?big", "GET", "script", False)):
+            give(asked)
+        return BUILT
+    out = shown_by(lab, lab_server, browser)
+    assert "form: POST to /save: msg (text), built by a script\n" in out and "opened in a browser, with 2 of its files" in out
+    assert "Files of other sites were not loaded, so parts of a page can be missing: cdn.example.com, localhost:1" in out
+    assert "/ tried to send something when it opened. TaoYan does not allow that." in out and "pip install" not in out
+
+
+@pytest.mark.parametrize("error, text", [
+    (BrowserError("the page did not finish in time"), "/: its scripts gave no result, because the page did not finish in time."),
+    (NotInstalled(NO_PLAYWRIGHT), "because Playwright is not installed. To see it too: .venv/bin/pip install -r requirements-browser.lock"),
+    (NotInstalled(NO_CHROME), "because Chrome is not installed. To see it too: .venv/bin/playwright install chromium")])
+def test_when_the_scripts_did_not_run(lab, lab_server, error, text):
+    def browser(url, give):
+        raise error
+    out = shown_by(lab, lab_server, browser)
+    assert out.count(text) == 1 and "opened in a browser" not in out
+
+
+def test_files_that_were_not_loaded(lab, lab_server):
+    def browser(url, give):
+        give(Asked(url + "/", "GET", "document", True))
+        for i in range(42):
+            give(Asked(f"{url}/app.js?{i}", "GET", "script", False))
+        return BUILT
+    assert "/: 2 of its files were not loaded (a limit, robots.txt or an error), so parts can be missing." in shown_by(lab, lab_server, browser)

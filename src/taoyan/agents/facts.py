@@ -56,6 +56,10 @@ def _url_facts(d: UrlData) -> Iterator[str]:
             yield f"cookie {c.name.value} ({', '.join(flags) or 'no flags'})"
         for form in p.forms:
             yield f"form: {form.line()}"
+        if p.browser and p.browser.problem:
+            yield "its scripts did not run"
+        elif p.browser and p.browser.elsewhere:
+            yield f"scripts and data not loaded from {', '.join(p.browser.elsewhere[:3])}"
     if d.certificate:
         yield f"certificate valid until {d.certificate.not_after[:10]}"
     if d.robots_disallowed:

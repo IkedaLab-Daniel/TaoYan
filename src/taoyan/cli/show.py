@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 import shlex
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from urllib.parse import urlsplit
 
 import typer
@@ -14,6 +14,8 @@ from taoyan.scope.models import Reason
 from taoyan.scope.site import Site, parse_site, site_of
 from taoyan.store.db import ResultRow, RunRow
 from taoyan.tools.results import (
+    NO_CHROME,
+    NO_PLAYWRIGHT,
     Data,
     DnsData,
     OsintData,
@@ -27,6 +29,7 @@ from taoyan.tools.results import (
 from taoyan.tools.run import Core
 
 _MAX_SHOWN = 30
+_INSTALL = {NO_PLAYWRIGHT: "pip install -r requirements-browser.lock", NO_CHROME: "playwright install chromium"}
 _FILES = {"/robots.txt", "/sitemap.xml", "/.well-known/security.txt"}      # looked at in every run
 
 
@@ -81,6 +84,8 @@ def render_run(core: Core, run_id: str) -> str:
     if left:
         more = f" and {len(left) - _MAX_SHOWN} more" if len(left) > _MAX_SHOWN else ""
         lines += ["", f"Linked pages that were not opened: {', '.join(left[:_MAX_SHOWN])}{more}"]
+    notes = browser_notes([data for _, data in results])
+    lines += ["", *notes] if notes else []
     found = core.store.candidates(run_id)
     if found:
         lines += ["", "Other hostnames found, not contacted. Add one only if it is yours: taoyan target add NAME"]
@@ -93,6 +98,27 @@ def render_run(core: Core, run_id: str) -> str:
 def summary_lines(summary: Summary) -> list[str]:
     return ["AI-written summary. Check it against the numbered results.",
             *(f"  - {p.text} [{', '.join(map(str, p.results))}]" for p in summary.points)]
+
+
+def browser_notes(results: Iterable[Data | None]) -> list[str]:
+    """What the scripts of the pages may have shown to a visitor, but not to TaoYan."""
+    pages = [(urlsplit(p.url).path or "/", p.browser) for d in results if isinstance(d, UrlData)
+             for p in d.pages if p.browser]
+    notes = [f"Some pages build their content with scripts. Those did not run, because {problem}. "
+             f"To see it too: .venv/bin/{command}"
+             for problem, command in _INSTALL.items() if any(b.problem == problem for _, b in pages)]
+    elsewhere = list(dict.fromkeys(name for _, b in pages for name in b.elsewhere))
+    if elsewhere:
+        notes.append(f"Files of other sites were not loaded, so parts of a page can be missing: {', '.join(elsewhere)}")
+    for path, b in pages:
+        if b.problem and b.problem not in _INSTALL:
+            notes.append(f"{path}: its scripts gave no result, because {b.problem}.")
+        elif b.missing:
+            notes.append(f"{path}: {b.missing} of its files were not loaded (a limit, robots.txt or an error), so "
+                         "parts can be missing.")
+        if b.sends:
+            notes.append(f"{path} tried to send something when it opened. TaoYan does not allow that.")
+    return notes
 
 
 def _not_opened(results: list[UrlData]) -> list[str]:
@@ -196,6 +222,8 @@ def _page(p: PageFact) -> Iterator[str]:
         flags = [name for name, on in (("Secure", c.secure), ("HttpOnly", c.http_only),
                                        (f"SameSite={c.same_site}", c.same_site)) if on]
         yield f"      cookie {c.name.value}: {', '.join(flags) or 'no protection flags'}"
+    if p.browser and not p.browser.problem:
+        yield f"      opened in a browser, with {p.browser.files} of its files"
     for form in p.forms:
         yield f"      form: {form.line()}"
 

@@ -9,7 +9,7 @@ from taoyan.agents.taoyan.front import Chat, decide
 from taoyan.agents.taoyan.targets import typed_target, why_not
 from taoyan.cli.common import fail, opened, recent_runs, refusal
 from taoyan.cli.recon import Performed, perform
-from taoyan.cli.show import render_run, summary_lines
+from taoyan.cli.show import browser_notes, render_run, summary_lines
 from taoyan.cli.target import register_local
 from taoyan.llm.provider import Model, ModelUnavailable
 from taoyan.scope.models import Denied
@@ -112,6 +112,8 @@ def _report(core: Core, done: Performed) -> str:
     forms = [f"  {urlsplit(page.url).path}: {form.line()}" for r in done.run.results if isinstance(r.data, UrlData)
              for page in r.data.pages for form in page.forms]
     lines = ["", *(["Forms found:", *dict.fromkeys(forms)] if forms else ["No forms on the pages that were opened."])]
+    notes = browser_notes(r.data for r in done.run.results)
+    lines += ["", *notes] if notes else []
     if done.note:
         lines += ["", f"Note: {done.note}"]
     return "\n".join([*lines, "", *summary_lines(done.summary), saved])

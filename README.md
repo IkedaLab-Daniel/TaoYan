@@ -19,6 +19,13 @@ cp example.env .env && chmod 600 .env
 Get a Groq key at <https://console.groq.com/keys> and paste it after `GROQ_API_KEY=` in `.env`. Git ignores
 `.env`. Never put a key in `example.env`, which is committed.
 
+To also see forms and links that a page builds with JavaScript, install the browser part. It uses your Chrome. If
+you have none, `.venv/bin/playwright install chromium` downloads a browser.
+
+```sh
+.venv/bin/pip install -r requirements-browser.lock
+```
+
 Commands below are written as `taoyan`. Either run `source .venv/bin/activate` first, or type
 `.venv/bin/taoyan`. Run them from this folder, or set `TAOYAN_ROOT` to it: the data is in its `var/` folder.
 
@@ -92,7 +99,12 @@ hostnames it finds, and redirects to them, are listed but never contacted.
 
 It shows what an app answers to any visitor: status, titles, headers, cookies, redirects and forms of the
 home page and of some pages that the site links to. The other links are listed. It does not guess pages that
-nothing links to, run JavaScript, send forms, scan for open ports, detect versions or test for vulnerabilities.
+nothing links to, send forms, click, scan for open ports, detect versions or test for vulnerabilities.
+
+With the browser part, a page that has scripts is also opened in a browser. That browser has no network access:
+TaoYan fetches up to 40 scripts and data files per run for it, each one checked and recorded like every request,
+without the pause on your own machines. Files of other sites, such as a CDN, are not loaded but named. Whatever a
+page tries to send is not sent.
 
 A run of a local machine stays on that machine and port, and a public site can never lead TaoYan to a local
 machine, even a registered one. The certificate of a local machine is not checked, because lab apps sign their

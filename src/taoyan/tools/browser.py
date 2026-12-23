@@ -18,6 +18,8 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from importlib.util import find_spec
 
+from taoyan.tools.results import NO_CHROME, NO_PLAYWRIGHT
+
 _START_SECONDS = 30.0
 _PAGE_SECONDS = 15.0        # without the time that the caller takes to give files
 _ENDING_SECONDS = 3.0
@@ -58,7 +60,7 @@ def open_page(url: str, give: Callable[[Asked], Given | None]) -> str:
     """The HTML of the page at `url` after its scripts have run. The first thing that `give` is asked for is
     the page itself. None refuses a file. What `give` raises ends the browser and goes on to the caller."""
     if find_spec("playwright") is None:
-        raise NotInstalled("Playwright is not installed")
+        raise NotInstalled(NO_PLAYWRIGHT)
     with tempfile.TemporaryDirectory(prefix="taoyan-browser-", ignore_cleanup_errors=True) as folder:
         browser = _Process(folder)
         try:
@@ -79,7 +81,7 @@ def _talk(browser: _Process, url: str, give: Callable[[Asked], Given | None]) ->
             given = give(Asked(**heard["ask"]))
             browser.say(None if given is None else asdict(given) | {"body": base64.b64encode(given.body).decode()})
         elif heard.get("problem") == "missing":
-            raise NotInstalled("Chrome is not installed")
+            raise NotInstalled(NO_CHROME)
         else:
             raise BrowserError("the browser could not be started" if heard.get("problem") == "start"
                                else "the browser stopped")

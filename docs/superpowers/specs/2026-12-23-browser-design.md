@@ -48,8 +48,8 @@ none reached a server. A small React app needed 12 files from its development se
 script, the page is then opened in the browser. (Owner: only pages with scripts.) After the first check that is
 the home page, on the scheme that answers. `robots.txt` has been read by then.
 
-The browser runs in a process of its own. That process has no access to TaoYan's data and does not get the Groq
-key. It can only ask the main process for a file, and gets an answer or a refusal. (Call)
+The browser runs in a process of its own. That process is not told where TaoYan's data is and does not get the
+Groq key. It can only ask the main process for a file, and gets an answer or a refusal. (Call)
 
 | The page asks for | Answer |
 |---|---|
@@ -67,7 +67,9 @@ The page is read when it is loaded and has asked for nothing for half a second, 
 second. (Call) What the browser shows then goes through the same reader as every page: forms, links and the
 title, never the value of a field. The page itself is not kept.
 
-A form that was not in the HTML from the server is marked "built by a script".
+A form that was not in the HTML from the server, or that a script changed, is marked "built by a script".
+
+If `robots.txt` cannot be read, the home page is still opened, but gets no files. (Call)
 
 ## Sealing
 
