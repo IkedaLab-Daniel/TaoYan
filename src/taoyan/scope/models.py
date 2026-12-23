@@ -24,6 +24,7 @@ class Reason(StrEnum):
     hostname_invalid = "hostname_invalid"
     not_registered = "not_registered"
     not_active = "not_active"
+    wrong_network = "wrong_network"
     outside_run = "outside_run"
     check_unknown = "check_unknown"
     params_invalid = "params_invalid"
@@ -55,6 +56,7 @@ class Target:
     valid_until: datetime | None    # None only for a machine of the owner's own
     created_at: datetime
     revoked_at: datetime | None
+    router: str | None = None       # for a network: the hardware address of its router, if it has one
 
     def active(self, now: datetime) -> bool:
         if now < self.valid_from:

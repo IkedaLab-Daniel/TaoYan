@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from fakes import PUBLIC, FakeClock, FakeResolver
+from fakes import PUBLIC, FakeClock, FakeNetwork, FakeResolver
 from taoyan.tools import run
 from taoyan.tools.browser import NotInstalled
 from taoyan.tools.results import NO_PLAYWRIGHT
@@ -51,6 +51,12 @@ def no_real_browser(monkeypatch):
     def open_page(url, give):
         raise NotInstalled(NO_PLAYWRIGHT)
     monkeypatch.setattr(run, "open_page", open_page)
+
+
+@pytest.fixture(autouse=True)
+def no_real_network(monkeypatch):
+    """No test learns or uses the network that this computer is really in."""
+    monkeypatch.setattr(run, "SystemNetwork", FakeNetwork)
 
 
 @pytest.fixture(autouse=True)

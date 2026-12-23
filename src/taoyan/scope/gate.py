@@ -8,16 +8,17 @@ from __future__ import annotations
 from collections.abc import Callable, Collection
 from dataclasses import replace
 from datetime import datetime
-from ipaddress import ip_address
+from ipaddress import IPv4Network, ip_address
 from typing import Any, Protocol
 
 from taoyan.audit.log import AuditLog
 from taoyan.scope.address import choose_address
 from taoyan.scope.budget import Budget, Files
 from taoyan.scope.hostname import HostnameError
-from taoyan.scope.models import Check, Decision, Denied, IPAddress, Reason
+from taoyan.scope.models import Check, Decision, Denied, IPAddress, Reason, Target
+from taoyan.scope.network import NetworkError, Surroundings, links_of
 from taoyan.scope.registry import Registry
-from taoyan.scope.site import LOCALHOST, LOOPBACK, Site, UrlError, parse_site, site_of
+from taoyan.scope.site import LOCALHOST, LOOPBACK, Site, UrlError, as_network, parse_site, site_of
 from taoyan.scope.url import without_secrets
 from taoyan.state import StateDir
 
@@ -51,12 +52,13 @@ def _shown_url(url: object) -> str:
 
 class Gate:
     def __init__(self, registry: Registry, resolver: Resolver, audit: AuditLog, state: StateDir,
-                 clock: Callable[[], datetime]) -> None:
+                 clock: Callable[[], datetime], surroundings: Surroundings) -> None:
         self._registry = registry
         self._resolver = resolver
         self._audit = audit
         self._state = state
         self._clock = clock
+        self._surroundings = surroundings
 
     # --- public ---
 
@@ -94,9 +96,30 @@ class Gate:
     def dry_run(self, hostname: object) -> Decision:
         """What a request to `hostname` would be told. Grants nothing."""
         def checks() -> Decision:
+            network = _network(hostname)
+            if network is not None:
+                self._check_stop()
+                self._check_target(network)
+                return _allow(network)
             site = self._active_site(hostname)
             return _allow(site.name, self._addresses(site), site.port)
         return self._decide(None, "-", hostname, checks, {})
+
+    def covers(self, name: str) -> bool:
+        """Whether an entry for `name`, or for a network that it is in, counts here and now. Grants nothing."""
+        try:
+            self._check_target(name)
+        except Exception:
+            return False
+        return True
+
+    def counts(self, entry: Target) -> bool:
+        """Whether this entry counts here and now. Grants nothing."""
+        try:
+            self._check_entry(entry, entry.hostname)
+        except Exception:
+            return False
+        return entry.revoked_at is None
 
     # --- checks ---
 
@@ -115,11 +138,39 @@ class Gate:
         return site
 
     def _check_target(self, name: str) -> None:
-        target = self._registry.find(name)
-        if target is None:
+        entries = self._registry.entries(name)
+        if not entries:
             raise Denied(Reason.not_registered, "this exact name is not registered", name)
-        if not target.active(self._clock()):
-            raise Denied(Reason.not_active, "the authorization is not valid at this time", name)
+        problems = []
+        for entry in entries:       # the same numbers can be registered at two places
+            try:
+                self._check_entry(entry, name)
+            except Denied as e:
+                problems.append(e)
+            else:
+                return
+        raise problems[0]
+
+    def _check_entry(self, entry: Target, name: str) -> None:
+        """Whether `entry` allows `name` now. For a network this also depends on where this computer is."""
+        network = as_network(entry.hostname)
+        if not entry.active(self._clock()):
+            raise Denied(Reason.not_active, "the authorization is not valid at this time" if network is None else
+                         f"the permission for {network} has ended; to give it again: taoyan target add {network}", name)
+        if network is None:
+            return
+        try:
+            links = links_of(entry, self._surroundings.links())
+        except NetworkError as e:
+            raise Denied(Reason.wrong_network, str(e), name) from None
+        if name == network:
+            return
+        ip, whole = ip_address(name), IPv4Network(network)
+        if ip not in whole or ip in (whole.network_address, whole.broadcast_address):
+            raise Denied(Reason.address_refused, "that is not the address of a device in the network", name)
+        if self._surroundings.source(ip) not in {x.address for x in links}:
+            raise Denied(Reason.wrong_network, "a connection to it would leave that network; a VPN may use the same "
+                         "numbers", name)
 
     def _addresses(self, site: Site) -> tuple[IPAddress, ...]:
         """Where to connect. The owner's own machines are never looked up, so DNS cannot move them."""
@@ -160,6 +211,13 @@ class Gate:
 
 def _allow(hostname: str, addresses: tuple[IPAddress, ...] = (), port: int | None = None) -> Decision:
     return Decision(True, Reason.ok, "allowed", hostname, addresses, port)
+
+
+def _network(raw: object) -> str | None:
+    try:
+        return as_network(raw)
+    except HostnameError as e:
+        raise Denied(Reason.hostname_invalid, str(e)) from None
 
 
 def _site_of(url: object) -> Site:

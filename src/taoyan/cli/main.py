@@ -22,13 +22,14 @@ app.command()(show.show)
 
 @app.command()
 def check(hostname: str) -> None:
-    """Say whether TaoYan may contact a site or machine, without contacting it."""
+    """Say whether TaoYan may contact a site, machine or network, without contacting it."""
     with opened() as core:
         decision = core.check_scope(hostname)
     if not decision.allowed:
         fail(refusal(decision), REFUSED)
+    at = f" at {' or '.join(map(str, decision.addresses))}" if decision.addresses else ""
     port = "" if decision.port is None else f", port {decision.port}"
-    typer.echo(f"allowed: {decision.hostname} at {' or '.join(map(str, decision.addresses))}{port}")
+    typer.echo(f"allowed: {decision.hostname}{at}{port}")
 
 
 @audit.command(name="verify")

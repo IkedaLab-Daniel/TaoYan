@@ -5,11 +5,12 @@ from types import SimpleNamespace
 import pytest
 
 from conftest import read_audit
-from fakes import NOW, PUBLIC
+from fakes import NET, NOW, OTHER_ROUTER, PUBLIC, FakeNetwork, link
 from taoyan.audit.log import AuditError, AuditLog
 from taoyan.scope.budget import Budget
 from taoyan.scope.gate import Gate
 from taoyan.scope.models import Reason
+from taoyan.scope.network import NetworkError
 from taoyan.scope.registry import Registry
 from taoyan.scope.site import LOOPBACK, parse_site
 from taoyan.state import StateDir
@@ -27,8 +28,9 @@ def g(tmp_path, clock, resolver):
     registry = Registry(store, clock.now)
     registry.add(HOST, "I own it", (NOW + timedelta(days=1)).date())
     audit = AuditLog(state.audit_path, clock.now)
-    gate = Gate(registry, resolver, audit, state, clock.now)
-    yield SimpleNamespace(gate=gate, state=state, registry=registry, audit=audit, clock=clock, resolver=resolver, store=store,
+    network = FakeNetwork(link())
+    gate = Gate(registry, resolver, audit, state, clock.now, network)
+    yield SimpleNamespace(gate=gate, network=network, state=state, registry=registry, audit=audit, clock=clock, resolver=resolver, store=store,
                           root=tmp_path, budget=Budget(clock.monotonic))
     store.close()
 
@@ -317,3 +319,99 @@ def test_a_wrong_name_gets_a_hint(lab, raw, hint):
     d = lab.gate.authorize_run("r1", raw)
     refused(lab, d, Reason.hostname_invalid, "run_denied")
     assert hint in d.detail
+
+
+# --- networks of the owner's own ---
+
+@pytest.fixture
+def net(g):
+    g.registry.add_network(g.registry.check_new_network(NET, g.network.links()))
+    return g
+
+
+DEVICE = "10.9.8.20:8000"
+
+
+def reasons(g, name=DEVICE):
+    """What a run and a request in it are told, and why."""
+    run = g.gate.authorize_run("r1", name)
+    asked = request(g, f"http://{name}/", name)
+    assert run.reason is asked.reason and last(g)["reason"] == run.reason.value
+    return run.reason, run.detail
+
+
+def test_a_device_in_a_registered_network(net):
+    assert reasons(net)[0] is Reason.ok
+    assert request(net, f"http://{DEVICE}/", DEVICE).addresses == (ip_address("10.9.8.20"),)
+    assert net.gate.authorize_run("r1", "10.9.8.4:8000").allowed        # this computer
+    d = net.gate.dry_run(NET)
+    assert d.allowed and d.hostname == NET and net.resolver.asked == []
+
+
+@pytest.mark.parametrize("links, why", [
+    ([link(router_id=OTHER_ROUTER)], "another network with the same numbers"),
+    ([link(router=None, router_id=None)], "another network with the same numbers"),
+    ([link(router_id=None)], "Local Network"), ([link("10.9.7.0/24", "10.9.7.4", "10.9.7.1")], "not connected"), ([], "not connected")])
+def test_the_same_numbers_somewhere_else(net, links, why):
+    net.network.here = links
+    reason, detail = reasons(net)
+    assert reason is Reason.wrong_network and why in detail
+    assert not net.gate.dry_run(NET).allowed and not net.gate.counts(net.registry.find(NET))
+
+
+def test_an_entry_without_a_router_does_not_count_where_there_is_one(g):
+    g.network.here = [link(router=None, router_id=None)]
+    g.registry.add_network(g.registry.check_new_network(NET, g.network.links()))
+    assert reasons(g)[0] is Reason.ok and g.gate.counts(g.registry.find(NET))
+    g.network.here = [link(router_id=None)]
+    assert reasons(g)[0] is Reason.wrong_network
+
+
+def test_a_vpn_with_the_same_numbers(net):
+    net.network.via["10.9.8.20"] = ip_address("10.7.0.2")
+    reason, detail = reasons(net)
+    assert reason is Reason.wrong_network and "VPN" in detail
+    assert reasons(net, "10.9.8.21:8000")[0] is Reason.ok
+
+
+def test_wifi_and_cable_in_the_same_network(net):
+    net.network.here = [link(address="10.9.8.9", interface="en7"), link()]
+    net.network.via["10.9.8.20"] = ip_address("10.9.8.4")
+    assert reasons(net)[0] is Reason.ok
+
+
+@pytest.mark.parametrize("error, reason", [(NetworkError("only on macOS"), Reason.wrong_network), (RuntimeError("x"), Reason.internal_error)])
+def test_the_system_does_not_answer(net, error, reason):
+    net.network.error = error
+    assert reasons(net)[0] is reason and not net.gate.counts(net.registry.find(NET))
+
+
+def test_a_network_entry_ends(net):
+    net.clock.elapsed = 7 * 86400
+    reason, detail = reasons(net)
+    assert reason is Reason.not_active and f"taoyan target add {NET}" in detail
+
+
+@pytest.mark.parametrize("name, reason", [
+    ("10.9.8.0:80", Reason.address_refused), ("10.9.8.255:80", Reason.address_refused), ("10.9.7.20:80", Reason.not_registered)])
+def test_addresses_that_are_no_devices(net, name, reason):
+    assert reasons(net, name)[0] is reason
+
+
+def test_a_public_site_cannot_lead_into_the_network(net):
+    assert request(net, f"http://{DEVICE}/", HOST).reason is Reason.outside_run
+    assert request(net, f"http://{DEVICE}/").reason is Reason.outside_run
+
+
+def test_removed_networks_and_the_stop_file(net):
+    net.state.stop_path.touch()
+    assert reasons(net)[0] is Reason.stop_file
+    net.state.stop_path.unlink()
+    net.registry.remove(NET)
+    assert reasons(net)[0] is Reason.not_registered and net.gate.dry_run(NET).reason is Reason.not_registered
+
+
+def test_a_registered_machine_needs_no_place(g):
+    g.registry.add_local("10.9.8.20")
+    g.network.error = RuntimeError("not asked")
+    assert reasons(g)[0] is Reason.ok

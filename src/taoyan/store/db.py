@@ -11,7 +11,7 @@ from pathlib import Path
 
 from taoyan.scope.models import Target
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 _SCHEMA = """
 CREATE TABLE targets (
     id INTEGER PRIMARY KEY,
@@ -20,7 +20,8 @@ CREATE TABLE targets (
     valid_from TEXT NOT NULL,
     valid_until TEXT NOT NULL,
     created_at TEXT NOT NULL,
-    revoked_at TEXT
+    revoked_at TEXT,
+    router TEXT
 );
 CREATE INDEX targets_by_hostname ON targets (hostname);
 CREATE TABLE runs (
@@ -53,7 +54,8 @@ CREATE TABLE candidates (
     PRIMARY KEY (run_id, hostname, source)
 );
 """
-_TARGET = "id, hostname, statement, valid_from, valid_until, created_at, revoked_at"
+_FROM_1 = "ALTER TABLE targets ADD COLUMN router TEXT;"
+_TARGET = "id, hostname, statement, valid_from, valid_until, created_at, revoked_at, router"
 _RUN = "id, hostname, planner, status, note, summary_json, started_at, finished_at"
 
 
@@ -101,7 +103,7 @@ def _time(text: str | None) -> datetime | None:
 
 
 def _target(row: tuple) -> Target:
-    return Target(*row[:3], *map(_time, row[3:]))
+    return Target(*row[:3], *map(_time, row[3:7]), row[7])
 
 
 def _run(row: tuple) -> RunRow:
@@ -124,8 +126,9 @@ class Store:
     def _prepare(self) -> None:
         try:
             [version] = self._db.execute("PRAGMA user_version").fetchone()
-            if version == 0:
-                self._db.executescript(f"BEGIN;{_SCHEMA}PRAGMA user_version = {SCHEMA_VERSION};COMMIT;")
+            change = {0: _SCHEMA, 1: _FROM_1}.get(version)
+            if change is not None:
+                self._db.executescript(f"BEGIN;{change}PRAGMA user_version = {SCHEMA_VERSION};COMMIT;")
             self._db.execute("PRAGMA foreign_keys = ON")
         except sqlite3.Error:
             raise StoreError("the database is damaged or is not a TaoYan database") from None
@@ -151,12 +154,14 @@ class Store:
     # --- targets ---
 
     def add_target(self, hostname: str, statement: str, valid_from: datetime, valid_until: datetime | None,
-                   created_at: datetime) -> Target:
+                   created_at: datetime, router: str | None = None) -> Target:
         """An entry without an end date has an empty text there."""
         done = self._write(
-            "INSERT INTO targets (hostname, statement, valid_from, valid_until, created_at) VALUES (?, ?, ?, ?, ?)",
-            (hostname, statement, _text(valid_from), _text(valid_until) if valid_until else "", _text(created_at)))
-        return Target(done.lastrowid, hostname, statement, valid_from, valid_until, created_at, None)
+            "INSERT INTO targets (hostname, statement, valid_from, valid_until, created_at, router) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (hostname, statement, _text(valid_from), _text(valid_until) if valid_until else "", _text(created_at),
+             router))
+        return Target(done.lastrowid, hostname, statement, valid_from, valid_until, created_at, None, router)
 
     def revoke_target(self, target_id: int, at: datetime) -> None:
         self._write("UPDATE targets SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL", (_text(at), target_id))
@@ -192,7 +197,7 @@ class Store:
     def runs(self, name: str | None = None, target: str | None = None) -> list[RunRow]:
         """Newest first: all, or those of `name` (`localhost:8000`) and of every port of `target`."""
         return [_run(r) for r in self._read(
-            f"SELECT {_RUN} FROM runs WHERE ?1 IS NULL OR hostname = ?1 "
+            f"SELECT {_RUN} FROM runs WHERE ?1 IS NULL OR hostname = ?1 OR hostname LIKE ?2 || ':%' "
             "OR target_id IN (SELECT id FROM targets WHERE hostname = ?2) ORDER BY seq DESC", name, target)]
 
     def run(self, run_id: str) -> RunRow | None:

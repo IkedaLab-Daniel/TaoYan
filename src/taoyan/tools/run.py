@@ -15,7 +15,8 @@ from taoyan.audit.log import AuditLog
 from taoyan.scope.budget import Budget
 from taoyan.scope.gate import Gate
 from taoyan.scope.models import Check, Decision, Denied, Target
-from taoyan.scope.registry import Registry
+from taoyan.scope.network import NetworkError, NewNetwork, Surroundings
+from taoyan.scope.registry import Registry, RegistryError
 from taoyan.scope.site import Site, parse_site
 from taoyan.state import StateDir
 from taoyan.store.db import Store
@@ -24,6 +25,7 @@ from taoyan.tools.dns import DnsResolver, dns_lookup
 from taoyan.tools.exchange import Connector
 from taoyan.tools.http import OpenPage, url_recon
 from taoyan.tools.lookup_client import LookupClient
+from taoyan.tools.neighbours import SystemNetwork
 from taoyan.tools.results import CheckResult, Summary, SummaryPoint, ToolOutcome, UrlData, load_data, plain
 from taoyan.tools.site_client import Fetched, SiteClient
 from taoyan.tools.subdomains import subdomain_enum
@@ -74,15 +76,17 @@ class SystemClock:
 class Core:
     def __init__(self, state: StateDir, store: Store, audit: AuditLog, clock: SystemClock,
                  resolver: DnsResolver, connector: Connector | None = None,
-                 ssl_context: ssl.SSLContext | None = None, browser: OpenPage | None = None) -> None:
+                 ssl_context: ssl.SSLContext | None = None, browser: OpenPage | None = None,
+                 surroundings: Surroundings | None = None) -> None:
         self._browser = browser or open_page
+        self._surroundings = surroundings or SystemNetwork()
         self.store = store
         self.audit = audit
         self.registry = Registry(store, clock.now)
         self._clock = clock
         self._state = state
         self._resolver = resolver
-        self._gate = Gate(self.registry, resolver, audit, state, clock.now)
+        self._gate = Gate(self.registry, resolver, audit, state, clock.now, self._surroundings)
         lookup = LookupClient(resolver, audit, connector, ssl_context)
         self._site = SiteClient(self._gate, connector, ssl_context, clock.sleep, clock.monotonic)
         self._tools: dict[Check, Callable[[Run, dict], ToolOutcome]] = {
@@ -99,7 +103,7 @@ class Core:
         """From now on this core refuses everything, as with the STOP file. For any thread."""
         self._state.begin_shutdown()
 
-    # --- targets; no agent or MCP tool may be given these three ---
+    # --- targets; no agent or MCP tool may be given those that add or remove one ---
 
     def add_target(self, hostname: str, statement: str, valid_until: date) -> Target:
         name, text, ends = self.registry.check_new(hostname, statement, valid_until)
@@ -111,6 +115,20 @@ class Core:
         name = self.registry.check_new_local(name)
         self.audit.append("target_added", "-", hostname=name, statement="", valid_until=None)
         return self.registry.add_local(name)
+
+    def new_network(self, raw: str) -> NewNetwork:
+        """The entry that `add_network` would make for a network that this computer is in."""
+        try:
+            return self.registry.check_new_network(raw, self._surroundings.links())
+        except NetworkError as e:
+            raise RegistryError(str(e)) from None
+
+    def add_network(self, new: NewNetwork) -> Target:
+        if self.new_network(new.name).link != new.link:
+            raise RegistryError("the network of this computer changed meanwhile")
+        self.audit.append("target_added", "-", hostname=new.name, statement="", valid_until=new.ends.isoformat(),
+                          router=new.link.router_id)
+        return self.registry.add_network(new)
 
     def remove_target(self, hostname: str) -> Target:
         removed = self.registry.remove(hostname)
@@ -125,6 +143,14 @@ class Core:
     def check_scope(self, hostname: str) -> Decision:
         return self._gate.dry_run(hostname)
 
+    def covered(self, name: str) -> bool:
+        """Whether an entry for `name`, or for its network, counts here and now."""
+        return self._gate.covers(name)
+
+    def counts(self, entry: Target) -> bool:
+        """Whether an entry counts now, and for a network also here."""
+        return self._gate.counts(entry)
+
     # --- runs: all that a planner needs, whether it is Groq, Claude or a fixed list ---
 
     def start_run(self, hostname: str, planner: str) -> Run:
@@ -135,7 +161,7 @@ class Core:
         if not decision.allowed:
             raise Denied(decision.reason, decision.detail, decision.hostname)
         site = parse_site(hostname)
-        self.store.create_run(run_id, self.registry.find(site.name).id, str(site), planner, self.now())
+        self.store.create_run(run_id, self.registry.entries(site.name)[0].id, str(site), planner, self.now())
         return Run(run_id, site, planner, Budget(self._clock.monotonic))
 
     def continue_run(self, run: Run) -> None:
@@ -220,7 +246,8 @@ def _supported(summary: Summary | None, numbers: set[int]) -> Summary | None:
 @contextmanager
 def open_core(root: Path, *, create: bool = False, clock: SystemClock | None = None,
               resolver: DnsResolver | None = None, connector: Connector | None = None,
-              ssl_context: ssl.SSLContext | None = None, browser: OpenPage | None = None) -> Iterator[Core]:
+              ssl_context: ssl.SSLContext | None = None, browser: OpenPage | None = None,
+              surroundings: Surroundings | None = None) -> Iterator[Core]:
     """Open the data in `root`, alone. Every argument after `create` is for tests: no setting,
     command or variable reaches them."""
     state = StateDir(root)
@@ -234,7 +261,8 @@ def open_core(root: Path, *, create: bool = False, clock: SystemClock | None = N
             # The lock is held, so a run that is still open was left by a crash.
             store.interrupt_open_runs(clock.now())
             try:
-                yield Core(state, store, audit, clock, resolver or DnsResolver(), connector, ssl_context, browser)
+                yield Core(state, store, audit, clock, resolver or DnsResolver(), connector, ssl_context, browser,
+                           surroundings)
             finally:
                 store.interrupt_open_runs(clock.now())
     finally:

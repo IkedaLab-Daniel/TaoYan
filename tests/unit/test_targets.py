@@ -13,6 +13,7 @@ from taoyan.agents.taoyan.targets import typed_sites, typed_target, why_not
     ("my site a.example.com.", ["a.example.com"]), ("https://a.example.com/x", ["a.example.com"]), ("**a.example.com**", ["a.example.com"]),
     ("a.example.com port 8080", ["a.example.com"]), ("https://a.example.com:8443/", []),
     ("http://localhost/", ["localhost:80"]), ("first b.example.com then a.example.com, b.example.com", ["b.example.com", "a.example.com"]),
+    ("scan 192.168.254.0/24 for me", []), ("192.168.64.5/shop", ["192.168.64.5:80"]),
     ("Hello", []), ("", []), ("open index.php and 8.8.8.8", []), ("localhost:99999 localhost:x http://[bad ://", []),
 ])
 def test_typed_sites(message, sites):

@@ -11,7 +11,7 @@ import typer
 from taoyan.cli.common import USAGE, fail, opened
 from taoyan.scope.hostname import HostnameError
 from taoyan.scope.models import Reason
-from taoyan.scope.site import Site, parse_site, site_of
+from taoyan.scope.site import Site, as_network, parse_site, site_of
 from taoyan.store.db import ResultRow, RunRow
 from taoyan.tools.results import (
     NO_CHROME,
@@ -33,14 +33,15 @@ _INSTALL = {NO_PLAYWRIGHT: "pip install -r requirements-browser.lock", NO_CHROME
 _FILES = {"/robots.txt", "/sitemap.xml", "/.well-known/security.txt"}      # looked at in every run
 
 
-def runs(name: str = typer.Argument(None, help="Only runs of this site or machine.")) -> None:
+def runs(name: str = typer.Argument(None, help="Only runs of this site, machine or network.")) -> None:
     """List past runs, newest first."""
     try:
-        site = None if name is None else parse_site(name)
+        network = as_network(name)
+        site = None if name is None or network else parse_site(name)
     except HostnameError as e:
         fail(str(e), USAGE)
     with opened() as core:
-        rows = (core.store.runs() if site is None
+        rows = (core.store.runs(network, network) if site is None
                 else core.store.runs(str(site), site.name if site.port is None else None))
     for r in rows:
         typer.echo(f"{r.started_at:%Y-%m-%d %H:%M}  {r.id}  {r.status:<11}  {r.planner:<5}  {r.hostname}")

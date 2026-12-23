@@ -116,3 +116,34 @@ def test_not_a_database_is_refused(tmp_path):
 def test_unknown_run_is_refused(store):
     with pytest.raises(StoreError):
         store.add_result("nope", "dns_lookup", {}, "ok", "", None, T0)
+
+
+def test_a_database_of_version_1_is_upgraded(tmp_path):
+    path = tmp_path / "old.db"
+    store = Store(path)
+    t = add(store)
+    store.close()
+    db = sqlite3.connect(path)
+    db.executescript("ALTER TABLE targets DROP COLUMN router; PRAGMA user_version = 1;")
+    db.close()
+    for _ in range(2):
+        store = Store(path)
+        assert store.current_target("a.example.com") == t and t.router is None
+        store.close()
+    db = sqlite3.connect(path)
+    assert db.execute("PRAGMA user_version").fetchone() == (2,)
+    db.close()
+
+
+def test_the_router_of_a_network_is_kept(store):
+    t = store.add_target("10.9.8.0/24", "", T0, T1, T0, router="aa:00:00:00:00:01")
+    assert store.current_target("10.9.8.0/24") == t and t.router == "aa:00:00:00:00:01"
+
+
+def test_runs_of_a_machine_under_the_entry_of_its_network(store):
+    net = store.add_target("10.9.8.0/24", "", T0, T1, T0)
+    for run_id, name in (("r1", "10.9.8.20:8000"), ("r2", "10.9.8.2:8000"), ("r3", "10.9.8.20"), ("r4", "10.9.8.0/24")):
+        store.create_run(run_id, net.id, name, "none", T0)
+    assert [r.id for r in store.runs("10.9.8.20", "10.9.8.20")] == ["r3", "r1"]
+    assert [r.id for r in store.runs("10.9.8.20:8000")] == ["r1"]
+    assert len(store.runs("10.9.8.0/24", "10.9.8.0/24")) == 4

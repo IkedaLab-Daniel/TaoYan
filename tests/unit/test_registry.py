@@ -2,6 +2,7 @@ from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
+from fakes import NET, OTHER_ROUTER, ROUTER, link
 from taoyan.scope.hostname import HostnameError
 from taoyan.scope.registry import Registry, RegistryError
 from taoyan.store.db import Store
@@ -129,3 +130,50 @@ def test_damaged_public_entry_can_be_replaced(reg):
     reg.add("a.example.com", "mine", DAY_30)
     reg._store._write("UPDATE targets SET valid_until = ''", ())
     assert reg.add("a.example.com", "again", DAY_30).active(NOW)
+
+
+# --- networks ---
+
+def test_a_network_entry(reg):
+    new = reg.check_new_network("10.9.8.4/24", [link()])
+    assert (new.name, new.link, new.ends) == (NET, link(), NOW + timedelta(days=7))
+    t = reg.add_network(new)
+    assert (t.hostname, t.router, t.statement, t.valid_from, t.valid_until) == (NET, ROUTER, "", NOW, new.ends)
+    assert reg.find(NET) == t
+
+
+def test_a_network_without_a_router_ends_the_same_day(reg):
+    new = reg.check_new_network(NET, [link(router=None, router_id=None)])
+    assert new.ends == datetime(2026, 12, 24, tzinfo=PH) and reg.add_network(new).router is None
+
+
+@pytest.mark.parametrize("raw, links, why", [
+    ("a.example.com", [link()], "not a network"), (NET, [], "not connected"), ("10.9.7.0/24", [link()], "not connected"),
+    (NET, [link("10.9.8.0/25")], "not connected"), (NET, [link(router_id=None)], "Local Network")])
+def test_a_network_that_cannot_be_added(reg, raw, links, why):
+    with pytest.raises(RegistryError, match=why):
+        reg.check_new_network(raw, links)
+
+
+def test_part_of_a_large_network(reg):
+    assert reg.check_new_network("10.9.8.0/24", [link("10.9.0.0/16")]).link.network.prefixlen == 16
+
+
+def test_the_same_numbers_at_two_places(reg, clock):
+    here, there = [link()], [link(router_id=OTHER_ROUTER)]
+    first = reg.add_network(reg.check_new_network(NET, here))
+    with pytest.raises(RegistryError, match="already registered"):
+        reg.check_new_network(NET, here)
+    second = reg.add_network(reg.check_new_network(NET, there))
+    assert reg.entries(NET) == reg.entries("10.9.8.20") == [second, first]
+    assert reg.entries("10.9.7.20") == [] == reg.entries("a.example.com") == reg.entries("10.9.8.0/25")
+    clock.now += timedelta(days=8)
+    assert reg.check_new_network(NET, here).ends == clock.now + timedelta(days=7)
+    reg.remove(NET)
+    assert reg.entries(NET) == []
+
+
+def test_the_entry_of_a_machine_comes_before_its_network(reg):
+    reg.add_network(reg.check_new_network(NET, [link()]))
+    machine = reg.add_local("10.9.8.20")
+    assert reg.entries("10.9.8.20") == [machine]

@@ -4,7 +4,7 @@ import threading
 import pytest
 
 from conftest import read_audit
-from fakes import NOW
+from fakes import NET, NOW, OTHER_ROUTER, FakeNetwork, link
 from taoyan.scope.models import Check, Denied, Reason
 from taoyan.tools import run as run_module
 from taoyan.tools.results import Summary, SummaryPoint, ToolOutcome
@@ -282,3 +282,35 @@ def test_saved_results_are_the_results(core):
     first, second = core.saved_results(run.id)
     assert first == run.results[0] and first.data.host["A"][0].value == "93.184.215.14"
     assert (second.number, second.status, second.data) == (2, "refused", None)
+
+
+# --- networks of the owner's own ---
+
+def test_recon_of_a_device_in_a_registered_network(tmp_path, clock, resolver, lab_server):
+    app, network = lab_server(), FakeNetwork(link())
+    asked = []
+
+    def connector(address, port):
+        asked.append((str(address), port))
+        return "127.0.0.1", app.port
+    with open_core(tmp_path, create=True, clock=clock, resolver=resolver, connector=connector, surroundings=network) as core:
+        assert not core.covered("10.9.8.20")
+        core.add_network(core.new_network(NET))
+        assert core.covered("10.9.8.20") and not core.covered("10.9.7.20") and core.counts(core.registry.find(NET))
+        run = core.start_run("10.9.8.20:8000", "none")
+        assert core.run_check(run, "url_recon").status == "ok" and set(asked) == {("10.9.8.20", 8000)}
+        network.here, n = [link(router_id=OTHER_ROUTER)], len(asked)
+        refused = core.run_check(run, "url_recon")
+        assert refused.reason is Reason.wrong_network and len(asked) == n
+        assert not core.covered("10.9.8.20")
+        core.finish_run(run)
+        assert [r.hostname for r in core.store.runs("10.9.8.20", "10.9.8.20")] == ["10.9.8.20:8000"]
+
+
+def test_a_network_is_in_the_log_before_it_counts(opened, monkeypatch):
+    with opened(create=True, surroundings=FakeNetwork(link())) as core:
+        new = core.new_network(NET)
+        monkeypatch.setattr(core.audit, "append", lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("disk full")))
+        with pytest.raises(RuntimeError):
+            core.add_network(new)
+        assert core.registry.find(NET) is None

@@ -7,7 +7,7 @@ from collections.abc import Sequence
 from dataclasses import replace
 
 from taoyan.scope.hostname import HostnameError
-from taoyan.scope.site import Site, parse_site, site_of
+from taoyan.scope.site import Site, as_network, parse_site, site_of
 
 _BETWEEN_WORDS = re.compile(r"[\s,;()<>|\"'`“”‘’]+")
 _PORT = re.compile(r"\bport\s*[:#]?\s*([0-9]{1,5})\b", re.IGNORECASE)
@@ -20,6 +20,8 @@ def _bare(word: str) -> str:
 def _parse(word: str) -> Site:
     """The site in one word: a name, a name with a port, or a URL. HostnameError says why it is none."""
     word = _bare(word)
+    if as_network(word) is not None:
+        raise HostnameError("that is a network, not a site or machine")
     if "/" in word and "://" not in word:
         word = "http://" + word
     if "://" not in word:
