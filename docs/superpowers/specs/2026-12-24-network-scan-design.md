@@ -1,6 +1,6 @@
 # Scanning the owner's network: design
 
-Status: waiting for the owner's approval
+Status: approved by the owner on 2026-12-24
 Needs: lab targets and the chat; the MCP server for its last step
 
 `(Owner)` marks what the owner decided. `(Call)` marks a choice made while designing, which the owner can still
@@ -141,6 +141,25 @@ network. They cover a silent firewall, a service that never stops talking, a pri
 another router, a changed network, and every row of the table above.
 
 At the end, one real scan. The owner registers the network and starts it.
+
+## Settled while planning
+
+Each of these was left open above, or turned out to matter when the code was read. (Call)
+
+- **A registered machine can be scanned too**, such as `localhost` or a VM: its entry covers every port. The question
+  for new entries no longer says "every port that you name".
+- **A web page gets 3 seconds to come, and finding a device 2.** Development servers build a page when it is asked
+  for, and a question to a whole Wi-Fi is sent again only after a second.
+- **A device with an open printer port gets no web request on unusual ports.** Some printers print whatever arrives
+  on ports that no list names.
+- **If the system does not know the router's hardware address**, TaoYan sends one empty packet to the router, so that
+  the system asks for it.
+- **Where the computer is, is checked again every second** during a scan, so that a laptop that was closed and opened
+  somewhere else does not go on there. A connection also has to leave through that network, and not through a VPN.
+- **A router that answers for every address** does not turn them into 254 devices.
+- **In the chat, TaoYan asks before a scan** if the owner's last message has no word such as "scan", "network" or
+  "Wi-Fi". The choice of a model alone never starts one.
+- **Only macOS for now.** Elsewhere TaoYan says that it cannot recognise a network. Machines can still be scanned.
 
 ## Build order
 
