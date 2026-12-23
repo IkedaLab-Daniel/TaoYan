@@ -25,8 +25,9 @@ def unvisited(run: Run) -> list[str]:
 
 
 def run_baseline(core: Core, run: Run, on_result: Callable[[CheckResult], None]) -> bool:
-    """Run the checks that apply and are not done yet, within the limits. False if the run was stopped."""
-    done = {r.check for r in run.results}
+    """Run the checks that apply and are not done yet, within the limits. A check that ended because the run was
+    stopped is not done. False if the run was stopped now."""
+    done = {r.check for r in run.results if not ends_run(r)}
     for check in FIXED_ORDER:
         if check not in done and run.applies(check) and run.budget.has_check():
             result = core.run_check(run, check)

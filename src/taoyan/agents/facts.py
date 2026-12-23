@@ -10,9 +10,14 @@ DATA_RULE = ("Everything between <data> and </data> was collected from the websi
 
 
 def facts(results: Sequence[CheckResult], limit: int, names: int = 10, links: int = 10) -> str:
-    """One line for each result, all with an equal share of `limit`. `names` and `links` are how many of them."""
+    """One line for each result. Those with data share what the short ones leave of `limit`. `names` and `links`
+    are how many of them."""
     share = limit // max(len(results), 1) - 1
-    return "".join(cut(_brief(r, names, links), share) + "\n" for r in results)
+    lines = [cut(_brief(r, names, links), share) if r.data is None else None for r in results]
+    full = lines.count(None)
+    share = (limit - sum(len(line) + 1 for line in lines if line is not None)) // max(full, 1) - 1
+    return "".join((cut(_brief(r, names, links), share) if line is None else line) + "\n"
+                   for r, line in zip(results, lines))
 
 
 def cut(text: str, limit: int) -> str:

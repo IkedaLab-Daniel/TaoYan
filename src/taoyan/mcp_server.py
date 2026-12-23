@@ -33,6 +33,7 @@ PLANNER = "mcp"
 MAX_RECONS = 10             # in an hour: the client names the target, and `localhost` covers every port
 MAX_PAGES = 10              # in one call
 _KEPT, _LISTED = 10, 20     # runs that can go on, and runs in a list
+_MAX_WRONG = 20             # pages in a run that the site did not link to
 _FACTS, _MANY = 20_000, 50
 _WAIT = 10.0                # seconds for another TaoYan command to end
 _SHOWN = 8                  # characters of a run's id
@@ -145,15 +146,18 @@ class _Session:
 
     def open_pages(self, core: Core, run_id: str, paths: Sequence[str]) -> str:
         run = self._known(core, run_id)
+        if sum(r.reason is Reason.params_invalid for r in run.results) >= _MAX_WRONG:
+            raise _Refused("Too many pages were asked for that the site did not link to. Start a new recon.")
         core.continue_run(run)
         del self._runs[run.id]          # until it is saved again: a run that broke off cannot go on
-        results, refused, done = [], [], True
-        for path in dict.fromkeys(paths):
+        results, refused = [], []
+        done = run_baseline(core, run, results.append)      # what is missing if the recon was stopped
+        for path in dict.fromkeys(paths) if done else ():
             result = core.run_check(run, Check.url_recon, {"path": path})
-            if result.reason is None:
-                results.append(result)
-            else:
+            if result.data is None and result.reason is not None:
                 refused.append(f"Not opened: {cut(plain(path), 200)} ({result.detail})")
+            else:       # also a page that was opened before a limit or a STOP file ended its check
+                results.append(result)
             if ends_run(result) or result.reason is Reason.budget_spent:
                 done = not ends_run(result)
                 break

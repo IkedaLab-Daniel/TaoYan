@@ -40,6 +40,10 @@ def test_the_setup_text(tmp_path, terminal, monkeypatch):
     assert rules["ask"] == ["mcp__taoyan__recon"] and "mcp__taoyan__recon" not in rules["allow"]
     assert {f"Read(/{root}/var/**)", f"Edit(/{root}/var/**)", f"Read(/{root}/.env)"} < set(rules["deny"])
     assert list(root.iterdir()) == []
+    warning = f"There is no TaoYan data in {root}"
+    assert warning in r.output
+    (root / "var").mkdir()
+    assert warning not in CliRunner().invoke(app, ["mcp"]).output
 
 
 @pytest.mark.parametrize("at_terminal", [True, False])
@@ -80,8 +84,17 @@ def test_the_real_program_answers_and_can_be_given_up(tmp_path, lab):
     async def main():
         async with Client(program(tmp_path)) as client:
             first = (await client.call_tool("recon", {"target": lab.name})).content[0].text
-            with anyio.move_on_after(0.7) as scope:
-                await client.call_tool("open_pages", {"run": first.split()[1], "paths": ["/slow", "/next"]})
+            scope = anyio.CancelScope()
+
+            async def give_up():
+                with anyio.fail_after(10):
+                    while "/slow" not in opened(lab):
+                        await anyio.sleep(0.05)
+                scope.cancel()
+            async with anyio.create_task_group() as group:
+                group.start_soon(give_up)
+                with scope:
+                    await client.call_tool("open_pages", {"run": first.split()[1], "paths": ["/slow", "/next"]})
             return first, scope.cancelled_caught, (await client.call_tool("list_runs", {})).content[0].text
     first, given_up, listed = anyio.run(main)
     assert "My shop" in first and given_up and "interrupted" in listed

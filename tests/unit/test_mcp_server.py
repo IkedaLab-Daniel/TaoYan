@@ -363,3 +363,74 @@ def test_answers_have_a_limit(server, lab):
     lab.pages["/"] = page(links + forms)
     text, error = ask(server, "recon", target=f"localhost:{lab.port}")
     assert not error and 20_000 < len(text) < 32_000 and text.count("</data>") == 1
+
+
+# --- found by the review ---
+
+def stop_at(lab, path, stop):
+    """Create `stop` when `path` is asked for."""
+    class Seen(list):
+        def append(self, one):
+            if one[2] == path:
+                stop.touch()
+            super().append(one)
+    lab.seen = Seen()
+
+
+@pytest.mark.parametrize("limit", ["stop", "requests"])
+def test_a_page_that_was_opened_is_told_although_the_check_ended_early(server, lab, tmp_path, limit):
+    lab.pages["/about"] = Page(302, "", [("Location", "/next"), ("Set-Cookie", "early=1")])
+    if limit == "stop":
+        stop_at(lab, "/about", tmp_path / "var" / "STOP")
+    else:
+        links = [f"/{i}" for i in range(9)]
+        lab.pages["/"] = page("".join(f'<a href="{path}">x</a>' for path in links))
+        lab.pages.update({path: Page(302, "", [("Location", "/next"), ("Set-Cookie", f"c{path[1]}=1")]) for path in links[1:]})
+        lab.pages["/0"] = page("x")          # so that the last redirect is one request too many
+    paths = ["/about"] if limit == "stop" else links
+    _, (text, error) = talk(server, ("recon", {"target": f"localhost:{lab.port}"}),
+                            ("open_pages", {"run": run_id, "paths": paths}))
+    seen = [path for _, _, path, _ in lab.seen if path in paths]
+    assert not error and len(seen) == (1 if limit == "stop" else 9)
+    for path in seen:
+        assert f"{path} {200 if path == '/0' else 302}" in text and f"Not opened: {path} " not in text
+    assert ("cookie early" if limit == "stop" else "cookie c8") in text
+    assert ("stop_file" if limit == "stop" else "budget_spent") in text
+
+
+def test_the_pause_between_requests_holds_between_calls(server, web, clock):
+    web.pages["/"] = page('<a href="/a">a</a><a href="/b">b</a>')
+    web.pages["/a"] = web.pages["/b"] = page("x")
+    counted = []
+
+    def count():
+        counted.append(len(clock.slept))
+    talk(server, ("recon", {"target": HOST}), count, ("open_pages", {"run": run_id, "paths": ["/a"]}), count,
+         ("open_pages", {"run": run_id, "paths": ["/b"]}), count)
+    assert counted[1] == counted[0] + 1 and counted[2] == counted[1] + 1
+    assert clock.slept[-2:] == [pytest.approx(1.0)] * 2
+
+
+def test_a_recon_that_was_stopped_is_made_up_for(server, data, web, tmp_path):
+    web.pages["/"] = page('<title>Public</title><a href="/a">a</a>')
+    web.pages["/a"] = page("<title>A</title>")
+    stop = tmp_path / "var" / "STOP"
+    stop_at(web, "/.well-known/security.txt", stop)
+    first, second = talk(server, ("recon", {"target": HOST}), stop.unlink, ("open_pages", {"run": run_id, "paths": ["/a"]}))
+    assert "stopped early" in first[0] and "subdomain_enum" not in first[0]
+    assert "completed" in second[0] and '"A"' in second[0]
+    assert "osint_recon" in second[0] and "subdomain_enum" in second[0]
+    with data() as core:
+        [row] = core.store.runs()
+        assert (row.status, row.note) == ("completed", None)
+        assert {r.check for r in core.store.results(row.id)} == {"dns_lookup", "url_recon", "osint_recon", "subdomain_enum"}
+
+
+def test_wrong_guesses_have_a_limit_and_take_no_room(server, lab):
+    lab.pages["/"] = page("".join(f'<form action="/f{i}">' + "".join(f'<input name="{"n" * 60}{j}">' for j in range(10))
+                                  + "</form>" for i in range(10)))
+    guess = ("open_pages", {"run": run_id, "paths": [f"/guess{i}" for i in range(10)]})
+    got = talk(server, ("recon", {"target": f"localhost:{lab.port}"}), guess, guess, guess, ("show_run", {"run": run_id}))
+    assert [error for _, error in got] == [False, False, False, True, False]
+    assert "new recon" in got[3][0]
+    assert got[4][0].count("form: GET to /f") == 10 and got[4][0].count("params_invalid") == 20

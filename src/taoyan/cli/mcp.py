@@ -49,9 +49,13 @@ def mcp() -> None:
             raise
         fail("the MCP package is not installed; run: .venv/bin/pip install -r requirements-mcp.lock")
     if _at_terminal():
-        typer.echo(_setup(data_root(), Path(sys.prefix) / "bin" / "taoyan"))
+        root = data_root()
+        typer.echo(_setup(root, Path(sys.prefix) / "bin" / "taoyan"))
+        if not (root / "var").is_dir():
+            typer.echo(f"\nThere is no TaoYan data in {root}. If that is not your TaoYan folder, run this again from there.\n"
+                       "If it is, register a target first: taoyan target add localhost")
         return
     try:
         make_server(data_root()).run("stdio")
-    except KeyboardInterrupt:       # how a client ends it
+    except KeyboardInterrupt:
         pass

@@ -35,6 +35,7 @@ class Budget:
         self._checks = max_checks
         self._requests = max_requests
         self.files = Files(self._in_time, max_files)
+        self.last_request: float | None = None      # when it began, for the pause before the next one
 
     def _in_time(self) -> bool:
         running = 0.0 if self._since is None else self._clock() - self._since

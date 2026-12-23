@@ -107,6 +107,8 @@ refuses, and it makes the lookups anyway. (Call)
   shows each time that a run went on.
 - What a run may still do is kept in the server's memory. After a restart, an old run can be shown but not go on;
   the answer then says to start a new one.
+- If a recon was stopped, the next call first makes the checks that are missing.
+- After 20 pages that the site did not link to, a run takes no more, so guessing cannot fill the log.
 - One call at a time. Calls that arrive together wait for each other. If a `taoyan` command is using the data, a
   call waits up to 10 seconds and then says so. While a recon by Claude is running, the owner's commands say that
   another command is running, as today.
@@ -156,6 +158,14 @@ around them. The README says so, and says not to use this server while Claude's 
 | A limit is reached | The answer names the limit and has everything found so far |
 | No data, damaged log, wrong folder | A short text that says what the owner has to do in a terminal |
 | An unexpected problem | A fixed text. The exception's own text never goes to Claude |
+
+## Known gaps
+
+Found by the final review, minor, and not fixed:
+
+- When a page hangs in the browser, Esc takes up to 15 seconds, the time limit of a page. The data stays in use
+  until then. If the client ends the server, it is free at once.
+- Ctrl-C alone does not end a server whose client keeps the connection open. The Claude CLI ends it anyway.
 
 ## Where it goes in the code
 
