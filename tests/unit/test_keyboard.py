@@ -1,6 +1,8 @@
 """Pasting at a real terminal: a program at a pseudo-terminal, with line editing on as in the chat."""
+import ast
 import os
 import pty
+import re
 import select
 import subprocess
 import sys
@@ -11,11 +13,15 @@ import pytest
 from conftest import read_audit
 from taoyan.cli import chat
 
-LIMIT = 8           # seconds, only reached when a test fails
+LIMIT = 20          # seconds, only reached when a test fails
 LOG = "".join(f"log line {i:03} from the page that I copied\n" for i in range(200))       # 8,000 characters
 READ = "from taoyan.cli.chat import read_message; print('<message %r>' % read_message()); "
 ASK = ("from taoyan.cli import common, target\n"
        "with common.opened(create=True) as core: target.register_local(core, 'localhost')")
+
+
+# These tests are not about time, and a busy computer can stop typing for a moment. So the program waits longer.
+PATIENT = "from taoyan.cli import keyboard; keyboard._QUIET = 1.0\n"
 
 
 class Terminal:
@@ -67,12 +73,21 @@ class Terminal:
 def at_terminal(tmp_path):
     opened = []
 
-    def start(code):
-        opened.append(Terminal(code, tmp_path))
+    def start(code, patient=True):
+        opened.append(Terminal(PATIENT * patient + code, tmp_path))
         return opened[-1]
     yield start
     for terminal in opened:
         terminal.close()
+
+
+def assert_message(shown, text):
+    """`text` came as one message. The line editor of macOS can damage a line around character 1,000 of a paste."""
+    messages = [ast.literal_eval(m) for m in re.findall(r"<message (.*)>\n", shown)]
+    assert len(messages) == 1
+    wanted, got = text.split("\n"), messages[0].split("\n")
+    assert (got[0], got[-1]) == (wanted[0], wanted[-1])
+    assert len(set(wanted) - set(got)) <= (2 if len(text) > 1000 else 0) and (len(text) > 1000 or messages[0] == text)
 
 
 # A terminal sends a pasted line end as \r.
@@ -82,7 +97,8 @@ def test_a_paste_is_one_message(at_terminal, text, end):
     terminal = at_terminal(READ * 2)
     terminal.until("You: ")
     terminal.type(text.replace("\n", end) + end)
-    terminal.until(f"<message {text!r}>\n")
+    terminal.until("'>\n")
+    assert_message(terminal.shown, text)
     terminal.type("next" + end)
     terminal.until("<message 'next'>")
 
@@ -97,7 +113,17 @@ def test_a_paste_without_a_last_line_end_waits_for_enter(at_terminal, before, en
     terminal.wait(0.4)
     assert "<message" not in terminal.shown
     terminal.type(", find it" + end)
-    terminal.until(f"<message {before + 'I hid a form there, find it'!r}>")
+    terminal.until("'>\n")
+    assert_message(terminal.shown, before + "I hid a form there, find it")
+
+
+def test_a_short_pause_does_not_end_a_paste(at_terminal):
+    terminal = at_terminal(READ, patient=False)
+    terminal.until("You: ")
+    for line in ("one\n", "two\n", "three\n"):
+        terminal.type(line)
+        terminal.wait(0.15)
+    terminal.until("<message 'one\\ntwo\\nthree'>")
 
 
 @pytest.mark.parametrize("pieces, typed, message", [

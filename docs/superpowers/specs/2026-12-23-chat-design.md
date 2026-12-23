@@ -203,6 +203,8 @@ Found by the final review, minor, and not fixed yet:
 - A key that Groq rejects says "Try again later". A summary whose points all name unknown results is dropped
   without a note.
 - A title is cut at the first tag, also when the page wrote `&lt;b&gt;` as text.
+- On macOS, a paste of over 1,000 characters can lose or misplace about 20 characters near character 1,000. The
+  system's line editor does this. It is still one message. (Found later, while building the browser part.)
 
 ## Tests
 

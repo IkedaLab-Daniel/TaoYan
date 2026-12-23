@@ -7,7 +7,7 @@ import sys
 import termios
 import tty
 
-_QUIET = 0.1        # seconds without anything new that end a paste
+_QUIET = 0.3        # seconds without anything new that end a paste. A busy computer can pause for 0.1
 
 
 def read_ahead() -> str:
