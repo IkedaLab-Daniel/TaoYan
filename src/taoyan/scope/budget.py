@@ -7,18 +7,34 @@ from contextlib import contextmanager
 
 MAX_CHECKS = 12
 MAX_REQUESTS = 20
+MAX_FILES = 40          # scripts and data of the pages that are opened in a browser
 MAX_SECONDS = 300
+
+
+class Files:
+    """The requests for page files. They have a count of their own, and the time limit of the run."""
+
+    def __init__(self, in_time: Callable[[], bool], count: int) -> None:
+        self._in_time = in_time
+        self._left = count
+
+    def has_request(self) -> bool:
+        return self._left > 0 and self._in_time()
+
+    def take_request(self) -> None:
+        self._left -= 1
 
 
 class Budget:
     def __init__(self, clock: Callable[[], float] = time.monotonic, max_checks: int = MAX_CHECKS,
-                 max_requests: int = MAX_REQUESTS, seconds: float = MAX_SECONDS) -> None:
+                 max_requests: int = MAX_REQUESTS, seconds: float = MAX_SECONDS, max_files: int = MAX_FILES) -> None:
         self._clock = clock
         self._used = 0.0
         self._since: float | None = None        # when the check that is running began
         self._limits = max_checks, max_requests, seconds
         self._checks = max_checks
         self._requests = max_requests
+        self.files = Files(self._in_time, max_files)
 
     def _in_time(self) -> bool:
         running = 0.0 if self._since is None else self._clock() - self._since

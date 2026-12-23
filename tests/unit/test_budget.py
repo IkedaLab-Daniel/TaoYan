@@ -70,3 +70,18 @@ def test_time_counts_when_a_check_fails():
         now[0] += 300
         raise ValueError
     assert not b.has_check()
+
+
+def test_page_files_are_counted_apart_but_share_the_time():
+    now = [0.0]
+    b = Budget(lambda: now[0], max_requests=1, seconds=300)
+    for _ in range(40):
+        assert b.files.has_request()
+        b.files.take_request()
+    assert not b.files.has_request() and b.has_request() and b.reached() is None
+    b = Budget(lambda: now[0], max_requests=1, seconds=300)
+    b.take_request()
+    assert b.files.has_request() and not b.has_request()
+    with b.running():
+        now[0] = 300
+        assert not b.files.has_request()

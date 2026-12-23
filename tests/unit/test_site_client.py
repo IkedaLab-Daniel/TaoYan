@@ -288,3 +288,41 @@ def test_lab_machine_with_old_https(lab, lab_server, old):
     app = lab_server(secure=True, old=old)
     r = lab.get(f"https://localhost:{app.port}/", app.port)
     assert (r.status, r.error) == (404, None)
+
+
+# --- files of a page that is opened in a browser ---
+
+def files_of(site, url, place=None):
+    return site.client().follow("r1", url, site.budget, site=place, files=True)[-1]
+
+
+def test_page_files_have_their_own_count_and_size(site):
+    site.web.pages["/app.js"] = Page(200, b"x" * 3_000_000)
+    site.web.pages["/big.js"] = Page(200, b"x" * 5_000_001)
+    got, big = files_of(site, f"https://{HOST}/app.js"), files_of(site, f"https://{HOST}/big.js")
+    assert (len(got.body), got.truncated, len(big.body), big.truncated) == (3_000_000, False, 5_000_000, True)
+    for _ in range(38):
+        site.budget.files.take_request()
+    assert files_of(site, f"https://{HOST}/app.js").refused.reason is Reason.budget_spent
+    assert site.get(f"https://{HOST}/app.js").status == 200
+    assert [e["event"] for e in read_audit(site.root)].count("request_allowed") == 3
+
+
+def test_page_files_are_checked_like_every_request(site):
+    site.web.pages["/a.js"] = redirect("https://other.example.com/a.js")
+    assert files_of(site, f"https://{HOST}/a.js").refused.reason is Reason.not_registered
+    assert files_of(site, "https://other.example.com/a.js").refused.reason is Reason.not_registered
+
+
+def test_page_files_wait_on_a_public_site_only(site, lab, lab_server):
+    client = site.client()
+    for _ in range(3):
+        client.follow("r1", f"https://{HOST}/x", site.budget, site=Site(HOST), files=True)
+    assert len(site.clock.slept) == 2
+    app = lab_server()
+    place, client = Site("localhost", app.port), site.client()
+    for _ in range(3):
+        client.follow("r1", f"http://localhost:{app.port}/x", site.budget, site=place, files=True)
+    assert len(site.clock.slept) == 2
+    client.follow("r1", f"http://localhost:{app.port}/x", site.budget, site=place)
+    assert len(site.clock.slept) == 3

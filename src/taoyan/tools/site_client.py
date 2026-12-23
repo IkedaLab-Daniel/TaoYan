@@ -15,6 +15,7 @@ from taoyan.scope.site import Site, is_local
 from taoyan.tools.exchange import NO_CONNECTION, REDIRECTS, Connector, ExchangeError, exchange
 
 MAX_BODY = 1_000_000
+MAX_FILE = 5_000_000        # a script from a development server can be large
 MAX_HOPS = 5
 TIMEOUT = 10.0
 INTERVAL = 1.0
@@ -64,10 +65,13 @@ class SiteClient:
         self._timeout = timeout
         self._last: float | None = None
 
-    def fetch(self, run_id: str, url: str, budget: Budget, site: Site | None = None) -> Fetched:
-        """One GET of a run that maps `site`. A redirect is returned, not followed."""
-        self._pace()
-        decision = self._gate.authorize_request(run_id, url, budget, site)
+    def fetch(self, run_id: str, url: str, budget: Budget, site: Site | None = None,
+              files: bool = False) -> Fetched:
+        """One GET of a run that maps `site`. A redirect is returned, not followed. With `files` it is a file
+        of a page in the browser: it has its own limits, and the owner's own machine is not given a pause."""
+        if not (files and site is not None and site.local):
+            self._pace()
+        decision = self._gate.authorize_request(run_id, url, budget.files if files else budget, site)
         if not decision.allowed or not decision.addresses:
             return Fetched(url, refused=decision)
         self._last = self._clock()
@@ -78,8 +82,8 @@ class SiteClient:
         failed = None
         for address in decision.addresses:
             try:
-                a = exchange(url, name, address, timeout=self._timeout, max_body=MAX_BODY, port=decision.port,
-                             connector=self._connector, ssl_context=context)
+                a = exchange(url, name, address, timeout=self._timeout, max_body=MAX_FILE if files else MAX_BODY,
+                             port=decision.port, connector=self._connector, ssl_context=context)
             except ExchangeError as e:
                 closed = str(e) == NO_CONNECTION
                 if failed is None or not closed:
@@ -91,10 +95,11 @@ class SiteClient:
         return failed
 
     def follow(self, run_id: str, url: str, budget: Budget, max_hops: int = MAX_HOPS,
-               stop_at: Callable[[str], bool] = lambda url: False, site: Site | None = None) -> list[Fetched]:
+               stop_at: Callable[[str], bool] = lambda url: False, site: Site | None = None,
+               files: bool = False) -> list[Fetched]:
         """A GET and its redirects, each authorized again. Ends at an answer, a refusal or an error,
         or at a redirect to a URL that `stop_at` holds for, which is then not requested."""
-        got = [self.fetch(run_id, url, budget, site)]
+        got = [self.fetch(run_id, url, budget, site, files)]
         while len(got) <= max_hops and got[-1].status in REDIRECTS:
             location = got[-1].header("location")
             if not location:
@@ -105,7 +110,7 @@ class SiteClient:
                 following = location        # not a URL: the gate refuses and records it
             if stop_at(following):
                 break
-            got.append(self.fetch(run_id, following, budget, site))
+            got.append(self.fetch(run_id, following, budget, site, files))
         return got
 
     def _pace(self) -> None:

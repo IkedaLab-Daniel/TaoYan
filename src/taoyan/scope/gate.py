@@ -13,7 +13,7 @@ from typing import Any, Protocol
 
 from taoyan.audit.log import AuditLog
 from taoyan.scope.address import choose_address
-from taoyan.scope.budget import Budget
+from taoyan.scope.budget import Budget, Files
 from taoyan.scope.hostname import HostnameError
 from taoyan.scope.models import Check, Decision, Denied, IPAddress, Reason
 from taoyan.scope.registry import Registry
@@ -77,7 +77,8 @@ class Gate:
         return self._decide("check", run_id, hostname, checks,
                             {"check": _shown(check), "params": _shown_params(params)}, budget.take_check)
 
-    def authorize_request(self, run_id: str, url: object, budget: Budget, site: Site | None = None) -> Decision:
+    def authorize_request(self, run_id: str, url: object, budget: Budget | Files,
+                          site: Site | None = None) -> Decision:
         """Decide one web request of a run that maps `site`. An allow gives the only addresses and the
         port it may connect to. Without a `site`, no machine of the owner's own is allowed."""
         def checks() -> Decision:
