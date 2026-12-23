@@ -181,6 +181,9 @@ class Store:
         self._write("UPDATE runs SET status = ?, note = ?, summary_json = ?, finished_at = ? WHERE id = ?",
                     (status, note, summary_json, _text(at), run_id))
 
+    def reopen_run(self, run_id: str) -> None:
+        self._write("UPDATE runs SET status = 'running', finished_at = NULL WHERE id = ?", (run_id,))
+
     def interrupt_open_runs(self, at: datetime) -> int:
         """Close runs that a crash left open. Only safe while holding the project's lock."""
         return self._write("UPDATE runs SET status = 'interrupted', finished_at = ? WHERE status = 'running'",

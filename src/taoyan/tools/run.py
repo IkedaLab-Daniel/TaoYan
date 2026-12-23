@@ -24,7 +24,7 @@ from taoyan.tools.dns import DnsResolver, dns_lookup
 from taoyan.tools.exchange import Connector
 from taoyan.tools.http import OpenPage, url_recon
 from taoyan.tools.lookup_client import LookupClient
-from taoyan.tools.results import CheckResult, Summary, SummaryPoint, ToolOutcome, UrlData, plain
+from taoyan.tools.results import CheckResult, Summary, SummaryPoint, ToolOutcome, UrlData, load_data, plain
 from taoyan.tools.site_client import Fetched, SiteClient
 from taoyan.tools.subdomains import subdomain_enum
 from taoyan.tools.whois import osint_recon
@@ -33,6 +33,7 @@ MAX_POINTS = 10
 MAX_POINT_TEXT = 500
 MAX_PATHS = 50
 _MAX_CHECK_NAME = 64
+NO_MODEL = "none"           # the planner of a run made without AI: its results stay on this computer
 
 
 class NoDataError(Exception):
@@ -79,6 +80,7 @@ class Core:
         self.audit = audit
         self.registry = Registry(store, clock.now)
         self._clock = clock
+        self._state = state
         self._resolver = resolver
         self._gate = Gate(self.registry, resolver, audit, state, clock.now)
         lookup = LookupClient(resolver, audit, connector, ssl_context)
@@ -92,6 +94,10 @@ class Core:
 
     def now(self) -> datetime:
         return self._clock.now()
+
+    def stop(self) -> None:
+        """From now on this core refuses everything, as with the STOP file. For any thread."""
+        self._state.begin_shutdown()
 
     # --- targets; no agent or MCP tool may be given these three ---
 
@@ -132,6 +138,16 @@ class Core:
         self.store.create_run(run_id, self.registry.find(site.name).id, str(site), planner, self.now())
         return Run(run_id, site, planner, Budget(self._clock.monotonic))
 
+    def continue_run(self, run: Run) -> None:
+        """Open a finished run again, for more checks within what is left of its limits, or raise Denied."""
+        if not run.closed:
+            raise ValueError("the run is not over")
+        decision = self._gate.authorize_run(run.id, str(run.site))
+        if not decision.allowed:
+            raise Denied(decision.reason, decision.detail, decision.hostname)
+        self.store.reopen_run(run.id)
+        run.closed = False
+
     def run_check(self, run: Run, check: str, params: dict | None = None) -> CheckResult:
         """Check the scope, record the decision, run one check and save its result."""
         if run.closed:
@@ -157,6 +173,11 @@ class Core:
         self.store.close_run(run.id, status, note, None if kept is None else kept.model_dump_json(), self.now())
         run.closed = True
         return kept
+
+    def saved_results(self, run_id: str) -> list[CheckResult]:
+        return [CheckResult(number=r.number, check=r.check, status=r.status, detail=r.detail,
+                            data=load_data(r.data_json) if r.data_json else None)
+                for r in self.store.results(run_id)]
 
     def _use_tool(self, run: Run, check: Check, params: dict) -> ToolOutcome:
         if not run.applies(check):

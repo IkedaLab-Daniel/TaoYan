@@ -15,7 +15,7 @@ from taoyan.llm.provider import Model, ModelUnavailable
 from taoyan.scope.models import Denied
 from taoyan.scope.site import Site
 from taoyan.store.db import RunRow
-from taoyan.tools.results import CheckResult, UrlData, load_data, plain
+from taoyan.tools.results import UrlData, plain
 from taoyan.tools.run import Core
 
 _RUNS = 5
@@ -81,10 +81,7 @@ class Session:
 
     def _open(self, row: RunRow) -> None:
         with opened() as core:
-            saved = core.store.results(row.id)
-        self._chat.about = row.hostname
-        self._chat.results = [CheckResult(number=r.number, check=r.check, status=r.status, detail=r.detail,
-                                          data=load_data(r.data_json) if r.data_json else None) for r in saved]
+            self._chat.about, self._chat.results = row.hostname, core.saved_results(row.id)
 
     def _goal(self, message: str) -> str:
         """The owner's words: this message, and the ones before it as far as there is room."""

@@ -1,4 +1,5 @@
 import json
+import threading
 
 import pytest
 
@@ -203,3 +204,81 @@ def test_public_lookups_do_not_apply_to_a_lab_machine(core, resolver):
         assert not run.applies(check) and (r.status, r.detail) == ("unavailable", "only for public sites")
     assert run.applies(Check.url_recon) and len(resolver.asked) == asked
     assert all(core.start_run(HOST, "none").applies(check) for check in Check)
+
+
+# --- going on with a finished run ---
+
+def finished(core, name=HOST, checks=("dns_lookup",)):
+    run = core.start_run(name, "mcp")
+    for check in checks:
+        core.run_check(run, check)
+    core.finish_run(run)
+    return run
+
+
+def test_a_finished_run_goes_on_with_what_is_left(core, clock, tmp_path):
+    run = finished(core, checks=["dns_lookup"] * 10)
+    run.known_paths.add("/about")
+    replace_tool(core, Check.url_recon, lambda *a: ToolOutcome("ok", ""))
+    clock.elapsed += 600
+    core.continue_run(run)
+    row = core.store.run(run.id)
+    assert (row.status, row.finished_at) == ("running", None)
+    results = [core.run_check(run, "url_recon", {"path": "/about"}) for _ in range(3)]
+    assert [(r.number, r.status, r.reason) for r in results] == [
+        (11, "ok", None), (12, "ok", None), (13, "refused", Reason.budget_spent)]
+    core.finish_run(run, note="reached a limit")
+    row = core.store.run(run.id)
+    assert (row.status, row.note, row.finished_at) == ("completed", "reached a limit", clock.now())
+    assert [r["event"] for r in read_audit(tmp_path)].count("run_allowed") == 2
+
+
+@pytest.mark.parametrize("change, reason", [
+    (lambda core, clock, root: core.remove_target(HOST), Reason.not_registered),
+    (lambda core, clock, root: setattr(clock, "elapsed", 2 * 86400), Reason.not_active),
+    (lambda core, clock, root: (root / "var" / "STOP").touch(), Reason.stop_file)])
+def test_going_on_needs_the_scope_check_again(core, clock, tmp_path, change, reason):
+    run = finished(core)
+    change(core, clock, tmp_path)
+    with pytest.raises(Denied) as e:
+        core.continue_run(run)
+    assert e.value.reason is reason and run.closed and core.store.run(run.id).status == "completed"
+    with pytest.raises(run_module.RunClosed):
+        core.run_check(run, "dns_lookup")
+
+
+def test_only_a_finished_run_can_go_on(core):
+    with pytest.raises(ValueError):
+        core.continue_run(core.start_run(HOST, "mcp"))
+
+
+def test_a_run_goes_on_after_the_data_was_closed(opened):
+    with opened(create=True) as core:
+        core.add_target(HOST, "mine", NOW.date())
+        run = finished(core)
+    with opened() as core:
+        assert core.store.run(run.id).status == "completed"
+        core.continue_run(run)
+        assert core.run_check(run, "dns_lookup").number == 2
+    with opened() as core:                      # it was not finished again
+        assert core.store.run(run.id).status == "interrupted"
+
+
+def test_stop_refuses_everything_that_follows(opened):
+    with opened(create=True) as core:
+        core.add_target(HOST, "mine", NOW.date())
+        run = core.start_run(HOST, "mcp")
+        threading.Thread(target=core.stop).start()
+        while core.run_check(run, "dns_lookup").status == "ok":
+            assert len(run.results) < 12
+        assert run.results[-1].reason is Reason.stop_file
+        core.finish_run(run, status="interrupted")
+    with opened() as core:                      # only that one core was stopped
+        core.start_run(HOST, "mcp")
+
+
+def test_saved_results_are_the_results(core):
+    run = finished(core, checks=["dns_lookup", "nonsense"])
+    first, second = core.saved_results(run.id)
+    assert first == run.results[0] and first.data.host["A"][0].value == "93.184.215.14"
+    assert (second.number, second.status, second.data) == (2, "refused", None)

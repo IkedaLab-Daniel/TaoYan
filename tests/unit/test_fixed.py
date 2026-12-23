@@ -3,7 +3,7 @@ from datetime import timedelta
 import pytest
 
 from fakes import NOW
-from taoyan.agents.fixed import FIXED_ORDER, run_fixed
+from taoyan.agents.fixed import FIXED_ORDER, run_baseline, run_fixed
 from taoyan.scope.models import Check, Reason
 from taoyan.tools.results import ToolOutcome
 from taoyan.tools.run import open_core
@@ -164,3 +164,10 @@ def test_a_page_that_gives_nothing_is_not_tried_again(shop):
     shop.core._tools[Check.url_recon] = tool
     shop()
     assert tried == ["/a", "/b"]
+
+
+def test_baseline_opens_no_linked_pages(core):
+    run = core.start_run(HOST, "mcp")
+    run.known_paths.add("/about")
+    assert run_baseline(core, run, lambda r: None) is True
+    assert core.used == list(FIXED_ORDER)

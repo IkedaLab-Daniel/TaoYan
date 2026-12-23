@@ -56,6 +56,10 @@ class Budget:
     def has_request(self) -> bool:
         return self._requests > 0 and self._in_time()
 
+    def left(self) -> tuple[int, int]:
+        """How many checks and requests are left. None of them if the time is used up."""
+        return (self._checks, self._requests) if self._in_time() else (0, 0)
+
     def reached(self) -> str | None:
         """The limit this run has reached, if any, in words."""
         checks, requests, seconds = self._limits
