@@ -9,6 +9,7 @@ import time
 import pytest
 
 from conftest import read_audit
+from taoyan.cli import chat
 
 LIMIT = 8           # seconds, only reached when a test fails
 LOG = "".join(f"log line {i:03} from the page that I copied\n" for i in range(200))       # 8,000 characters
@@ -97,6 +98,15 @@ def test_a_paste_without_a_last_line_end_waits_for_enter(at_terminal, before, en
     assert "<message" not in terminal.shown
     terminal.type(", find it" + end)
     terminal.until(f"<message {before + 'I hid a form there, find it'!r}>")
+
+
+@pytest.mark.parametrize("pieces, typed, message", [
+    (["two\n", "three\n"], ["one"], "one\ntwo\nthree"), (["two\n", "\n", "three"], ["one", ""], "one\ntwo\n\nthree"),
+    (["tw", "three\n"], ["one", "o"], "one\ntwo\nthree"), ([], ["one"], "one")])
+def test_a_paste_in_pieces(monkeypatch, pieces, typed, message):
+    monkeypatch.setattr(chat, "read_ahead", lambda: pieces.pop(0) if pieces else "")
+    monkeypatch.setattr("builtins.input", lambda prompt: typed.pop(0))
+    assert chat.read_message() == message
 
 
 @pytest.mark.parametrize("lines", ["y\n", LOG[:3000] + "\ny\nmore\n", LOG + "y\n" + LOG])

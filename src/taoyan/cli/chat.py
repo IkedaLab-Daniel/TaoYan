@@ -44,14 +44,14 @@ def chat() -> None:
 def read_message() -> str | None:
     """The owner's next message, or None at the end. Lines that were pasted together are one message."""
     try:
-        message = input("\nYou: ")
+        message = input("\nYou: ") + "\n"
         while more := read_ahead():
             *lines, unfinished = more.split("\n")
             for line in lines:
                 typer.echo(plain(line, _SHOWN))
-            message += "\n" + more
+            message += more
             if unfinished:          # a paste without a line end at its end: nothing is sent before Enter
-                message += input(plain(unfinished, _SHOWN))
+                message += input(plain(unfinished, _SHOWN)) + "\n"
     except (EOFError, KeyboardInterrupt):
         typer.echo()
         return None
