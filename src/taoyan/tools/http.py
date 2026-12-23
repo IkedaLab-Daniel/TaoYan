@@ -192,10 +192,11 @@ class _Visit:
 
     def _show_in_browser(self) -> None:
         """Add what the last page with scripts shows after they have run."""
-        page = next((p for p in reversed(self._with_scripts) if p[1].url.startswith(self._base + "/")), None)
-        if page is None:
+        if not self._with_scripts:
             return
-        fact, fetched = page
+        scheme = urlsplit(self._base).scheme        # the site may answer on both
+        preferred = [p for p in self._with_scripts if urlsplit(p[1].url).scheme == scheme]
+        fact, fetched = (preferred or self._with_scripts)[-1]
         files = PageFiles(fetched, self._site, self._page_file)
         seen: dict[str, object] = {}
         try:
@@ -386,13 +387,13 @@ class _Html(HTMLParser):
 
 
 def _together(served: list[FormFact], shown: list[FormFact]) -> list[FormFact]:
-    """The forms that the server sent and those that the scripts built. A form that they changed is one form."""
-    built = [form.model_copy(update={"scripted": True}) for form in shown if form not in served]
-
-    def changed(old: FormFact) -> bool:
-        return any((new.action, new.method) == (old.action, old.method) and all(f in new.fields for f in old.fields)
-                   for new in built)
-    return ([form for form in served if not changed(form)] + built)[:_MAX_FORMS]
+    """The forms that the server sent and those that the scripts built. A form that they changed is one form.
+    The browser itself moves fields out of a form that starts in a table, so one with fewer fields is not new."""
+    def in_any(form: FormFact, others: list[FormFact]) -> bool:
+        return any((form.action, form.method) == (other.action, other.method)
+                   and all(f in other.fields for f in form.fields) for other in others)
+    built = [form.model_copy(update={"scripted": True}) for form in shown if not in_any(form, served)]
+    return ([form for form in served if not in_any(form, built)] + built)[:_MAX_FORMS]
 
 
 # --- small readers ---

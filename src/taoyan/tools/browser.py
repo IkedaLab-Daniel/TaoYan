@@ -12,12 +12,14 @@ import select
 import signal
 import subprocess
 import sys
-import tempfile
+import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from importlib.util import find_spec
 
+from taoyan.tools import browser_folder
 from taoyan.tools.results import NO_CHROME, NO_PLAYWRIGHT
 
 _START_SECONDS = 30.0
@@ -61,14 +63,33 @@ def open_page(url: str, give: Callable[[Asked], Given | None]) -> str:
     the page itself. None refuses a file. What `give` raises ends the browser and goes on to the caller."""
     if find_spec("playwright") is None:
         raise NotInstalled(NO_PLAYWRIGHT)
-    with tempfile.TemporaryDirectory(prefix="taoyan-browser-", ignore_cleanup_errors=True) as folder:
+    folder, browser = browser_folder.make(), None
+    try:
         browser = _Process(folder)
-        try:
-            shown = _talk(browser, url, give)
-            browser.finish()
-            return shown
-        finally:
-            browser.end()
+        shown = _talk(browser, url, give)
+        browser.finish()
+        return shown
+    finally:
+        with _ctrl_c_waits():
+            if browser is not None:
+                browser.end()
+            browser_folder.remove(folder)
+
+
+@contextmanager
+def _ctrl_c_waits() -> Iterator[None]:
+    """Ctrl-C in here takes effect at the end, so that no browser and no folder is left."""
+    if threading.current_thread() is not threading.main_thread():       # others never get it
+        yield
+        return
+    pressed = []
+    before = signal.signal(signal.SIGINT, lambda *_: pressed.append(True))
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGINT, before)
+        if pressed and callable(before):
+            before(signal.SIGINT, None)
 
 
 def _talk(browser: _Process, url: str, give: Callable[[Asked], Given | None]) -> str:

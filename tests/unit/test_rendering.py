@@ -165,6 +165,9 @@ def test_robots_that_cannot_be_read_allows_no_files(lab):
     ("<form action=/a><input name=x></form>", "<form action=/a><input name=x></form>", ["GET to /a: x (text)"]),
     ("<form action=/a><input name=x></form>", "<form action=/a><input name=x><input name=y></form>", ["GET to /a: x (text), y (text), built by a script"]),
     ("<form action=/a><input name=x></form>", "", ["GET to /a: x (text)"]),
+    ("<table><form method=post action=/login><tr><td><input name=user></td></tr></form></table>",      # as Chrome shows it, without any script:
+     "<table><form method=post action=/login></form><tbody><tr><td><input name=user></td></tr></tbody></table>", ["POST to /login: user (text)"]),
+    ("<form action=/a><input name=x></form>", "<form action=/a><input name=y></form>", ["GET to /a: x (text)", "GET to /a: y (text), built by a script"]),
     ("<form action=/a></form>", "<form action=/b></form>" * 12, ["GET to /a: no fields"] + ["GET to /b: no fields, built by a script"] * 9)])
 def test_forms_of_the_server_and_of_the_scripts(lab, served, shown, expected):
     lab.pages["/"] = Page(200, SHELL + served, HTML)
@@ -183,6 +186,24 @@ def test_public_site_is_opened_once_on_the_scheme_that_answers(tmp_path, clock, 
         assert browser.opened == ["https://a.example.com/"] and insecure.browser is None
         assert (secure.browser.files, secure.browser.elsewhere) == (1, ["www.example.com"])     # registered, but not this run
         assert set(clock.slept) == {1.0} and len(clock.slept) == 5
+
+
+def test_other_spellings_of_the_same_site_are_opened(lab, tmp_path, clock, resolver, web):
+    there = f"http://127.0.0.1:{lab.port}/app"
+    lab.pages.update({"/": redirect(there), "/app": Page(200, SHELL, HTML)})
+    browser = Browser(("script", f"http://127.0.0.1:{lab.port}/app.js"))
+    page = lab.start(browser)().data.pages[-1]
+    assert browser.opened == [there] and page.browser.files == 1
+
+    web.pages.update({"/": redirect("https://a.example.com:443/home"), "/home": Page(200, SHELL, HTML)})
+    browser, public = Browser(), tmp_path / "public"
+    public.mkdir()
+    with open_core(public, create=True, clock=clock, resolver=resolver, connector=web.connector, ssl_context=web.client_context, browser=browser) as core:
+        core.add_target("a.example.com", "I own it", (NOW + timedelta(days=1)).date())
+        core.run_check(core.start_run("a.example.com", "none"), "url_recon")
+        web.pages.update({"/": redirect("http://a.example.com/plain"), "/plain": Page(200, SHELL, HTML)})
+        core.run_check(core.start_run("a.example.com", "none"), "url_recon")
+    assert browser.opened == ["https://a.example.com:443/home", "http://a.example.com/plain"]
 
 
 def test_result_from_before_there_was_a_browser():
