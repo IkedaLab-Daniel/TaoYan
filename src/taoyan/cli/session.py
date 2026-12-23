@@ -6,7 +6,7 @@ from urllib.parse import urlsplit
 import typer
 
 from taoyan.agents.taoyan.front import Chat, decide
-from taoyan.agents.taoyan.targets import typed_target
+from taoyan.agents.taoyan.targets import typed_target, why_not
 from taoyan.cli.common import fail, opened, recent_runs, refusal
 from taoyan.cli.recon import Performed, perform
 from taoyan.cli.show import render_run, summary_lines
@@ -54,7 +54,9 @@ class Session:
             self._say(move.text)
         else:
             site = typed_target(move.target, self._chat.typed())
-            if site is None:
+            if site is None and (reason := why_not(move.target, self._chat.typed())):
+                self._say(f"I cannot look at that target: {reason}.")
+            elif site is None:
                 self._say("I only look at a target that you typed yourself, with its port. "
                           "Type it in one message, such as localhost:8000.")
             else:

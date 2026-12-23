@@ -13,20 +13,35 @@ _BETWEEN_WORDS = re.compile(r"[\s,;()<>|\"'`“”‘’]+")
 _PORT = re.compile(r"\bport\s*[:#]?\s*([0-9]{1,5})\b", re.IGNORECASE)
 
 
-def _site(word: str) -> Site | None:
-    """The site in one word: a name, a name with a port, or a URL. None if it is something else."""
-    word = word.lstrip("*_").rstrip(".:!?*_")
+def _bare(word: str) -> str:
+    return word.lstrip("*_").rstrip(".:!?*_")
+
+
+def _parse(word: str) -> Site:
+    """The site in one word: a name, a name with a port, or a URL. HostnameError says why it is none."""
+    word = _bare(word)
     if "/" in word and "://" not in word:
         word = "http://" + word
-    try:
-        if "://" not in word:
-            return parse_site(word)
-        there = site_of(word)
-    except HostnameError:
-        return None
+    if "://" not in word:
+        return parse_site(word)
+    there = site_of(word)
     if there.local:
         return there
-    return Site(there.name) if Site(there.name).covers(word) else None
+    if not Site(there.name).covers(word):
+        raise HostnameError("a public site is only visited on its standard ports, 80 and 443")
+    return Site(there.name)
+
+
+def _site(word: str) -> Site | None:
+    try:
+        return _parse(word)
+    except HostnameError:
+        return None
+
+
+def _host(word: str) -> str:
+    """The name and port in a word, as they are written."""
+    return _bare(word).lower().rpartition("://")[2].partition("/")[0]
 
 
 def typed_sites(message: str) -> list[Site]:
@@ -60,4 +75,16 @@ def typed_target(proposed: str | None, messages: Sequence[str]) -> Site | None:
         for site in same:
             if site.port == wanted.port:
                 return site
+    return None
+
+
+def why_not(proposed: str | None, messages: Sequence[str]) -> str | None:
+    """Why the target that the model means cannot be used although the owner typed it. None if they did not."""
+    wanted = _host(proposed or "")
+    for word in (w for message in reversed(messages) for w in _BETWEEN_WORDS.split(message)):
+        if wanted and wanted in (_host(word), _host(word).rpartition(":")[0]):
+            try:
+                _parse(word)
+            except HostnameError as e:
+                return str(e)
     return None

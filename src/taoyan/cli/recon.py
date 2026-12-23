@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 import typer
 
 from taoyan.agents.fixed import run_fixed
-from taoyan.cli.common import FAILED, REFUSED, data_root, fail, opened, refusal
+from taoyan.cli.common import FAILED, NO_MODEL, REFUSED, data_root, fail, opened, refusal
 from taoyan.cli.show import render_run
 from taoyan.scope.models import Denied
 from taoyan.tools.results import CheckResult, Summary, UrlData
@@ -63,7 +63,7 @@ def perform(core: Core, name: str, model: Model | None, problem: str | None = No
     scope check does not allow it. `problem` is why there is no model."""
     notes = [f"ran without AI: {problem}"] if problem else []
     summary = None
-    run = core.start_run(name, "groq" if model else "none")
+    run = core.start_run(name, "groq" if model else NO_MODEL)
     if model is None:
         complete = run_fixed(core, run, _progress)
         limit = run.budget.reached()

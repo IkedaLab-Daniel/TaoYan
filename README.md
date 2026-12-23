@@ -37,10 +37,11 @@ Talk to it in your own words, for example:
 - If a local machine is not registered yet, it asks you first. A public site has to be registered with
   `taoyan target add`.
 - It cannot test for vulnerabilities, scan ports or detect versions yet.
+- Runs made with `--no-ai` stay on your computer: the chat does not list or open them.
 - The conversation is not saved. Runs and the audit log are. Ctrl-C stops a recon, and `/quit` ends the chat.
 
-It needs a Groq key. Each message takes one request, and a recon takes up to eight more, so a free plan's limit
-per day allows only a few recons.
+It needs a Groq key. Each message takes one request, a question about an earlier run takes two, and a recon takes
+up to eight more, so a free plan's limit per day allows only a few recons.
 
 ## Commands
 

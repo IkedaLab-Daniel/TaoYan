@@ -41,6 +41,7 @@ _LOC = re.compile(r"<loc>\s*(?:<!\[CDATA\[\s*)?([^<\s\]]{1,2000})\s*(?:\]\]>\s*)
 _CONTACT = re.compile(r"^[ \t]*contact[ \t]*:[ \t]*\S", re.IGNORECASE | re.MULTILINE)
 _MAX_PATHS, _MAX_PATH_LENGTH, _MAX_RULES, _MAX_COOKIES, _MAX_NAMES = 50, 200, 100, 30, 100
 _MAX_FILE_HOPS = 3
+_TAG = re.compile(r"<[a-zA-Z/!?]")
 _MAX_FORMS, _MAX_FIELDS = 10, 30
 _INPUT_TYPES = frozenset("""button checkbox color date datetime-local email file hidden image month number password
                             radio range reset search submit tel text time url week""".split())
@@ -199,9 +200,15 @@ class _Visit:
             technologies=[clean(t) for t in technologies], truncated=f.truncated))
 
     def _form(self, page_url: str, form: _Form) -> FormFact:
-        target = without_secrets(_join(page_url, form.action) or "not a valid address")
+        target = _join(page_url, form.action)
+        scheme = urlsplit(target).scheme            # in lower case, however the page writes it
+        if not target:
+            target = "not a valid address"
+        elif scheme not in ("http", "https", "mailto"):         # the rest is code or content, which can hold values
+            target = "a script" if scheme == "javascript" else f"a {scheme}: address"
+        target = without_secrets(target)
         return FormFact(action=clean(target), method=form.method, fields=form.fields,
-                        elsewhere=target.startswith(("http:", "https:")) and not self._site.covers(target))
+                        elsewhere=scheme in ("http", "https") and not self._site.covers(target))
 
     def _note_refused_redirect(self, f: Fetched) -> None:
         self.pages[-1] = self.pages[-1].model_copy(update={"redirect_refused": f.refused.reason})
@@ -269,7 +276,8 @@ class _Html(HTMLParser):
 
     @property
     def title(self) -> str:
-        return " ".join("".join(self._title).split())
+        """Up to the first tag: if the title is not closed, the page goes on in it, with the values of its fields."""
+        return " ".join(_TAG.split("".join(self._title), maxsplit=1)[0].split())
 
     def read(self, text: str) -> None:
         try:
@@ -279,7 +287,8 @@ class _Html(HTMLParser):
             pass
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        values = dict(attrs)
+        # Up to the first tag: if a quote is not closed, the page goes on in the attribute, as in the title.
+        values = {name: value and _TAG.split(value, maxsplit=1)[0] for name, value in attrs}
         if tag == "title" and not self._title_done:
             self._in_title = True
         elif tag == "a" and values.get("href") and len(self.links) < 1000:
@@ -334,7 +343,9 @@ def _text(f: Fetched) -> str:
 
 def _join(page_url: str, link: str) -> str:
     try:
-        return urljoin(page_url, link)
+        joined = urljoin(page_url, link)
+        urlsplit(joined)
+        return joined
     except ValueError:
         return ""
 

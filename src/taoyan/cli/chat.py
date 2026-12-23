@@ -1,14 +1,14 @@
 """`taoyan chat`: reading what the owner types. What is done with it is in `session.py`."""
 from __future__ import annotations
 
-import select
-import sys
-
 import typer
 
 from taoyan.cli import recon, target
 from taoyan.cli.common import fail
+from taoyan.cli.keyboard import read_ahead
+from taoyan.tools.results import plain
 
+_SHOWN = 2000               # characters of a pasted line that are shown
 _HELP = """Ask in your own words, for example:
   Recon test, look at localhost:8000. I hid a form there, see if you can find it.
   Does it set any cookies?
@@ -44,13 +44,15 @@ def chat() -> None:
 def read_message() -> str | None:
     """The owner's next message, or None at the end. Lines that were pasted together are one message."""
     try:
-        lines = [input("\nYou: ")]
+        message = input("\nYou: ")
+        while more := read_ahead():
+            *lines, unfinished = more.split("\n")
+            for line in lines:
+                typer.echo(plain(line, _SHOWN))
+            message += "\n" + more
+            if unfinished:          # a paste without a line end at its end: nothing is sent before Enter
+                message += input(plain(unfinished, _SHOWN))
     except (EOFError, KeyboardInterrupt):
         typer.echo()
         return None
-    try:
-        while sys.stdin.isatty() and select.select([sys.stdin], [], [], 0.05)[0]:
-            lines.append(input())
-    except (EOFError, KeyboardInterrupt):
-        pass
-    return "\n".join(lines)
+    return message.rstrip("\n")

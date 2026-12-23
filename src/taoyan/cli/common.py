@@ -18,6 +18,7 @@ from taoyan.store.db import RunRow, StoreError
 from taoyan.tools.run import Core, NoDataError, open_core
 
 FAILED, USAGE, REFUSED = 1, 2, 3
+NO_MODEL = "none"           # the planner of a run made without AI
 
 
 def data_root() -> Path:
@@ -47,10 +48,11 @@ def opened(*, create: bool = False) -> Iterator[Core]:
 
 
 def recent_runs(count: int) -> list[RunRow]:
-    """The newest runs, or none if the data cannot be opened now. The caller can do without them."""
+    """The newest runs that may go to a model, or none if the data cannot be opened now. The caller can do
+    without them. Runs made without AI stay on this computer."""
     try:
         with open_core(data_root()) as core:
-            return core.store.runs()[:count]
+            return [r for r in core.store.runs() if r.planner != NO_MODEL][:count]
     except (NoDataError, EngineLocked, AuditError, StateDirError, StoreError):
         return []
 

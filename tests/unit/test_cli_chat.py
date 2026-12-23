@@ -1,7 +1,4 @@
 import json
-import os
-import pty
-import sys
 from functools import partial
 
 import pytest
@@ -11,7 +8,7 @@ from typer.testing import CliRunner
 from conftest import read_audit
 from taoyan.agents.taoyan.front import Move
 from taoyan.agents.xun.state import NextStep
-from taoyan.cli import chat, common, recon, target
+from taoyan.cli import common, recon, target
 from taoyan.cli.main import app
 from taoyan.llm.provider import InvalidAnswer, ModelUnavailable
 from taoyan.scope.models import Check
@@ -108,9 +105,9 @@ def test_from_hello_to_the_hidden_form(talk):
     assert "PHPSESSID" in follow_up and "The form is at" in follow_up and "s3cret" not in str(model.asked) + r.output
 
 
-@pytest.mark.parametrize("answer", ["n", "", "maybe\nn"])
+@pytest.mark.parametrize("answer", ["n", "", "maybe"])
 def test_no_at_the_question(talk, answer):
-    r = talk(Talker(look(talk.at), reply()), f"look at {talk.at}", *answer.split("\n"), "Hello")
+    r = talk(Talker(look(talk.at), reply()), f"look at {talk.at}", answer, "Hello")
     assert r.exit_code == 0 and "Nothing was registered" in r.output and "TaoYan: Hello!" in r.output
     assert talk.events() == [] and talk.site.seen == []
 
@@ -118,7 +115,7 @@ def test_no_at_the_question(talk, answer):
 def test_ctrl_c_at_the_question(talk):
     def press(*a, **k):
         raise typer.Abort
-    talk.monkeypatch.setattr(target.typer, "confirm", press)
+    talk.monkeypatch.setattr(target.typer, "prompt", press)
     r = talk(Talker(look(talk.at), reply()), f"look at {talk.at}", "Hello")
     assert r.exit_code == 0 and "TaoYan: Hello!" in r.output and talk.events() == []
 
@@ -140,6 +137,15 @@ def test_target_that_only_a_page_named(talk):
     assert talk.events().count("run_allowed") == 1
 
 
+@pytest.mark.parametrize("typed, reason", [
+    ("0.0.0.0:8000", "that address means this computer; use localhost:8000"),
+    ("myvm.local:8000", "for a machine of your own, use its IP"),
+    ("https://staging.example.com:8443/", "only visited on its standard ports")])
+def test_a_typed_target_that_cannot_be_used(talk, typed, reason):
+    out = talk(Talker(look(typed), reply()), f"look at {typed}", "Hello").output
+    assert reason in out and "that you typed yourself" not in out and "TaoYan: Hello!" in out and talk.events() == []
+
+
 def test_words_from_an_earlier_message_are_part_of_the_goal(talk):
     register(talk)
     model = Talker(reply("Where is it?"), look(talk.at))
@@ -155,6 +161,17 @@ def test_an_earlier_run(talk):
     first, second = model.users(Move)
     assert f"1. {talk.at}, 2026-12-23 09:00, completed" in first and "<data>" not in first
     assert '"Shop"' in second and "TaoYan: It is called Shop." in r.output
+
+
+def test_runs_without_ai_are_not_sent_to_the_model(talk):
+    register(talk)
+    talk(Talker(look(talk.at)), f"look at {talk.at}")
+    for _ in range(5):
+        assert CliRunner().invoke(app, ["recon", talk.at, "--no-ai"]).exit_code == 0
+    model = Talker(Move(action="open_run", run=2), Move(action="open_run", run=2), reply())
+    talk(model, "what did the last run find?", "Hello")
+    assert [user.count(talk.at) for user in model.users(Move)] == [1, 1, 1]
+    assert "Shop" not in str(model.asked)
 
 
 # --- when something goes wrong ---
@@ -255,37 +272,6 @@ def test_ending_costs_no_request(talk, word):
 
 def test_end_of_input_ends_the_chat(talk):
     assert talk(Talker(reply()), "Hello").exit_code == 0
-
-
-@pytest.fixture
-def terminal(monkeypatch):
-    """A real pseudo-terminal as standard input. Gives the end that the person types into."""
-    person, program = pty.openpty()
-    with os.fdopen(program, "r") as stdin:
-        monkeypatch.setattr(sys, "stdin", stdin)
-        yield person
-    os.close(person)
-
-
-def test_pasted_lines_are_one_message(terminal):
-    os.write(terminal, b"look at this:\nlocalhost:8000\ny\n")
-    assert chat.read_message() == "look at this:\nlocalhost:8000\ny"
-    os.write(terminal, b"next\n")
-    assert chat.read_message() == "next"
-
-
-def test_what_was_typed_ahead_does_not_answer_the_question(terminal, talk):
-    os.write(terminal, b"y\n")
-    asked = []
-
-    def confirm(text):
-        os.write(terminal, b"n\n")          # the person answers after the question is shown
-        asked.append(sys.stdin.readline())
-        return asked[0] == "y\n"
-    talk.monkeypatch.setattr(target.typer, "confirm", confirm)
-    with common.open_core(talk.root, create=True) as core, pytest.raises(typer.Exit):
-        target.register_local(core, "localhost")
-    assert asked == ["n\n"] and talk.events() == []
 
 
 def test_run_saved_from_the_chat_is_complete(talk):

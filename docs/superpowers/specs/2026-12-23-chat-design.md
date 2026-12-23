@@ -90,7 +90,8 @@ What it is shown, at most 7,500 characters in total:
 - its instructions, including what TaoYan cannot do yet;
 - the last six messages of the conversation;
 - the short facts of the run that is open, marked as data in the same way as for Xún;
-- the list of the five newest runs: number, target, date and status.
+- the list of the five newest runs: number, target, date and status. Runs made without AI are left out, because
+  `--no-ai` promises that their results stay on the owner's computer.
 
 If its answer is not in the expected form, it is asked once more. After that the chat asks the owner to say
 it in other words.
@@ -114,7 +115,8 @@ The front model only proposes a target. The program then checks, in this order:
 4. Everything else is as today: the scope check, the audit log and the limits per run.
 
 No model can answer the question or see that it is being asked. Text that was typed or pasted ahead is thrown
-away first, so a pasted line with a `y` in it does not count as an answer. (Call)
+away first, so a pasted line with a `y` in it does not count as an answer. The question is asked once: anything but
+`y` or `yes` means no. (Call)
 
 `taoyan chat` only starts at a real terminal, like `taoyan target add`.
 
@@ -184,6 +186,23 @@ Before it is printed, a model's text loses control characters, so that it cannot
 
 The core stays free of AI code. The front model has no way to register, remove or contact anything: it returns
 an answer, and the program acts on it.
+
+## Known gaps
+
+Found by the final review, minor, and not fixed yet:
+
+- While another command runs, or with a damaged audit log, a message is answered as if there were no earlier runs.
+- The end of a message over 1,500 characters does not reach the model, and the chat does not say so.
+- A message that starts with `/`, such as a path, shows the help.
+- Ctrl-C while a message is answered says that results were saved, also when there was no recon.
+- `localhost 8000`, `localhost: 8000` and `[localhost:8000]` are not understood as targets.
+- "Now port 9000 on it" can look at the earlier port again, if the model answers only `localhost`.
+- The goal for Xún also holds up to two earlier messages, so it can repeat an earlier request.
+- `<base href>` is ignored, so on such a page links and form addresses can be wrong.
+- The limits of 10 forms and 30 fields, and linked pages that were not opened, are not mentioned next to the forms.
+- A key that Groq rejects says "Try again later". A summary whose points all name unknown results is dropped
+  without a note.
+- A title is cut at the first tag, also when the page wrote `&lt;b&gt;` as text.
 
 ## Tests
 

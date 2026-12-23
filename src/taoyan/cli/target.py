@@ -3,12 +3,12 @@ from __future__ import annotations
 
 import shlex
 import sys
-import termios
 from datetime import date
 
 import typer
 
 from taoyan.cli.common import USAGE, fail, opened
+from taoyan.cli.keyboard import read_ahead
 from taoyan.scope.gate import ResolveError
 from taoyan.scope.hostname import HostnameError
 from taoyan.scope.registry import RegistryError
@@ -42,12 +42,6 @@ def _points_to(core: Core, name: str) -> str:
         return str(e)
 
 
-def _drop_typed_ahead() -> None:
-    """Forget what was typed or pasted before a question is shown: it cannot be the answer to it."""
-    if sys.stdin.isatty():
-        termios.tcflush(sys.stdin, termios.TCIFLUSH)
-
-
 def register_local(core: Core, name: str) -> None:
     """Ask the person, and register the machine if they say yes. There is no statement and no end date: the
     machine is the owner's own and nobody else can be affected."""
@@ -56,8 +50,9 @@ def register_local(core: Core, name: str) -> None:
         typer.echo(f"Machine:  {name}{' (this computer)' if name == LOCALHOST else ''}\n"
                    "TaoYan may then look at every port of it that you name, until you remove it.\n"
                    "Results of a run go to Groq, unless you use --no-ai. Only register a machine that is yours.")
-        _drop_typed_ahead()
-        if not typer.confirm("Register it?"):
+        read_ahead()        # and forget it: what was typed or pasted before the question cannot be its answer
+        answer = typer.prompt("Register it? [y/N]", default="n", show_default=False)
+        if answer.strip().lower() not in ("y", "yes"):      # not asked again: the next line of a paste could be a y
             fail("Nothing was registered.")
         core.add_local_target(name)
     except RegistryError as e:

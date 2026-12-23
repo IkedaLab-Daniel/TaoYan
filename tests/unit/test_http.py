@@ -513,7 +513,7 @@ def test_form_and_its_fields(site):
     ("method=dialog", f"https://{HOST}/", "dialog", False), ("action=//b.example.com/x", "https://b.example.com/x", "get", True),
     ("action=https://u:pw@b.example.com/x", "https://b.example.com/x", "get", True),
     (f"action=http://{HOST}/x", f"http://{HOST}/x", "get", False), (f"action=https://{HOST}:8443/x", f"https://{HOST}:8443/x", "get", True),
-    ("action=http://[bad", "not a valid address", "get", False), ("action=javascript:void(0)", "javascript:void(0)", "get", False),
+    ("action=http://[bad", "not a valid address", "get", False), ("action=javascript:void(0)", "a script", "get", False),
     ("action=mailto:me@x.example", "mailto:me@x.example", "get", False),
 ])
 def test_where_a_form_sends_to(site, attributes, action, method, elsewhere):
@@ -540,3 +540,40 @@ def test_links_are_kept_with_the_result(site):
     assert site.run.known_paths == {"/a", "/b"}
     site.pages["/a"] = Page(200, "".join(f"<a href=/n{i}>x</a>" for i in range(200)), HTML)
     assert len(site.recon(path="/a").data.links) == 50
+
+
+@pytest.mark.parametrize("html", [
+    "<title>Shop<form method=post><input type=hidden name=csrf value=s3cret></form>",
+    "<title>Shop <!-- s3cret --></title>", "<title>Shop</titel><textarea>s3cret</textarea>",
+    "<title>Shop<input value=s3cret><svg><title>Icon</title></svg>"])
+def test_unclosed_title_keeps_no_field_value(site, html):
+    site.default = Page(200, html, HTML)
+    data = site.recon().data
+    assert data.pages[0].title.value == "Shop" and "s3cret" not in data.model_dump_json()
+
+
+def test_title_with_a_less_than_sign(site):
+    site.default = Page(200, "<title>Prices < 5 & more</title>", HTML)
+    assert site.recon().data.pages[0].title.value == "Prices < 5 & more"
+
+
+@pytest.mark.parametrize("action, shown", [
+    ("HTTP://evil.example.org/collect", "HTTP://evil.example.org/collect, another site"),
+    ("hTTps://evil.example.org/collect", "https://evil.example.org/collect, another site"),
+    ("JavaScript:send('s3cret')", "a script"), ("data:text/html,s3cret", "a data: address"),
+    ("mailto:me@example.org?body=s3cret", "mailto:me@example.org")])
+def test_form_line_names_where_it_goes(site, action, shown):
+    site.default = Page(200, f'<form action="{action}" method=post><input name=pw type=password></form>', HTML)
+    data = site.recon().data
+    assert data.pages[0].forms[0].line() == f"POST to {shown}: pw (password)" and "s3cret" not in data.model_dump_json()
+
+
+@pytest.mark.parametrize("html", [
+    '<form action="/save><input name=csrf value=s3cret><p class="x"><input name=msg></form>',
+    '<a href="/save><input name=csrf value=s3cret><p class="x">x</a>',
+    '<form action=/save><input name="msg><input name=csrf value=s3cret><p class="></form>',
+    '<meta name=generator content="msg><input name=csrf value=s3cret><p class=">'])
+def test_unclosed_quote_keeps_no_field_value(site, html):
+    site.default = Page(200, html, HTML)
+    data = site.recon().data.model_dump_json()
+    assert "s3cret" not in data and ("/save" in data or "msg" in data)

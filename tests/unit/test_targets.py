@@ -1,6 +1,6 @@
 import pytest
 
-from taoyan.agents.taoyan.targets import typed_sites, typed_target
+from taoyan.agents.taoyan.targets import typed_sites, typed_target, why_not
 
 
 @pytest.mark.parametrize("message, sites", [
@@ -41,3 +41,17 @@ def test_typed_target(proposed, messages, target):
 
 def test_the_typed_spelling_is_kept():
     assert typed_target("localhost:8000", ["127.0.0.1:8000"]).origin("http") == "http://127.0.0.1:8000"
+
+
+@pytest.mark.parametrize("proposed, message, reason", [
+    ("0.0.0.0:8000", "it says http://0.0.0.0:8000/", "use localhost:8000"), ("0.0.0.0", "try 0.0.0.0:8000", "use localhost:8000"),
+    ("http://MyVM.local:8000", "look at (myvm.local:8000).", "use its IP"), ("8.8.8.8", "look at 8.8.8.8", "by its hostname"),
+    ("a.example.com:8443", "look at a.example.com:8443", "standard ports"),
+    ("https://a.example.com:8443/x", "https://a.example.com:8443/x", "standard ports"),
+    ("localhost:99999", "look at localhost:99999", "from 1 to 65535"),
+    ("0.0.0.0:8000", "look at my site", None), ("10.0.0.5", "look at localhost:8000", None), ("localhost:1", "localhost:8000", None),
+    ("myvm.local:9000", "myvm.local:8000", None), ("", "", None), (None, "look at 0.0.0.0", None), ("://", "://", None),
+])
+def test_why_a_typed_target_cannot_be_used(proposed, message, reason):
+    why = why_not(proposed, ["Hello", message, "please"])
+    assert why is None if reason is None else reason in why

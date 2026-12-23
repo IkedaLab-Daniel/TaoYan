@@ -86,3 +86,8 @@ def test_only_a_reply_after_a_run_was_opened():
 def test_unavailable_model_is_passed_on():
     with pytest.raises(ModelUnavailable):
         decide(Script(ModelUnavailable("Groq could not be reached")), chat(), RUNS)
+
+
+def test_the_model_knows_that_runs_without_ai_are_not_listed():
+    chat = Chat(messages=[("owner", "Hello")])
+    assert "--no-ai" in front_prompt(chat, [])[0]
