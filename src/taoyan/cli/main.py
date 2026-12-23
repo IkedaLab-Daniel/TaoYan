@@ -4,7 +4,7 @@ from __future__ import annotations
 import typer
 
 from taoyan.audit.log import AuditError, verify
-from taoyan.cli import chat, recon, show, target
+from taoyan.cli import chat, mcp, recon, show, target
 from taoyan.cli.common import REFUSED, data_root, fail, log_help, opened, refusal
 from taoyan.state import StateDir
 
@@ -15,6 +15,7 @@ app.add_typer(target.app, name="target")
 app.add_typer(audit, name="audit")
 app.command()(chat.chat)
 app.command()(recon.recon)
+app.command()(mcp.mcp)
 app.command()(show.runs)
 app.command()(show.show)
 
