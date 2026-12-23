@@ -12,6 +12,8 @@ import pytest
 
 from taoyan.tools import browser
 from taoyan.tools.browser import Asked, BrowserError, Given, NotInstalled, open_page
+from taoyan.tools.run import open_core
+from web_server import Page
 
 URL = "http://localhost:4567/"
 
@@ -85,9 +87,9 @@ def test_content_policy_of_the_site_applies():
 
 
 @pytest.mark.parametrize("leaves", [
-    "<script>location = '/next'</script>", "<script>document.getElementById('f').submit()</script>", "<script>location.reload()</script>",
-    "<meta http-equiv=refresh content='0;url=/next'>", "<script>alert(1); confirm(2); onbeforeunload = () => 1</script>",
-    "<script>window.open('/next')</script>", "<script>setTimeout(() => location = 'http://localhost:4568/', 50)</script>"])
+    "<script>alert(1); confirm(2); onbeforeunload = () => 1; window.open('/next'); location = '/next'</script>",
+    "<script>document.getElementById('f').submit()</script>", "<script>location.reload()</script>",
+    "<meta http-equiv=refresh content='0;url=/next'><script>setTimeout(() => location = 'http://localhost:4568/', 50)</script>"])
 def test_a_page_cannot_leave(leaves):
     site = Site("<form id=f method=post action=/save><input name=msg></form>" + leaves)
     assert 'name="msg"' in open_page(URL, site)
@@ -233,3 +235,24 @@ def test_not_installed(monkeypatch):
     monkeypatch.setattr(browser, "find_spec", lambda name: None)
     with pytest.raises(NotInstalled):
         open_page(URL, Site("x"))
+
+
+def test_recon_of_an_app_that_scripts_build(tmp_path, clock, resolver, lab_server):
+    """All of it together: the scope check, a real server and the real browser."""
+    app = lab_server()
+    shell = Page(200, "<!doctype html><title>App</title><div id=app></div><script type=module src=/main.js></script>", [("Content-Type", "text/html")])
+    app.pages.update({"/": shell, "/hidden": shell, "/main.js": Page(200, """
+        import {form} from './form.js'; const at = document.getElementById('app');
+        at.innerHTML = location.pathname === '/hidden' ? form(await (await fetch('/api/form')).json()) : '<a href="/hidden">x</a>'""", [("Content-Type", "text/javascript")]),
+                      "/form.js": Page(200, "export const form = d => `<form method=post action=${d.to}><input name=msg value=s3cret></form>`", [("Content-Type", "text/javascript")]),
+                      "/api/form": Page(200, '{"to": "/feedback.php"}', [("Content-Type", "application/json")])})
+    with open_core(tmp_path, create=True, clock=clock, resolver=resolver, browser=open_page) as core:
+        core.add_local_target("localhost")
+        run = core.start_run(f"localhost:{app.port}", "none")
+        home = core.run_check(run, "url_recon")
+        assert home.status == "ok" and run.known_paths == {"/hidden"}
+        page = core.run_check(run, "url_recon", {"path": "/hidden"}).data
+    assert [f.line() for f in page.pages[0].forms] == ["POST to /feedback.php: msg (text), built by a script"]
+    assert [path for _, _, path, _ in app.seen if path not in ("/robots.txt", "/sitemap.xml", "/.well-known/security.txt")] == [
+        "/", "/main.js", "/form.js", "/hidden", "/api/form"]
+    assert all(headers["User-Agent"] == "TaoYan/0.1" for *_, headers in app.seen) and "s3cret" not in page.model_dump_json()

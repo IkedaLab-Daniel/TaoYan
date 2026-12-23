@@ -12,6 +12,7 @@ from taoyan.scope.models import Reason
 
 MAX_TEXT = 256
 _INPUT_BOUND = 4096
+NO_BROWSER = "no browser is installed"
 _STRIPPED = frozenset({"Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp"})
 
 Status = Literal["ok", "unavailable", "refused", "failed"]
@@ -67,12 +68,14 @@ class FormFact(_Strict):
     elsewhere: bool                     # to another site, machine or port
     method: Literal["get", "post", "dialog"]
     fields: list[FieldFact]
+    scripted: bool = False              # not in the HTML of the server: a script built or changed it
 
     def line(self) -> str:
         """`POST to /save: msg (text)`"""
         to = f"{self.action.value}, another site" if self.elsewhere else self.path
         fields = ", ".join(f"{f.name.value or 'no name'} ({f.type})" for f in self.fields)
-        return f"{self.method.upper()} to {to}: {fields or 'no fields'}"
+        built = ", built by a script" if self.scripted else ""
+        return f"{self.method.upper()} to {to}: {fields or 'no fields'}{built}"
 
     @property
     def path(self) -> str:
@@ -81,6 +84,15 @@ class FormFact(_Strict):
         except ValueError:
             return self.action.value
         return (parts.path or "/") if parts.scheme in ("http", "https") else self.action.value
+
+
+class BrowserFact(_Strict):
+    """What happened when the page was opened in the browser."""
+    files: int                          # scripts and data of this site that it got
+    missing: int                        # the same, but not given: a limit, robots.txt or an error
+    sends: int                          # times it tried to send something, which is never allowed
+    elsewhere: list[str]                # other sites whose files it did not get
+    problem: str | None = None          # why nothing was seen
 
 
 class PageFact(_Strict):
@@ -98,6 +110,7 @@ class PageFact(_Strict):
     title: UntrustedText | None = None
     technologies: list[UntrustedText] = []
     forms: list[FormFact] = []
+    browser: BrowserFact | None = None          # None if it has no scripts
     truncated: bool = False
 
 

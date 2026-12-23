@@ -3,6 +3,8 @@ import json
 import pytest
 
 from fakes import PUBLIC, FakeClock, FakeResolver
+from taoyan.tools import run
+from taoyan.tools.browser import NotInstalled
 
 
 @pytest.fixture
@@ -40,6 +42,14 @@ def lab_server():
     yield start
     for server in servers:
         server.close()
+
+
+@pytest.fixture(autouse=True)
+def no_real_browser(monkeypatch):
+    """Only tests that ask for a browser get one."""
+    def open_page(url, give):
+        raise NotInstalled("not in tests")
+    monkeypatch.setattr(run, "open_page", open_page)
 
 
 @pytest.fixture(autouse=True)

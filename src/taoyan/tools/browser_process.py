@@ -14,8 +14,8 @@ from playwright.sync_api import Browser, Error, Page, Playwright, Request, Route
 
 # Interception alone lets some things out, such as speculative page loads and WebRTC. So there is also no way
 # to any network: a proxy that does not exist, for local addresses too, and no name lookups.
-_SEALED = ["--proxy-server=http://127.0.0.1:9", "--proxy-bypass-list=<-loopback>", "--host-resolver-rules=MAP * ~NOTFOUND",
-           "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+_SEALED = ["--proxy-server=http://127.0.0.1:9", "--proxy-bypass-list=<-loopback>",
+           "--host-resolver-rules=MAP * ~NOTFOUND", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
            "--webrtc-ip-handling-policy=disable_non_proxied_udp", "--disable-quic"]
 _MISSING = ("is not found at", "Executable doesn't exist")
 _MAX_HTML = 2_000_000

@@ -19,12 +19,13 @@ from taoyan.scope.registry import Registry
 from taoyan.scope.site import Site, parse_site
 from taoyan.state import StateDir
 from taoyan.store.db import Store
+from taoyan.tools.browser import open_page
 from taoyan.tools.dns import DnsResolver, dns_lookup
 from taoyan.tools.exchange import Connector
-from taoyan.tools.http import url_recon
+from taoyan.tools.http import OpenPage, url_recon
 from taoyan.tools.lookup_client import LookupClient
 from taoyan.tools.results import CheckResult, Summary, SummaryPoint, ToolOutcome, UrlData, plain
-from taoyan.tools.site_client import SiteClient
+from taoyan.tools.site_client import Fetched, SiteClient
 from taoyan.tools.subdomains import subdomain_enum
 from taoyan.tools.whois import osint_recon
 
@@ -50,6 +51,7 @@ class Run:
     budget: Budget
     known_paths: set[str] = field(default_factory=set)      # pages the site linked to in this run
     results: list[CheckResult] = field(default_factory=list)
+    files: dict[str, Fetched | None] = field(default_factory=dict)      # what pages in the browser got, by URL
     closed: bool = False
 
     def applies(self, check: Check) -> bool:
@@ -71,7 +73,8 @@ class SystemClock:
 class Core:
     def __init__(self, state: StateDir, store: Store, audit: AuditLog, clock: SystemClock,
                  resolver: DnsResolver, connector: Connector | None = None,
-                 ssl_context: ssl.SSLContext | None = None) -> None:
+                 ssl_context: ssl.SSLContext | None = None, browser: OpenPage | None = None) -> None:
+        self._browser = browser or open_page
         self.store = store
         self.audit = audit
         self.registry = Registry(store, clock.now)
@@ -166,7 +169,8 @@ class Core:
 
     def _url_recon(self, run: Run, params: dict) -> ToolOutcome:
         earlier = next((r.data for r in run.results if isinstance(r.data, UrlData)), None)
-        return url_recon(self._site, run.id, run.site, params.get("path"), run.budget, earlier)
+        return url_recon(self._site, run.id, run.site, params.get("path"), run.budget, earlier,
+                         self._browser, run.files)
 
     def _save(self, run: Run, check: object, params: dict, outcome: ToolOutcome) -> CheckResult:
         """`params` is empty for a refused check: those can be anything, and the audit log has them."""
@@ -195,7 +199,7 @@ def _supported(summary: Summary | None, numbers: set[int]) -> Summary | None:
 @contextmanager
 def open_core(root: Path, *, create: bool = False, clock: SystemClock | None = None,
               resolver: DnsResolver | None = None, connector: Connector | None = None,
-              ssl_context: ssl.SSLContext | None = None) -> Iterator[Core]:
+              ssl_context: ssl.SSLContext | None = None, browser: OpenPage | None = None) -> Iterator[Core]:
     """Open the data in `root`, alone. Every argument after `create` is for tests: no setting,
     command or variable reaches them."""
     state = StateDir(root)
@@ -209,7 +213,7 @@ def open_core(root: Path, *, create: bool = False, clock: SystemClock | None = N
             # The lock is held, so a run that is still open was left by a crash.
             store.interrupt_open_runs(clock.now())
             try:
-                yield Core(state, store, audit, clock, resolver or DnsResolver(), connector, ssl_context)
+                yield Core(state, store, audit, clock, resolver or DnsResolver(), connector, ssl_context, browser)
             finally:
                 store.interrupt_open_runs(clock.now())
     finally:
