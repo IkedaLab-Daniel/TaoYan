@@ -179,7 +179,7 @@ bounding. (Call) This also helps the CLI when Groq throttling makes a run wait.
 # Part B — The MCP server
 
 Reworked on 2026-12-24, after the chat and the browser were built: `2026-12-24-mcp-server-design.md` replaces this
-part once the owner approves it.
+part.
 
 ## What it is and how the owner uses it
 

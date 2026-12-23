@@ -1,6 +1,6 @@
 # The MCP server: design
 
-Status: waiting for the owner's approval
+Status: approved by the owner, 2026-12-24
 Needs: lab targets, the chat and the browser part (`feat/browser`)
 Replaces: Part B of `2026-12-23-local-targets-and-mcp-design.md`. What changed is listed at the end.
 
