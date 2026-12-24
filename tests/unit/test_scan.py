@@ -90,6 +90,17 @@ def test_a_network(core, lan, lab_server):
     assert "cc:00" not in str(core.store.results(row.id)) and ROUTER not in str(core.store.results(row.id))
 
 
+def test_where_macos_hides_all_hardware_addresses(opened, lan):
+    lan.network.here, lan.network.table = [link(router_id=None)], {}
+    lan.add(GATEWAY, ports={80: None})
+    lan.add(MAC, ports={22: Service(b"SSH-2.0-x\r\n")})
+    with opened(create=True) as core:
+        core.add_network(core.new_network(NET))
+        done = scan(core)
+        assert done.complete and core.here() == NET and lines(devices(done)[MAC]) == ["22 SSH x"]
+        assert [(d.address, d.role) for d in done.run.results[0].data.devices] == [(GATEWAY, "router"), (ME, "this computer"), (MAC, None)]
+
+
 def test_how_a_device_shows_that_it_is_there(core, lan):
     lan.add("10.9.8.30", ports={80: None})
     lan.add("10.9.8.31")                                                # refuses

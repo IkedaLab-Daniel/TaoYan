@@ -64,6 +64,11 @@ An entry for a network is stricter than one for a machine: (Call)
 
 Without any router the entry ends the same day. If TaoYan cannot tell which router it is, it refuses and says why.
 
+Changed on 2026-12-25 by the owner: macOS 27.2.1 hides all hardware addresses from Homebrew's Python, even when Python is
+allowed to reach local devices, so TaoYan refused every network. It now recognises such a network by the number of its
+router, says so in the question, and the entry ends the same day. An entry with a hardware address stays as strict as
+before.
+
 While the entry counts, `taoyan recon 192.168.254.20:8000` works for the devices in it too. (Call)
 
 ## What a scan does

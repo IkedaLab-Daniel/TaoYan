@@ -149,10 +149,18 @@ def test_a_network_without_a_router_ends_the_same_day(reg):
 
 @pytest.mark.parametrize("raw, links, why", [
     ("a.example.com", [link()], "not a network"), (NET, [], "not connected"), ("10.9.7.0/24", [link()], "not connected"),
-    (NET, [link("10.9.8.0/25")], "not connected"), (NET, [link(router_id=None)], "Local Network")])
+    (NET, [link("10.9.8.0/25")], "not connected")])
 def test_a_network_that_cannot_be_added(reg, raw, links, why):
     with pytest.raises(RegistryError, match=why):
         reg.check_new_network(raw, links)
+
+
+def test_a_router_whose_hardware_address_is_hidden(reg):
+    """macOS shows it to its own programs, and not to every Python. The network is then known by its numbers only."""
+    new = reg.check_new_network(NET, [link(router_id=None)])
+    assert new.ends == datetime(2026, 12, 24, tzinfo=PH) and reg.add_network(new).router == "unseen 10.9.8.1"
+    with pytest.raises(RegistryError, match="already registered"):
+        reg.check_new_network(NET, [link(router_id=None)])
 
 
 def test_two_networks_with_the_same_numbers_at_once(reg):

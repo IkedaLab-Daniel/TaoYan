@@ -54,7 +54,7 @@ class Scanner:
         end = refused or self._gate.stopped(network, network, budget)
         there = sorted(own & set(IPv4Network(network).hosts()) | answered | self._known(network, links))
         routers = {x.router for x in links}
-        data = NetworkData(network=network, tried=tried, has_router=any(routers), devices=[
+        data = NetworkData(network=network, tried=tried, has_router=any(x.router_id for x in links), devices=[
             FoundFact(address=str(ip), role="this computer" if ip in own else "router" if ip in routers else None)
             for ip in there])
         return _outcome(data, end)

@@ -11,6 +11,7 @@ from taoyan.cli.common import USAGE, fail, opened
 from taoyan.cli.keyboard import read_ahead
 from taoyan.scope.gate import ResolveError
 from taoyan.scope.hostname import HostnameError
+from taoyan.scope.network import UNSEEN
 from taoyan.scope.registry import RegistryError
 from taoyan.scope.site import LOCALHOST, Site, as_network, is_local, parse_site
 from taoyan.tools.run import Core
@@ -55,11 +56,17 @@ def register_network(core: Core, name: str) -> None:
         link = new.link
         where, only = ("without a router", "") if link.router is None else (
             f"through the router at {link.router}", ", and only while this computer is at this router")
+        hidden = link.router is not None and link.router_id is None
+        if hidden:
+            only = f", and only while the router is at {link.router}"
         typer.echo(f"Network:  {new.name}, {where}\n"
                    f"TaoYan may then connect to every device in it, on every port, until {new.ends:%Y-%m-%d %H:%M}{only}.\n"
                    "That includes phones, TVs and whatever guests connect. Do not register a network that other people "
                    "use too.\nResults of `taoyan scan` stay here. In the chat they go to Groq, and through the MCP server "
                    "to the app that uses it.")
+        if hidden:
+            typer.echo("macOS hides the hardware address of this router, so TaoYan cannot tell it from another network with "
+                       "the same numbers. Use it only here until the entry ends.")
         if not is_yes("Is every device in it yours?"):
             fail("Nothing was registered.")
         core.add_network(new)
@@ -127,7 +134,8 @@ def list_() -> None:
             state = ("removed" if t.revoked_at else "expired" if not t.active(now) else
                      "active" if core.counts(t) else "not here")
             where = t.statement if not as_network(t.hostname) else "only " + (
-                "at its router" if t.router else "where there is no router")
+                "where there is no router" if t.router is None else "at its router" if not t.router.startswith(UNSEEN)
+                else f"where the router is at {t.router.removeprefix(UNSEEN)}")
             ends = f"ends {t.valid_until:%Y-%m-%d %H:%M}  {where}" if t.valid_until else "no end date, every port"
             typer.echo(f"{t.hostname:<40} {state:<8} {ends}")
 

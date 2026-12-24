@@ -1,6 +1,6 @@
 """The owner's authorizations. A public site needs a written statement and ends within 90 days. A machine
 of the owner's own needs neither, and covers every port. A network of the owner's own covers every device in it, but
-only at the router where it was registered, and for a week."""
+only at the router where it was registered, and for a week. Where that router cannot be recognised, it ends the same day."""
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
@@ -9,7 +9,7 @@ from ipaddress import IPv4Network, ip_address
 
 from taoyan.scope.hostname import parse_hostname
 from taoyan.scope.models import Denied, Target
-from taoyan.scope.network import NOT_HERE, UNKNOWN_ROUTER, Link, NewNetwork, links_of, links_to
+from taoyan.scope.network import NOT_HERE, Link, NewNetwork, links_of, links_to
 from taoyan.scope.site import LOCALHOST, as_network, is_local, parse_target
 from taoyan.store.db import Store
 
@@ -77,17 +77,15 @@ class Registry:
         if len(known) > 1:
             raise RegistryError("this computer is in two networks with these numbers; leave one of them first")
         link = next((x for x in there if x.router_id in known), there[0])
-        if link.router is not None and link.router_id is None:
-            raise RegistryError(UNKNOWN_ROUTER)
         now = self._clock()
         if any(t.active(now) and _is_here(t, there) for t in self.entries(name)):
             raise RegistryError("already registered; remove it first to change it")
         tonight = datetime.combine(now.date() + timedelta(days=1), time.min, tzinfo=now.tzinfo)
-        return NewNetwork(name, link, tonight if link.router is None else now + timedelta(days=NETWORK_DAYS))
+        return NewNetwork(name, link, tonight if link.router_id is None else now + timedelta(days=NETWORK_DAYS))
 
     def add_network(self, new: NewNetwork) -> Target:
         now = self._clock()
-        return self._store.add_target(new.name, "", now, new.ends, now, router=new.link.router_id)
+        return self._store.add_target(new.name, "", now, new.ends, now, router=new.link.mark)
 
     def remove(self, hostname: str) -> Target:
         """Revoke every open entry for `hostname`, so that no older one becomes current again."""

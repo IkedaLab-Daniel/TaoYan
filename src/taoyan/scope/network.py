@@ -15,10 +15,11 @@ from taoyan.scope.models import Denied, IPAddress, Reason, Target
 from taoyan.scope.site import MAX_ADDRESSES
 
 NOT_HERE = "this computer is not connected to that network now"
-ALLOW_IT = ("allow it for the app that runs TaoYan in System Settings, Privacy & Security, Local Network, or use the "
-            "Terminal app")
-UNKNOWN_ROUTER = ("the hardware address of the router cannot be seen, so TaoYan cannot tell which network this is. macOS "
-                  f"may keep local devices from it: {ALLOW_IT}")
+ALLOW_IT = ("allow it for Python and for the app that runs TaoYan in System Settings, Privacy & Security, Local "
+            "Network")
+UNKNOWN_ROUTER = ("macOS hides the hardware address of the router now, so TaoYan cannot tell whether this is the network "
+                  "that was registered. Register it again to use it until tonight")
+UNSEEN = "unseen "
 OTHER_ROUTER = "this is another network with the same numbers: its router is not the one of the entry"
 
 
@@ -34,6 +35,12 @@ class Link:
     network: IPv4Network
     router: IPv4Address | None
     router_id: str | None           # its hardware address. None if there is no router, or it cannot be seen
+
+    @property
+    def mark(self) -> str | None:
+        """What an entry remembers of the router. macOS shows hardware addresses to its own programs, but not to
+        every Python. Then only the number of the router is known, which many networks share."""
+        return self.router_id or (self.router and f"{UNSEEN}{self.router}")
 
     @property
     def name(self) -> str:
@@ -73,7 +80,7 @@ def links_of(entry: Target, links: Sequence[Link]) -> list[Link]:
     there = links_to(entry.hostname, links)
     if not there:
         raise Denied(Reason.wrong_network, NOT_HERE, entry.hostname)
-    same = [x for x in there if x.router_id == entry.router and (x.router is None) == (entry.router is None)]
+    same = [x for x in there if entry.router in (x.mark, x.router and f"{UNSEEN}{x.router}")]
     if not same:
         unknown = any(x.router is not None and x.router_id is None for x in there)
         raise Denied(Reason.wrong_network, UNKNOWN_ROUTER if unknown else OTHER_ROUTER, entry.hostname)

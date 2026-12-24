@@ -160,7 +160,7 @@ class Core:
         if self.new_network(new.name).link != new.link:
             raise RegistryError("the network of this computer changed meanwhile")
         self.audit.append("target_added", "-", hostname=new.name, statement="", valid_until=new.ends.isoformat(),
-                          router=new.link.router_id)
+                          router=new.link.mark)
         return self.registry.add_network(new)
 
     def remove_target(self, hostname: str) -> Target:
