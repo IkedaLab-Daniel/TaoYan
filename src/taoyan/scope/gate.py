@@ -93,6 +93,40 @@ class Gate:
             return _allow(there.name, self._addresses(there), there.port)
         return self._decide("request", run_id, "", checks, {"url": _shown_url(url)}, budget.take_request)
 
+    def authorize_scan(self, run_id: str, target: object) -> Decision:
+        """Decide whether a network or machine of the owner's own may be scanned."""
+        def checks() -> Decision:
+            self._check_stop()
+            name = _scannable(target)
+            self._check_target(name)
+            return _allow(name)
+        return self._decide("run", run_id, target, checks, {"scan": True})
+
+    def authorize_device(self, run_id: str, target: str, name: str, ports: str, budget: Budget) -> Decision:
+        """Decide about one device in a scan of `target`, before it is contacted. An allow gives the only
+        addresses that it may be contacted at."""
+        def checks() -> Decision:
+            self._check_stop()
+            self._check_target(name, target)
+            if not budget.has_check():
+                raise Denied(Reason.budget_spent, "this scan has used all its time")
+            return _allow(target, self._addresses(Site(name)))
+        return self._decide("device", run_id, target, checks, {"device": name, "ports": ports}, budget.take_check)
+
+    def stopped(self, target: str, name: str, budget: Budget) -> Denied | None:
+        """Why a scan of `target` that looks at the device `name` has to end now. None if it may go on. Only the
+        end of a scan is recorded, not that it goes on."""
+        try:
+            self._check_stop()
+            self._check_target(name, target)
+            if not budget.in_time():
+                raise Denied(Reason.budget_spent, "this scan has used all its time")
+        except Denied as e:
+            return e
+        except Exception:
+            return Denied(Reason.internal_error, "internal error")
+        return None
+
     def dry_run(self, hostname: object) -> Decision:
         """What a request to `hostname` would be told. Grants nothing."""
         def checks() -> Decision:
@@ -137,10 +171,12 @@ class Gate:
         self._check_target(site.name)
         return site
 
-    def _check_target(self, name: str) -> None:
-        entries = self._registry.entries(name)
+    def _check_target(self, name: str, target: str | None = None) -> None:
+        """Whether an entry allows `name` now. In a scan of a network `target`, only the entry for that counts."""
+        entries = self._registry.entries(target or name)
         if not entries:
-            raise Denied(Reason.not_registered, "this exact name is not registered", name)
+            what = "network" if as_network(name) else "exact name"
+            raise Denied(Reason.not_registered, f"this {what} is not registered", name)
         problems = []
         for entry in entries:       # the same numbers can be registered at two places
             try:
@@ -218,6 +254,22 @@ def _network(raw: object) -> str | None:
         return as_network(raw)
     except HostnameError as e:
         raise Denied(Reason.hostname_invalid, str(e)) from None
+
+
+def _scannable(raw: object) -> str:
+    network = _network(raw)
+    if network is not None:
+        return network
+    try:
+        site = parse_site(raw)
+    except HostnameError as e:
+        raise Denied(Reason.hostname_invalid, str(e)) from None
+    if not site.local:
+        raise Denied(Reason.params_invalid, "only machines and networks of your own are scanned, such as 192.168.254.20")
+    if site.port is not None:
+        raise Denied(Reason.params_invalid, f"a scan looks at every port; use {site.name}, or for this port: "
+                     f"taoyan recon {site}")
+    return site.name
 
 
 def _site_of(url: object) -> Site:

@@ -5,7 +5,7 @@ tells one network from another.
 """
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from ipaddress import IPv4Address, IPv4Network
@@ -51,11 +51,15 @@ class NewNetwork:
 
 
 class Surroundings(Protocol):
-    def links(self) -> Sequence[Link]:
-        """The networks that this computer is in now, or NetworkError."""
+    def links(self, ask: bool = True) -> Sequence[Link]:
+        """The networks that this computer is in now, or NetworkError. With `ask`, a router whose hardware address
+        the system does not know gets an empty packet."""
 
     def source(self, ip: IPAddress) -> IPAddress | None:
         """The address of this computer that a connection to `ip` would use. Sends nothing."""
+
+    def hardware(self) -> Mapping[IPv4Address, str]:
+        """The hardware addresses of the devices that the system heard from in the last minutes."""
 
 
 def links_to(name: str, links: Sequence[Link]) -> list[Link]:

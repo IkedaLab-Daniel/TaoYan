@@ -54,6 +54,16 @@ def exchange(url: str, hostname: str, address: IPAddress, *, timeout: float, max
         raise ExchangeError(_problem(e)) from None
 
 
+async def exchange_async(url: str, hostname: str, address: IPAddress, *, timeout: float, max_body: int,
+                         port: int | None = None, connector: Connector | None = None,
+                         ssl_context: ssl.SSLContext | None = None) -> Answer:
+    """`exchange` for a caller that has an event loop of its own."""
+    try:
+        return await _exchange(url, hostname, address, port, timeout, max_body, connector or _direct, ssl_context)
+    except Exception as e:
+        raise ExchangeError(_problem(e)) from None
+
+
 async def _exchange(url: str, hostname: str, address: IPAddress, port: int | None, timeout: float,
                     max_body: int, connector: Connector, ssl_context: ssl.SSLContext | None) -> Answer:
     standard = 443 if urlsplit(url).scheme == "https" else 80

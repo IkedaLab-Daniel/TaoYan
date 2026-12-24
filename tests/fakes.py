@@ -66,10 +66,10 @@ class FakeNetwork:
     a connection to it would use, if that is not the one in the same network."""
 
     def __init__(self, *links, table=()):
-        self.here, self.table, self.via, self.error, self.asked = list(links), dict(table), {}, None, 0
+        self.here, self.table, self.via, self.error, self.asked = list(links), dict(table), {}, None, []
 
-    def links(self):
-        self.asked += 1
+    def links(self, ask=True):
+        self.asked.append(ask)
         if self.error is not None:
             raise self.error
         return tuple(self.here)

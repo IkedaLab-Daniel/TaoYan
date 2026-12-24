@@ -91,6 +91,14 @@ def test_the_router_is_asked_when_the_system_does_not_know_it():
     assert (first.router, first.router_id) == (ip_address("10.9.8.1"), None) and system.sent == [ip_address("10.9.8.1")]
 
 
+def test_the_router_is_not_asked_without_need():
+    system = System(["", "", ARP])
+    network = system.network()
+    assert network.links(ask=False)[0].router_id is None and system.sent == []
+    assert network.links()[0].router_id == "00:1c:42:00:00:08" and len(system.sent) == 1
+    assert network.links(ask=False)[0].router_id == "00:1c:42:00:00:08" and len(system.sent) == 1
+
+
 def test_only_on_a_mac(monkeypatch):
     monkeypatch.setattr(neighbours.sys, "platform", "linux")
     with pytest.raises(NetworkError, match="macOS"):

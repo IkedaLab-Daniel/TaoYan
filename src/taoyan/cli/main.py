@@ -4,17 +4,18 @@ from __future__ import annotations
 import typer
 
 from taoyan.audit.log import AuditError, verify
-from taoyan.cli import chat, mcp, recon, show, target
+from taoyan.cli import chat, mcp, recon, scan, show, target
 from taoyan.cli.common import REFUSED, data_root, fail, log_help, opened, refusal
 from taoyan.state import StateDir
 
 app = typer.Typer(no_args_is_help=True, add_completion=False, pretty_exceptions_enable=False,
-                  help="Recon for sites and machines you own.")
+                  help="Recon for sites, machines and networks you own.")
 audit = typer.Typer(no_args_is_help=True, help="The log of everything that was asked and done.")
 app.add_typer(target.app, name="target")
 app.add_typer(audit, name="audit")
 app.command()(chat.chat)
 app.command()(recon.recon)
+app.command()(scan.scan)
 app.command()(mcp.mcp)
 app.command()(show.runs)
 app.command()(show.show)

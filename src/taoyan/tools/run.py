@@ -14,10 +14,10 @@ from uuid import uuid4
 from taoyan.audit.log import AuditLog
 from taoyan.scope.budget import Budget
 from taoyan.scope.gate import Gate
-from taoyan.scope.models import Check, Decision, Denied, Target
+from taoyan.scope.models import Check, Decision, Denied, Reason, Target
 from taoyan.scope.network import NetworkError, NewNetwork, Surroundings
 from taoyan.scope.registry import Registry, RegistryError
-from taoyan.scope.site import Site, parse_site
+from taoyan.scope.site import MAX_ADDRESSES, Site, as_network, parse_site
 from taoyan.state import StateDir
 from taoyan.store.db import Store
 from taoyan.tools.browser import open_page
@@ -26,7 +26,17 @@ from taoyan.tools.exchange import Connector
 from taoyan.tools.http import OpenPage, url_recon
 from taoyan.tools.lookup_client import LookupClient
 from taoyan.tools.neighbours import SystemNetwork
-from taoyan.tools.results import CheckResult, Summary, SummaryPoint, ToolOutcome, UrlData, load_data, plain
+from taoyan.tools.results import (
+    CheckResult,
+    NetworkData,
+    Summary,
+    SummaryPoint,
+    ToolOutcome,
+    UrlData,
+    load_data,
+    plain,
+)
+from taoyan.tools.scan import Scanner, role_of
 from taoyan.tools.site_client import Fetched, SiteClient
 from taoyan.tools.subdomains import subdomain_enum
 from taoyan.tools.whois import osint_recon
@@ -34,6 +44,7 @@ from taoyan.tools.whois import osint_recon
 MAX_POINTS = 10
 MAX_POINT_TEXT = 500
 MAX_PATHS = 50
+SCAN_SECONDS = 600
 _MAX_CHECK_NAME = 64
 NO_MODEL = "none"           # the planner of a run made without AI: its results stay on this computer
 
@@ -62,6 +73,26 @@ class Run:
         return check == Check.url_recon or not self.site.local
 
 
+class Watcher:
+    """Hears how a scan goes on. This one does nothing with it."""
+
+    def started(self, name: str) -> None:
+        """The network or machine that is scanned."""
+
+    def found(self, result: CheckResult) -> None:
+        """A result that was just saved."""
+
+    def progress(self, done: int, total: int) -> None:
+        """Ports of one device, a few times a second."""
+
+
+@dataclass(frozen=True)
+class Scanned:
+    run: Run                    # closed
+    note: str | None
+    complete: bool              # False if the scan was stopped before its end
+
+
 class SystemClock:
     def now(self) -> datetime:
         return datetime.now().astimezone()
@@ -87,6 +118,7 @@ class Core:
         self._state = state
         self._resolver = resolver
         self._gate = Gate(self.registry, resolver, audit, state, clock.now, self._surroundings)
+        self._scanner = Scanner(self._gate, self._surroundings, connector)
         lookup = LookupClient(resolver, audit, connector, ssl_context)
         self._site = SiteClient(self._gate, connector, ssl_context, clock.sleep, clock.monotonic)
         self._tools: dict[Check, Callable[[Run, dict], ToolOutcome]] = {
@@ -199,6 +231,71 @@ class Core:
         self.store.close_run(run.id, status, note, None if kept is None else kept.model_dump_json(), self.now())
         run.closed = True
         return kept
+
+    def scan(self, target: str | None, planner: str, watcher: Watcher) -> Scanned:
+        """Scan a registered network or machine from start to end, or raise Denied. None is the registered network
+        that this computer is in. Each device is one result, saved as soon as it is done."""
+        run_id = uuid4().hex
+        decision = self._gate.authorize_scan(run_id, self._here() if target is None else target)
+        if not decision.allowed:
+            raise Denied(decision.reason, decision.detail, decision.hostname)
+        name = decision.hostname
+        entries = self.registry.entries(name)
+        entry = next((t for t in entries if self.counts(t)), entries[0])
+        self.store.create_run(run_id, entry.id, name, planner, self.now())
+        # Each device of a network is contacted twice at most: to find it, and to look at it.
+        run = Run(run_id, Site(name), planner, Budget(self._clock.monotonic, 2 * MAX_ADDRESSES, 0, SCAN_SECONDS))
+        watcher.started(name)
+        with run.budget.running():
+            problem, left = self._scan(run, name, watcher)
+        limit = problem is not None and problem.reason is Reason.budget_spent
+        note = None if problem is None else f"stopped early: {problem.detail}"
+        if limit:
+            missing = f"{left} device{'' if left == 1 else 's'} {'was' if left == 1 else 'were'} not looked at"
+            note = f"reached {run.budget.reached()}; {missing if left else 'not everything was tried'}"
+        complete = problem is None or limit
+        self.finish_run(run, status="completed" if complete else "interrupted", note=note)
+        return Scanned(run, note, complete)
+
+    def _scan(self, run: Run, name: str, watcher: Watcher) -> tuple[ToolOutcome | None, int]:
+        """Why it ended early, if it did, and how many devices were not looked at."""
+        def do(check: str, params: dict, work: Callable[[], ToolOutcome]) -> ToolOutcome:
+            try:
+                outcome = work()
+            except Exception:
+                outcome = ToolOutcome("failed", "the scan met an unexpected problem")
+            watcher.found(self._save(run, check, params, outcome))
+            return outcome
+        if as_network(name) is None:
+            done = do("scan_ports", {"address": name}, lambda: self._scanner.look(
+                run.id, name, name, role_of(name), run.budget, watcher.progress))
+            return (None if done.status == "ok" else done), 0
+        found = do("find_devices", {}, lambda: self._scanner.find(run.id, name, run.budget))
+        devices = found.data.devices if isinstance(found.data, NetworkData) else []
+        if found.status != "ok":
+            return found, len(devices)
+        for i, device in enumerate(devices):
+            done = do("scan_ports", {"address": device.address}, lambda: self._scanner.look(
+                run.id, name, device.address, device.role, run.budget))
+            if done.reason is not None:
+                return done, len(devices) - i - (done.data is not None)
+        return None, 0
+
+    def _here(self) -> str:
+        """The registered network that this computer is in. If none is, the one that could be registered."""
+        here = list(dict.fromkeys(t.hostname for t in self.registry.all() if as_network(t.hostname) and self.counts(t)))
+        if len(here) > 1:
+            raise Denied(Reason.params_invalid, "this computer is in more than one registered network; name one of them: "
+                         + ", ".join(here))
+        if here:
+            return here[0]
+        try:
+            links = self._surroundings.links(ask=False)     # its name is enough to say what can be registered
+        except NetworkError as e:
+            raise Denied(Reason.wrong_network, str(e)) from None
+        if not links:
+            raise Denied(Reason.wrong_network, "this computer is not connected to a network now")
+        return links[0].name
 
     def saved_results(self, run_id: str) -> list[CheckResult]:
         return [CheckResult(number=r.number, check=r.check, status=r.status, detail=r.detail,

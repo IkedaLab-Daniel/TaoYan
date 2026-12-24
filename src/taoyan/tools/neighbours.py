@@ -54,21 +54,22 @@ class SystemNetwork:
         self._clock = clock
         self._read_at: float | None = None
         self._links: tuple[Link, ...] = ()
+        self._asked = False
 
-    def links(self) -> tuple[Link, ...]:
+    def links(self, ask: bool = True) -> tuple[Link, ...]:
         now = self._clock()
-        if self._read_at is None or abs(now - self._read_at) > _FRESH:
-            self._links = self._read()
-            self._read_at = now
+        if self._read_at is None or abs(now - self._read_at) > _FRESH or ask and not self._asked:
+            self._links = self._read(ask)
+            self._read_at, self._asked = now, ask
         return self._links
 
-    def _read(self) -> tuple[Link, ...]:
+    def _read(self, ask: bool) -> tuple[Link, ...]:
         if sys.platform != "darwin":
             raise NetworkError("TaoYan can recognise a network only on macOS")
         interfaces, routes = (self._command(*c) for c in _COMMANDS[:2])
         links = parse_links(interfaces, routes, self.hardware())
         unknown = [x.router for x in links if x.router is not None and x.router_id is None]
-        if unknown:
+        if unknown and ask:
             for router in unknown:
                 self._ask(router)
             for _ in range(_TRIES):

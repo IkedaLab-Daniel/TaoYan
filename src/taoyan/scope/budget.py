@@ -34,10 +34,10 @@ class Budget:
         self._limits = max_checks, max_requests, seconds
         self._checks = max_checks
         self._requests = max_requests
-        self.files = Files(self._in_time, max_files)
+        self.files = Files(self.in_time, max_files)
         self.last_request: float | None = None      # when it began, for the pause before the next one
 
-    def _in_time(self) -> bool:
+    def in_time(self) -> bool:
         running = 0.0 if self._since is None else self._clock() - self._since
         return self._used + running < self._limits[2]
 
@@ -52,19 +52,19 @@ class Budget:
             self._since = None
 
     def has_check(self) -> bool:
-        return self._checks > 0 and self._in_time()
+        return self._checks > 0 and self.in_time()
 
     def has_request(self) -> bool:
-        return self._requests > 0 and self._in_time()
+        return self._requests > 0 and self.in_time()
 
     def left(self) -> tuple[int, int]:
         """How many checks and requests are left. None of them if the time is used up."""
-        return (self._checks, self._requests) if self._in_time() else (0, 0)
+        return (self._checks, self._requests) if self.in_time() else (0, 0)
 
     def reached(self) -> str | None:
         """The limit this run has reached, if any, in words."""
         checks, requests, seconds = self._limits
-        if not self._in_time():
+        if not self.in_time():
             return f"the limit of {seconds / 60:.0f} minutes"
         if self._checks <= 0:
             return f"the limit of {checks} checks"
