@@ -166,3 +166,22 @@ Each of these was left open above, or turned out to matter when the code was rea
 1. The entry for a network and its scope check.
 2. `taoyan scan`, for a network and for one device.
 3. The chat and the MCP tool.
+
+## Known gaps
+
+Found by the final review and not fixed:
+
+- If the program itself fails at one device, that device is shown as "not looked at", but the run has no note about it.
+- After a scan of `localhost` is stopped, it still starts on the second address of this computer for a moment.
+- If the computer changes its network while devices are looked for, addresses from the new place can be in the list. None of
+  them is looked at.
+- `taoyan target remove 192.168.254.20` does not say that an entry for the whole network still allows that device.
+
+Decided while fixing the review's findings:
+
+- In the chat, an address that was typed but cannot be scanned (`8.8.8.8`, `192.168.0.0/16`, `Marks-MacBook.local`) is
+  answered with the reason. A plain word such as `MacBook` or `myserver` means: look for it in the network.
+- A recon refuses printer ports too, except on this computer itself, where monitoring programs use port 9100.
+- A port that resets the connection counts as closed, so a service that is overloaded can look closed.
+
+Not tried yet: any other device, the permission of macOS in the Terminal app, Linux.
