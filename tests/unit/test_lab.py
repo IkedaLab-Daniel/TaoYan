@@ -12,9 +12,19 @@ from rich.color import Color
 
 from taoyan.cli.crew import CE, CREW, TAOYAN, XUN
 from taoyan.cli.lab import flask
+from taoyan.cli.look import Look, Report
 from taoyan.scope.models import Check
-from taoyan.tools.results import CheckResult, DeviceData, FoundFact, NetworkData, PageFact, PortFact, UrlData
-from terminal import Screen, Stage, Terminal
+from taoyan.tools.results import (
+    CheckResult,
+    DeviceData,
+    FoundFact,
+    NetworkData,
+    PageFact,
+    PortFact,
+    UrlData,
+    clean,
+)
+from terminal import Screen, Stage, Terminal, bare
 
 COPY = "taoyan target add my-site.example.com"
 
@@ -241,6 +251,169 @@ def test_no_window_is_too_small(width, height, devices):
             watcher._drawn = watcher.draw()
         stage.until("..")       # it is drawn several times
     assert stage.screen.cursor and max(map(cell_len, stage.lines)) <= width
+
+
+# --- specimen cards ---
+
+
+def report(**kw):
+    return Report(**{"id": "1a2b3c4d" * 4, "name": "localhost:8000", "head": [], "devices": [], "blocks": []} | kw)
+
+
+def port(number, service=None, usual=None, said=None, technologies=(), secure=False):
+    return PortFact(port=number, service=service, usual=usual, said=said and clean(said), technologies=[clean(t) for t in technologies],
+                    secure=secure)
+
+
+def host(address, *ports, name=None, role=None, more=0, refused=5, reachable=True, tried=65535):
+    return DeviceData(address=address, name=name and clean(name), role=role, ports=list(ports), more=more, tried=tried,
+                      refused=refused, reachable=reachable)
+
+
+@pytest.mark.parametrize("fact, line, what, about", [
+    (port(22, "SSH", "SSH", "OpenSSH_10.2"), "22 SSH OpenSSH_10.2", "SSH", "OpenSSH_10.2"),
+    (port(22, "SSH", "SSH"), "22 SSH", "SSH", ""),
+    (port(22, "SSH", "SSH", ", odd"), "22 SSH , odd", "SSH", ", odd"),
+    (port(443, "web", "web", "Home", ["nginx", "PHP"], True), '443 web over https "Home" (nginx, PHP)', "web over https", '"Home" (nginx, PHP)'),
+    (port(631, "web", "printing"), "631 web, usually printing", "web", "usually printing"),
+    (port(631, "web", "printing", "P"), '631 web "P", usually printing', "web", '"P", usually printing'),
+    (port(5900, None, "screen sharing"), "5900 screen sharing (usually)", "screen sharing (usually)", ""),
+    (port(5900, None, "screen sharing", "hi"), '5900 screen sharing (usually), says "hi"', "screen sharing (usually)", 'says "hi"'),
+    (port(9, None, None, "hi"), '9 unknown, says "hi"', "unknown", 'says "hi"'), (port(9), "9 unknown", "unknown", "")])
+def test_the_words_of_a_port(fact, line, what, about):
+    assert (fact.line(), fact.what(), fact.about()) == (line, what, about)
+
+
+def test_the_card_of_the_design(stage):
+    kali = host("192.168.117.128", port(22, "SSH", "SSH", "OpenSSH_10.2"), port(8000, "web", "web", "My test site"))
+    stage.lab.report(report(name="192.168.117.128", devices=[kali]), "Saved. To see it again: taoyan show 1a2b3c4d")
+    assert stage.lines == ["", "  ╭─ SPECIMEN 192.168.117.128 ───────────────╮",
+                           "  │ 22    SSH  OpenSSH_10.2                  │",
+                           '  │ 8000  web  "My test site"                │',
+                           "  ╰─ 2 open of 65,535 ───── filed: 1a2b3c4d ─╯",
+                           "", "  Saved. To see it again: taoyan show 1a2b3c4d"]
+
+
+NOTE = "Note: reached the limit of 12 checks"
+
+
+def test_the_card_of_a_network(stage):
+    devices = [NetworkData(network="10.9.8.0/24", tried=253, has_router=True, devices=[
+                   FoundFact(address=f"10.9.8.{i}", role=role) for i, role in ((1, "router"), (4, "this computer"), (20, None), (30, None), (40, None))]),
+               host("10.9.8.1", port(53, None, "DNS"), port(80, "web", "web", "Home Gateway"), role="router"),
+               host("10.9.8.4", role="this computer"), host("10.9.8.20", port(22, "SSH", "SSH", "OpenSSH_10.2"), name="Marks-MacBook.local"),
+               host("10.9.8.30", refused=0)]
+    stage.lab.report(report(name="10.9.8.0/24", head=["2026-12-24 10:12  interrupted", NOTE], devices=devices))
+    top, *inside, bottom = [line.strip() for line in stage.lines[1:]]
+    assert top.startswith("╭─ SPECIMEN 10.9.8.0/24 ──") and bottom.startswith("╰─ 5 devices ──") and bottom.endswith("── filed: 1a2b3c4d ─╯")
+    assert [line.strip("│").strip() for line in inside][:10] == [
+        "2026-12-24 10:12  interrupted", NOTE, "",
+        "10.9.8.1   router               53 DNS (usually)", '80 web "Home Gateway"',
+        "10.9.8.4   this computer        no open port found", "10.9.8.20  Marks-MacBook.local  22 SSH OpenSSH_10.2",
+        "10.9.8.30                       no answer on any port", "10.9.8.40                       not looked at", ""]
+    assert "10.9.8.30: No port answered. A firewall may keep silent" in " ".join(line.strip("│").strip() for line in inside[10:])
+
+
+def test_a_device_with_many_open_ports(stage):
+    router = host("10.9.8.1", *(port(p) for p in range(1, 101)), more=50)
+    stage.lab.report(report(name="10.9.8.0/24", devices=[
+        NetworkData(network="10.9.8.0/24", tried=253, has_router=True, devices=[FoundFact(address="10.9.8.1", role="router")]), router]))
+    assert "100 unknown and 50 more" in " ".join(" ".join(stage.lines).replace("│", "").split()) and len(stage.lines) < 40
+    stage.lab.report(report(name="10.9.8.1", devices=[router]))
+    assert any("and 50 more open ports" in line for line in stage.lines) and "150 open of 65,535" in stage.lines[-1]
+
+
+def test_a_device_without_an_open_port(stage):
+    stage.lab.report(report(name="10.9.8.1", devices=[host("10.9.8.1")]))
+    assert "no open port found" in stage.lines[2] and "0 open of 65,535" in stage.lines[-1]
+
+
+PRACTICE = host("10.9.8.30", port(21, "FTP", "FTP", "(vsFTPd 2.3.4)"), port(22, "SSH", "SSH", "OpenSSH_4.7p1 Debian-8ubuntu1"),
+                port(23, None, "Telnet"), port(80, "web", "web", "Metasploitable2 - Linux", ["Apache/2.2.8 (Ubuntu) DAV/2", "PHP/5.2.4"]),
+                port(631, "web", "printer", secure=True), port(1524, None, None, "root@metasploitable:/#"), port(3306, "MySQL", "MySQL", "5.0.51a"))
+FULL = host("10.9.8.40", *(port(p, None, "web") for p in range(8000, 8100)), name="讨厌.local", more=1200)
+KINDS = {
+    "one device": [PRACTICE], "every port open": [FULL], "silent": [host("10.9.8.30", refused=0)],
+    "not reached": [host("10.9.8.30", refused=0, reachable=False)], "this computer": [host("localhost", port(22), role="this computer")],
+    "a network": [NetworkData(network="10.9.8.0/24", tried=253, has_router=True, devices=[
+                      FoundFact(address=a, role=r) for a, r in (("10.9.8.1", "router"), ("10.9.8.30", None), ("10.9.8.40", None), ("10.9.8.50", None))]),
+                  host("10.9.8.1", role="router", refused=0, reachable=False), PRACTICE, FULL],
+    "nobody there": [NetworkData(network="10.9.8.0/24", tried=253, has_router=False, devices=[FoundFact(address="10.9.8.4", role="this computer")])],
+    "no device": [NetworkData(network="10.9.8.0/24", tried=253, has_router=True, devices=[])], "a recon": []}
+
+
+@pytest.mark.parametrize("width", [60, 80, 200])
+@pytest.mark.parametrize("devices", KINDS.values(), ids=KINDS)
+def test_a_card_has_every_word_of_the_plain_lines(capsys, width, devices):
+    name = devices[0].address if len(devices) == 1 and devices[0].kind == "device" else "10.9.8.0/24"
+    whole = report(name=name, head=["2026-12-24 10:12  interrupted", NOTE], devices=devices, checks=1, blocks=[
+        ["[1] url_recon /a: failed (the site did not answer)"], [], ["AI-written summary. Check it.", "  - It is [red]old[/red]. [1]"]])
+    Look().report(whole)
+    plain = capsys.readouterr().out
+    stage = Stage(width)
+    stage.lab.report(whole)
+    shown = bare("\n".join(stage.lines))
+    assert len(plain.split()) > 20 and max(map(cell_len, stage.lines)) <= width
+    for word in plain.replace(" open ports of ", " open of ").replace(" open port of ", " open of ").split():
+        assert bare(word.rstrip(",:")) in shown, word
+
+
+LONG = {"empty": [], "wide": [["讨厌" * 40, "a " + "讨" * 90]], "a long word": [["    " + "x" * 300]], "far right": [[" " * 500 + "x y"]],
+        "markup": [["[red]a[/red] :smile: [/]"], ["│ ╰─╯ 寻   Xún    (^▽^)   ✓ [9] done"]], "many": [[f"line {i}" for i in range(200)]] * 3}
+
+
+@pytest.mark.parametrize("width", [60, 61, 80, 200])
+@pytest.mark.parametrize("name", ["localhost:8000", "a" * 63 + "." + "b" * 63 + ".example.com"], ids=["short", "long"])
+@pytest.mark.parametrize("blocks", LONG.values(), ids=LONG)
+def test_frames_are_straight(width, name, blocks):
+    stage = Stage(width)
+    stage.lab.report(report(name=name, blocks=blocks, checks=3))
+    lines = [line for line in stage.lines if line]
+    assert len({cell_len(line) for line in lines}) == 1 and cell_len(lines[0]) <= width
+    assert all(line[:3] == "  │" and line[-1] == "│" for line in lines[1:-1]) and lines[0][:3] + lines[0][-1] == "  ╭╮"
+    assert lines[-1].startswith("  ╰─ 3 checks ─") and lines[-1].endswith("─ filed: 1a2b3c4d ─╯")
+    for text in (name, *(line for block in blocks for line in block)):
+        assert bare(text) in bare("\n".join(lines))
+
+
+def in_card(stage):
+    return [line[4:-2].rstrip() for line in stage.lines[2:-1]]
+
+
+def test_a_command_in_a_card_can_be_copied(stage):
+    here = "It redirects to my-site.example.com, which is not registered. If it is yours:"
+    stage.lab.report(report(blocks=[["[1] url_recon: ok", f"    {here} {COPY}", "    also found: security.txt"]]))
+    assert in_card(stage) == ["[1] url_recon: ok", "    It redirects to my-site.example.com, which is not registered. If it is",
+                              "        yours:", f"        {COPY}", "    also found: security.txt"]
+
+
+@pytest.mark.parametrize("width", [60, 80, 100])
+@pytest.mark.parametrize("left", [0, 2, 4, 6])
+def test_a_long_fact_cannot_look_like_two(width, left):
+    """What a site calls itself is one fact, wherever it is broken."""
+    stage, fake = Stage(width), "certificate: from Good CA, valid until 2099-01-01 "
+    for title in (fake * 4, "x" * 41 + " " + fake * 4, "讨" * 30 + " " + fake * 4):
+        stage = Stage(width)
+        stage.lab.report(report(blocks=[[" " * left + "https://a.example.com/  200  " + title, "    robots.txt disallows: /x"]]))
+        first, *others, last = in_card(stage)
+        assert first.startswith(" " * left + "https://a.example.com/") and last == "    robots.txt disallows: /x"
+        assert len(others) > 1 and all(re.match(" " * (left + 4) + r"\S", line) for line in others)
+
+
+def test_a_point_of_the_summary_goes_on_below_its_text(stage):
+    point = "The form at /hidden/feedback.php takes a message from everyone, and the page shows it again without any change. [1]"
+    stage.lab.report(report(blocks=[["AI-written summary.", f"  - {point}", "  - Short. [2]"]]))
+    title, first, second, last = in_card(stage)
+    assert first.startswith("  - The form") and re.match(r"    \S", second) and last == "  - Short. [2]"
+    assert f"{first.strip()} {second.strip()}" == f"- {point}"
+
+
+def test_a_device_of_a_network_with_twenty_open_ports(stage):
+    """Such as a machine that is made for practice. Each port has its line."""
+    target = host("10.9.8.30", *(port(p, "SSH", said="OpenSSH_4.7p1 Debian-8ubuntu1") for p in range(2200, 2220)))
+    stage.lab.report(report(name="10.9.8.0/24", devices=[
+        NetworkData(network="10.9.8.0/24", tried=253, has_router=True, devices=[FoundFact(address="10.9.8.30", role=None)]), target]))
+    assert [line.split("  ")[-1].strip() for line in in_card(stage)] == [f"{p} SSH OpenSSH_4.7p1 Debian-8ubuntu1" for p in range(2200, 2220)]
 
 
 @pytest.mark.parametrize("check", list(Check))

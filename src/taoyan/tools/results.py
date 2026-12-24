@@ -188,15 +188,30 @@ class PortFact(_Strict):
 
     def line(self) -> str:
         """`22 SSH OpenSSH_10.2`, `80 web "Home Gateway" (nginx)` or `5900 screen sharing (usually)`"""
+        between, about = self._more()
+        return f"{self.port} {self.what()}" + (between + about if about else "")
+
+    def what(self) -> str:
+        """`SSH`, `web over https` or `screen sharing (usually)`"""
+        if self.service is None:
+            return f"{self.usual} (usually)" if self.usual else "unknown"
+        return self.service + (" over https" if self.service == "web" and self.secure else "")
+
+    def about(self) -> str:
+        """What else is known of it: `OpenSSH_10.2` or `"Home Gateway" (nginx)`"""
+        return self._more()[1]
+
+    def _more(self) -> tuple[str, str]:
+        """`about()`, after what separates it from `what()` in a line."""
         said = self.said.value if self.said else ""
-        if self.service == "web":
-            return (f"{self.port} web" + (" over https" if self.secure else "") + (f' "{said}"' if said else "")
-                    + (f" ({', '.join(t.value for t in self.technologies)})" if self.technologies else "")
-                    + (f", usually {self.usual}" if self.usual not in (None, "web") else ""))
-        if self.service:
-            return f"{self.port} {self.service}" + (f" {said}" if said else "")
-        what = f"{self.usual} (usually)" if self.usual else "unknown"
-        return f"{self.port} {what}" + (f', says "{said}"' if said else "")
+        if self.service is None:
+            return ", ", f'says "{said}"' if said else ""
+        if self.service != "web":
+            return " ", said
+        technologies = f"({', '.join(t.value for t in self.technologies)})" if self.technologies else ""
+        page = " ".join(x for x in (f'"{said}"' if said else "", technologies) if x)
+        usual = f"usually {self.usual}" if self.usual not in (None, "web") else ""
+        return " " if page else ", ", ", ".join(x for x in (page, usual) if x)
 
 
 class DeviceData(_Strict):

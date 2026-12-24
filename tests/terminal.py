@@ -135,6 +135,11 @@ class Screen:
         return rows
 
 
+def bare(text):
+    """Only what a text says, without frames, spaces and line ends."""
+    return re.sub(r"[\s│╭╮╰╯─]+", "", text)
+
+
 def lab_console(width=80, height=24, file=None, **env):
     """A console as at a real terminal. It would read markup and emoji codes in a `str`, so the lab may not use one."""
     return Console(file=file or StringIO(), force_terminal=True, legacy_windows=False, width=width, height=height,

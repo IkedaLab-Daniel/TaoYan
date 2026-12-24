@@ -7,16 +7,19 @@ import time
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 
+from rich.box import ROUNDED
 from rich.cells import cell_len
 from rich.console import Console, ConsoleOptions, Group, RenderableType, RenderResult
 from rich.live import Live
 from rich.padding import Padding
+from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
 from taoyan.cli.crew import ASLEEP, CE, CREW, TAOYAN, XUN, Member
+from taoyan.cli.devices import count, devices_of, missing, ports
 from taoyan.cli.keyboard import unseen
-from taoyan.cli.look import Look, checked, scanned, starting
+from taoyan.cli.look import Look, Report, checked, scanned, starting
 from taoyan.scope.models import Check
 from taoyan.tools.results import CheckResult, DeviceData, NetworkData, plain
 from taoyan.tools.run import Run, Watcher
@@ -27,7 +30,11 @@ _SIDE = 2                   # cells left of everything
 _BESIDE = 22                # cells for a name and a face
 _THREE = 76                 # cells for three agents beside each other
 _LONGEST_BAR = 30
+_NARROWEST = 40             # cells inside a card
+_LISTED = 30                # so many open ports of a device in a network get a line each
+_FURTHER = 4                # cells that a long fact goes on to the right of its beginning, where no other fact begins
 _MAX_PATH = 200
+_POINT = re.compile(r"(?:[-*•✓✗]|\d{1,2}[.)]) ")      # of a list
 _COMMAND = re.compile(r"(?<=: )(?=(?:taoyan|\.venv/bin/\w+) )")
 _MARKS = {"✓": "green", "-": "yellow", "✗": "red"}
 _BEGINS = {Check.dns_lookup: "Looking up its DNS records", Check.url_recon: "Opening the home page",
@@ -99,6 +106,14 @@ class Lab(Look):
         with self._moving(experiment.draw, transient=True):
             yield experiment
 
+    def report(self, report: Report, saved: str | None = None) -> None:
+        self._console.print()
+        self._console.print(Padding(_card(report), (0, 0, 0, _SIDE)))
+        if saved:
+            self._console.print()
+            lines = rows(self._console, saved, self._console.width - _SIDE)
+            self._console.print(Trimmed(Padding(Group(*lines), (0, 0, 0, _SIDE))))
+
     # --- drawing ---
 
     @contextmanager
@@ -147,7 +162,7 @@ class Lab(Look):
         grid.add_column(width=width, overflow="fold")
         sign = who.sign + " " * (4 - cell_len(who.sign))
         grid.add_row(Text.assemble(" " * _SIDE, (f"{sign} {who.name:<6} ", f"bold {who.color}"), (face, who.color)),
-                     Group(*(row for line in lines for row in rows(line, width))))
+                     Group(*(row for line in lines for row in rows(self._console, line, width))))
         return grid
 
     def _boot(self, awake: Sequence[Member]) -> RenderableType:
@@ -232,6 +247,30 @@ def flask(level: float, beat: int, color: str) -> Text:
     return Text("\n".join([*lines, "╰─────────╯"]), color)
 
 
+class Card:
+    """A result in a frame, as wide as what is in it. The lines of `blocks` are text, or drawn already."""
+
+    def __init__(self, name: str, blocks: Sequence[Sequence[str | RenderableType]], left: str, right: str,
+                 color: str) -> None:
+        self._name, self._blocks, self._left, self._right, self._color = name, blocks, left, right, color
+
+    def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
+        room = options.max_width - 4            # the frame, and a space at each side
+        blocks = [block for block in self._blocks if block]
+        title = Text.assemble("SPECIMEN ", (self._name, "bold"))
+        if title.cell_len > room - 2:
+            title, blocks = Text("SPECIMEN"), [[self._name], *blocks]
+        lines = [line for i, block in enumerate(blocks) for line in ([""] if i else []) + [*block]]
+        body = Group(*(part for line in lines for part in
+                       (rows(console, line, room, _FURTHER) if isinstance(line, str) else [line])))
+        ends = cell_len(self._left) + cell_len(self._right) + 4         # with the spaces around them
+        wide = min(max(console.measure(body, options=options.update(width=room)).maximum, title.cell_len + 2, ends + 2,
+                       _NARROWEST), room)
+        foot = Text.assemble(self._left, " ", ("─" * (wide - ends), self._color), " ", self._right)
+        yield Panel(body, ROUNDED, title=title, title_align="left", subtitle=foot, subtitle_align="left",
+                    width=wide + 4, padding=(0, 1), border_style=self._color)
+
+
 class Trimmed:
     """`inside` without spaces at the ends of its lines. They would wrap when the window is made smaller."""
 
@@ -245,6 +284,58 @@ class Trimmed:
             yield text
 
 
+def _card(report: Report) -> Card:
+    """The words are those of the plain lines."""
+    network, devices = devices_of(report.devices)
+    name, left = report.name, count(report.checks, "check")
+    if network is not None:
+        left = count(len(devices), "device")
+    elif devices:
+        _, label, d = devices[0]
+        name += f"  {label}" if label else ""
+        left = f"{len(d.ports) + d.more:,} open of {d.tried:,}"
+    found = [_network(devices)] if network is not None else [line for _, _, d in devices for line in _device(d)]
+    return Card(name, [report.head, found, *([note] for note in missing(report.devices)), *report.blocks], left,
+                f"filed: {report.id[:8]}", (CE if devices else XUN).color)
+
+
+def _device(d: DeviceData) -> list[str | RenderableType]:
+    if not d.ports:
+        return [ports(d)]
+    grid = _columns(2, 3)
+    for p in d.ports:
+        grid.add_row(Text(str(p.port)), Text(p.what()), Text(p.about()))
+    return [grid, *([f"and {count(d.more, 'more open port')}"] if d.more else [])]
+
+
+def _network(devices: Sequence[tuple[str, str, DeviceData | None]]) -> RenderableType:
+    named = any(label for _, label, _ in devices)
+    grid = _columns(2, 3 if named else 2)
+    for address, label, d in devices:
+        grid.add_row(Text(address), *([Text(label)] if named else []), _open(d))
+    return grid
+
+
+def _open(d: DeviceData | None) -> RenderableType:
+    """The open ports of one device in a network."""
+    if d is None or d.more or not 0 < len(d.ports) <= _LISTED:
+        return Text(ports(d))
+    grid = _columns(1, 2)
+    for p in d.ports:
+        number, _, rest = p.line().partition(" ")
+        grid.add_row(Text(number), Text(rest))
+    return grid
+
+
+def _columns(between: int, number: int) -> Table:
+    """A table without lines. Its first column is never broken."""
+    grid = Table.grid(padding=(0, between, 0, 0))
+    grid.add_column(no_wrap=True)
+    for _ in range(number - 1):
+        grid.add_column(overflow="fold")
+    return grid
+
+
 def _badge(who: Member, awake: bool) -> Text:
     name = f"{who.sign} {who.name:<5} "
     if awake:
@@ -252,13 +343,19 @@ def _badge(who: Member, awake: bool) -> Text:
     return Text(name + ASLEEP, "dim")
 
 
-def rows(line: str, width: int) -> list[RenderableType]:
-    """One line of text. If it is too long, it goes on below itself, as far to the right as it began. A command at its
-    end then gets a line of its own, so that it can be copied."""
+def rows(console: Console, line: str, width: int, further: int = 0) -> list[Text]:
+    """One line of text. If it is too long, it goes on below itself, `further` to the right than it began, or below the
+    text of its point. A command at its end then gets a line of its own, so that it can be copied."""
     text = line.lstrip(" ")
     left = min(len(line) - len(text), width // 3)
-    parts = _COMMAND.split(text, 1) if left + cell_len(text) > width else [text]
-    shown = [Text(part) for part in parts]
+    if point := _POINT.match(text):
+        further = len(point[0])
+    parts = [Text(part) for part in (_COMMAND.split(text, 1) if left + cell_len(text) > width else [text])]
     if text[:1] in _MARKS and text[1:3] == " [":
-        shown[0].stylize(_MARKS[text[0]], 0, 1)
-    return [Padding(part, (0, 0, 0, left)) for part in shown]
+        parts[0].stylize(_MARKS[text[0]], 0, 1)
+    first, *others = parts[0].wrap(console, width - left)
+    if others:                          # there is less room for them
+        rest = parts[0][len(first):]
+        parts[0] = rest[len(rest) - len(rest.plain.lstrip()):]
+    others = [line for part in parts[0 if others else 1:] for line in part.wrap(console, width - left - further)]
+    return [Text(" " * left) + first, *(Text(" " * (left + further)) + other for other in others)]

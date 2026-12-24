@@ -10,10 +10,12 @@ from typer.testing import CliRunner
 from taoyan.agents.xun.state import NextStep
 from taoyan.cli import common, recon, target
 from taoyan.cli.main import app
+from taoyan.cli.show import report_of
 from taoyan.llm.provider import ModelUnavailable
 from taoyan.tools.browser import Asked, BrowserError, NotInstalled
 from taoyan.tools.results import NO_CHROME, NO_PLAYWRIGHT, Summary, SummaryPoint
 from taoyan.tools.run import open_core
+from terminal import Stage, bare
 from web_server import Page, closed_port, redirect
 
 HOST = "a.example.com"
@@ -48,6 +50,23 @@ def test_recon_no_ai(cli):
                  "content-security-policy", "sid", "ns1.example.net", "taoyan show"):
         assert text in r.output
     assert "completed" in runs(cli)[0]
+
+
+@pytest.mark.parametrize("width", [60, 80, 200])
+def test_the_lab_says_the_same(cli, width):
+    form = '<form method=post action="/send"><input name=msg></form><script src="https://cdn.example.net/x.js"></script>'
+    cli.web.pages["/"] = Page(200, f'<title>[bold]My[/] shop</title><a href="/a">1</a><a href="/b">2</a>{form}', HTML + [("Set-Cookie", "sid=1")])
+    cli.web.pages["/a"] = redirect("https://www.example.com/")
+    run_id = cli("recon", HOST, "--no-ai").output.split("taoyan show ")[1].strip()
+    stage = Stage(width)
+    with common.open_core(cli.root) as core:
+        report = report_of(core, core.store.runs()[0].id)
+    stage.lab.report(report)
+    shown = bare("\n".join(stage.lines))
+    lines = [line for block in (report.head, *report.blocks) for line in block]
+    assert len(lines) > 25 and report.name == HOST and run_id in shown
+    for text in (HOST, "[bold]My[/] shop", *lines):
+        assert bare(text) in shown, text
 
 
 def test_unregistered_host(cli):
