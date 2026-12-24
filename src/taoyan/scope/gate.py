@@ -16,9 +16,9 @@ from taoyan.scope.address import choose_address
 from taoyan.scope.budget import Budget, Files
 from taoyan.scope.hostname import HostnameError
 from taoyan.scope.models import Check, Decision, Denied, IPAddress, Reason, Target
-from taoyan.scope.network import NetworkError, Surroundings, links_of
+from taoyan.scope.network import Link, NetworkError, Surroundings, links_of
 from taoyan.scope.registry import Registry
-from taoyan.scope.site import LOCALHOST, LOOPBACK, Site, UrlError, as_network, parse_site, site_of
+from taoyan.scope.site import LOCALHOST, LOOPBACK, PRINTERS, Site, UrlError, as_network, parse_site, site_of
 from taoyan.scope.url import without_secrets
 from taoyan.state import StateDir
 
@@ -88,6 +88,7 @@ class Gate:
             there = _site_of(url)
             _check_place(there, url, site)
             self._check_target(there.name)
+            _check_port(there)
             if not budget.has_request():
                 raise Denied(Reason.budget_spent, "this run has used all its requests or time")
             return _allow(there.name, self._addresses(there), there.port)
@@ -149,11 +150,24 @@ class Gate:
 
     def counts(self, entry: Target) -> bool:
         """Whether this entry counts here and now. Grants nothing."""
+        if entry.revoked_at is not None:
+            return False
         try:
             self._check_entry(entry, entry.hostname)
         except Exception:
             return False
-        return entry.revoked_at is None
+        return True
+
+    def links(self, network: str) -> list[Link]:
+        """Those that lead into a registered network, by the entries that count here and now."""
+        found = []
+        for entry in self._registry.entries(network):
+            if entry.active(self._clock()):
+                try:
+                    found += links_of(entry, self._surroundings.links(network))
+                except Denied:
+                    continue
+        return found
 
     # --- checks ---
 
@@ -169,6 +183,7 @@ class Gate:
         except HostnameError as e:
             raise Denied(Reason.hostname_invalid, str(e)) from None
         self._check_target(site.name)
+        _check_port(site)
         return site
 
     def _check_target(self, name: str, target: str | None = None) -> None:
@@ -196,7 +211,7 @@ class Gate:
         if network is None:
             return
         try:
-            links = links_of(entry, self._surroundings.links())
+            links = links_of(entry, self._surroundings.links(network))
         except NetworkError as e:
             raise Denied(Reason.wrong_network, str(e), name) from None
         if name == network:
@@ -205,8 +220,8 @@ class Gate:
         if ip not in whole or ip in (whole.network_address, whole.broadcast_address):
             raise Denied(Reason.address_refused, "that is not the address of a device in the network", name)
         if self._surroundings.source(ip) not in {x.address for x in links}:
-            raise Denied(Reason.wrong_network, "a connection to it would leave that network; a VPN may use the same "
-                         "numbers", name)
+            raise Denied(Reason.wrong_network, "a connection to it would leave that network; a VPN or a second "
+                         "network may use the same numbers", name)
 
     def _addresses(self, site: Site) -> tuple[IPAddress, ...]:
         """Where to connect. The owner's own machines are never looked up, so DNS cannot move them."""
@@ -291,6 +306,13 @@ def _check_place(there: Site, url: str, site: Site | None) -> None:
         raise Denied(Reason.outside_run, "a public site may not lead to a machine of your own")
     elif not Site(there.name).covers(url):
         raise Denied(Reason.params_invalid, "a public site is only visited on its standard ports")
+
+
+def _check_port(site: Site) -> None:
+    """Also a web request can come out of a printer as pages. This computer itself is none."""
+    if site.local and site.name != LOCALHOST and site.port in PRINTERS:
+        raise Denied(Reason.params_invalid, f"port {site.port} is for printers, which may print whatever they receive",
+                     site.name)
 
 
 def _check_params(check: object, params: object, known_paths: Collection[str]) -> None:

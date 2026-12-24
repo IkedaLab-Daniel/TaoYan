@@ -1,6 +1,7 @@
 """`taoyan scan`."""
 from __future__ import annotations
 
+import signal
 import time
 
 import typer
@@ -15,6 +16,7 @@ from taoyan.tools.results import CheckResult, DeviceData, NetworkData
 from taoyan.tools.run import NO_MODEL, Core, Scanned, Watcher
 
 _EVERY = 10.0               # seconds between two lines about the progress
+_CTRL_C = 130               # the exit code that shells use for it
 
 
 class Shown(Watcher):
@@ -41,10 +43,25 @@ class Shown(Watcher):
                               *([result.detail] if result.detail else [])]))
 
 
-def perform_scan(core: Core, target: str | None, planner: str) -> Scanned:
-    """One scan from its start to its saved end, with its progress on the screen. Raises Denied if the scope check
-    does not allow it."""
-    return core.scan(target, planner, Shown())
+def perform_scan(core: Core, target: str | None, planner: str) -> tuple[Scanned, bool]:
+    """One scan from its start to its saved end, with its progress on the screen, and whether Ctrl-C ended it. That
+    ends it as the STOP file does, so what was found is saved; a second one does not wait for that. Raises Denied if
+    the scope check does not allow the scan."""
+    pressed, before = False, signal.getsignal(signal.SIGINT)
+
+    def press(*_: object) -> None:
+        nonlocal pressed
+        pressed = True
+        signal.signal(signal.SIGINT, before)
+        core.stop()
+    normal = before is signal.default_int_handler       # not in the background of a script, where it is ignored
+    if normal:
+        signal.signal(signal.SIGINT, press)
+    try:
+        return core.scan(target, planner, Shown()), pressed
+    finally:
+        if normal:
+            signal.signal(signal.SIGINT, before)
 
 
 def scan(target: str = typer.Argument(None, help="A device in your network, such as 192.168.254.20, a machine you "
@@ -52,9 +69,9 @@ def scan(target: str = typer.Argument(None, help="A device in your network, such
     """Find the devices in your network and what runs on them, or every open port of one. Uses no AI."""
     with opened() as core:
         try:
-            done = perform_scan(core, target, NO_MODEL)
+            done, pressed = perform_scan(core, target, NO_MODEL)
         except Denied as e:
             fail(refusal(e), REFUSED)
         typer.echo(f"\n{render_run(core, done.run.id)}\n\nSaved. To see it again: taoyan show {done.run.id[:8]}")
-    if not done.complete:
-        raise typer.Exit(FAILED)
+    if pressed or not done.complete:
+        raise typer.Exit(_CTRL_C if pressed else FAILED)

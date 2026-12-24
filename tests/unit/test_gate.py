@@ -380,6 +380,37 @@ def test_wifi_and_cable_in_the_same_network(net):
     assert reasons(net)[0] is Reason.ok
 
 
+@pytest.mark.parametrize("route, allowed", [("10.9.8.4", True), ("10.9.8.9", False)])
+def test_two_networks_with_the_same_numbers_at_once(net, route, allowed):
+    net.network.here.append(link(address="10.9.8.9", router_id=OTHER_ROUTER, interface="en7"))
+    net.network.via["10.9.8.20"] = ip_address(route)
+    reason, detail = reasons(net)
+    assert (reason is Reason.ok) == allowed and (allowed or "the same numbers" in detail)
+    assert [x.interface for x in net.gate.links(NET)] == ["en0"]
+
+
+def test_only_the_router_of_an_entry_is_asked(net):
+    net.network.asked.clear()
+    assert net.gate.counts(net.registry.find(NET)) and net.network.asked == [NET]
+    net.network.asked.clear()
+    removed = net.registry.remove(NET)
+    assert not net.gate.counts(removed) and net.network.asked == []
+
+
+@pytest.mark.parametrize("port", [515, 631, 6101, 9100, 9109])
+def test_no_recon_of_a_printer_port(net, port):
+    """A printer may print whatever arrives there, also a web request."""
+    reason, detail = reasons(net, f"10.9.8.40:{port}")
+    assert reason is Reason.params_invalid and "printers" in detail
+    assert not net.gate.dry_run(f"10.9.8.40:{port}").allowed and net.gate.dry_run("10.9.8.40:80").allowed
+
+
+def test_a_printer_that_was_registered_by_itself(lab):
+    lab.registry.add_local("192.168.64.9")
+    assert reasons(lab, "192.168.64.9:9100")[0] is Reason.params_invalid
+    assert reasons(lab, "localhost:9100")[0] is Reason.ok       # this computer is no printer, and monitoring uses the port
+
+
 @pytest.mark.parametrize("error, reason", [(NetworkError("only on macOS"), Reason.wrong_network), (RuntimeError("x"), Reason.internal_error)])
 def test_the_system_does_not_answer(net, error, reason):
     net.network.error = error

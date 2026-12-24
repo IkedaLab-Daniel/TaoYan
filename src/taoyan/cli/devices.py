@@ -19,7 +19,9 @@ def device_lines(results: Sequence[Data | None]) -> list[str]:
         lines += ["  " + "  ".join([address.ljust(wide[0]), *([label.ljust(wide[1])] if wide[1] else []),
                                     _ports(looked.get(address))]) for address, label in labels.items()]
     notes = [network.note()] if network is not None else []
-    notes += [f"{d.address}: {note}" for d in looked.values() if d.role is None and (note := d.note())]
+    # A router that says nothing is usual. One that cannot even be reached is a sign that macOS keeps devices away.
+    notes += [f"{d.address}: {note}" for d in looked.values()
+              if (d.role is None or d.role == "router" and not d.reachable) and (note := d.note())]
     return lines + [line for note in notes if note for line in ("", note)]
 
 

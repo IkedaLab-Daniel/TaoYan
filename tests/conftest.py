@@ -1,4 +1,5 @@
 import json
+import signal
 
 import pytest
 
@@ -63,3 +64,11 @@ def no_real_network(monkeypatch):
 def no_real_key(monkeypatch):
     """No test may use the owner's Groq quota."""
     monkeypatch.delenv("GROQ_API_KEY", raising=False)
+
+
+@pytest.fixture
+def ctrl_c():
+    """Presses it. Programs in the background of a script start with it ignored, also the tests."""
+    before = signal.signal(signal.SIGINT, signal.default_int_handler)
+    yield lambda: signal.raise_signal(signal.SIGINT)
+    signal.signal(signal.SIGINT, before)

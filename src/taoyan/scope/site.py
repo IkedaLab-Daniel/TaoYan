@@ -18,6 +18,7 @@ _PORTS = {"http": 80, "https": 443}
 _PRIVATE = (IPv4Network("10.0.0.0/8"), IPv4Network("172.16.0.0/12"), IPv4Network("192.168.0.0/16"),
             IPv6Network("fc00::/7"))
 MAX_ADDRESSES = 256         # of a network that can be registered
+PRINTERS = frozenset({515, 631, 6101, *range(9100, 9110)})     # nothing is ever sent there: it may be printed
 _NETWORK = re.compile(r"([0-9]{1,3}(?:\.[0-9]{1,3}){3})/([0-9]{1,2})")
 _CLOUD_METADATA = ip_address("fd00:ec2::254")       # hands out credentials on some cloud servers
 

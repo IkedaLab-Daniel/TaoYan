@@ -91,11 +91,24 @@ def scan_target(proposed: str | None, messages: Sequence[str]) -> str | None:
     is in. None if it names a device that the owner did not type."""
     network = _network(proposed or "")
     if network is not None:
-        return network if any(_network(w) == network for m in messages for w in _BETWEEN_WORDS.split(m)) else ""
+        return network if _typed_network(proposed, messages) else ""
     if _site(proposed or "") is None:       # such as "my network", or the name that a device gave itself
         return ""
     site = typed_target(proposed, messages)
     return None if site is None else site.name
+
+
+def why_no_scan(proposed: str | None, messages: Sequence[str]) -> str | None:
+    """Why the address that the model wants to scan cannot be scanned although the owner typed it. None for a mere word
+    such as `network` or `MacBook`: that is something to look for in the network."""
+    if not re.search(r"[.:/]", _bare(proposed or "")) or _typed_network(proposed, messages) or _site(proposed):
+        return None
+    return why_not(proposed, messages)
+
+
+def _typed_network(proposed: str, messages: Sequence[str]) -> bool:
+    network = _network(proposed)
+    return network is not None and any(_network(w) == network for m in messages for w in _BETWEEN_WORDS.split(m))
 
 
 def _network(word: str) -> str | None:

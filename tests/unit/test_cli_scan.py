@@ -1,5 +1,7 @@
 """`taoyan scan`, and how a scan is shown. The network is made up: see `lan.py`."""
 import json
+import signal
+import time
 from functools import partial
 
 import pytest
@@ -135,6 +137,45 @@ def test_ctrl_c(home, lan):
     assert '80 web "Home Gateway"' in shown and "3 devices" in shown and "  10.9.8.20                 not looked at" in shown
 
 
+@pytest.mark.parametrize("args, at, seen", [
+    (["scan", "10.9.8.20"], ("10.9.8.20", 9999), "  22 SSH OpenSSH_10.2\n"), (["scan"], ("10.9.8.200", 80), "  10.9.8.20                 not looked at\n"),
+    (["scan"], ("10.9.8.20", 5432), "Marks-MacBook.local")])
+def test_a_real_ctrl_c_loses_nothing(home, lan, ctrl_c, args, at, seen):
+    pressed = []
+
+    def press(address, port):
+        if (address, port) == at:
+            pressed.append(time.monotonic())
+            ctrl_c()
+    lan.before = press
+    before = signal.getsignal(signal.SIGINT)
+    r = home(*args)
+    assert r.exit_code == 130 and time.monotonic() - pressed[0] < 4 and signal.getsignal(signal.SIGINT) is before
+    assert "stopped early: it was stopped" in r.output and seen in r.output, r.output
+    assert "interrupted" in home("runs").output
+
+
+def test_a_second_ctrl_c_does_not_wait(home, lan, ctrl_c):
+    pressed = []
+
+    def press(address, port):
+        if address == "10.9.8.20" and port == 22:
+            ctrl_c()
+            pressed.append("once")
+            ctrl_c()
+            pressed.append("twice")
+    lan.before = press
+    before = signal.getsignal(signal.SIGINT)
+    assert CliRunner().invoke(app, ["scan"]).exit_code != 0
+    assert pressed == ["once"] and signal.getsignal(signal.SIGINT) is before and "interrupted" in home("runs").output
+
+
+def test_ctrl_c_stays_ignored_in_the_background(home, lan, ctrl_c):
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    lan.before = lambda address, port: port == 22 and ctrl_c()
+    assert home("scan").exit_code == 0 and signal.getsignal(signal.SIGINT) is signal.SIG_IGN
+
+
 # --- how it is shown ---
 
 def device(address="10.9.8.20", name=None, role=None, ports=(), more=0, refused=5, reachable=True, tried=152):
@@ -152,6 +193,12 @@ ALL = (("10.9.8.1", "router"), ("10.9.8.4", "this computer"))
 def test_only_the_router_answers():
     text = "\n".join(device_lines([network(*ALL), device("10.9.8.1", role="router"), device("10.9.8.4", role="this computer")]))
     assert "client isolation" in text and "asleep" in text and "macOS" not in text
+
+
+def test_the_router_cannot_be_reached_either():
+    unreachable = device("10.9.8.1", role="router", refused=0, reachable=False)
+    text = "\n".join(device_lines([network(*ALL), unreachable, device("10.9.8.4", role="this computer")]))
+    assert "client isolation" in text and "Local Network" in text
 
 
 def test_only_this_computer_without_a_router():

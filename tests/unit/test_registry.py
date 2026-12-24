@@ -155,6 +155,19 @@ def test_a_network_that_cannot_be_added(reg, raw, links, why):
         reg.check_new_network(raw, links)
 
 
+def test_two_networks_with_the_same_numbers_at_once(reg):
+    """Nobody could say which of the two the owner means."""
+    wifi, cable = link(), link(address="10.9.8.9", router_id=OTHER_ROUTER, interface="en7")
+    with pytest.raises(RegistryError, match="two networks with these numbers"):
+        reg.check_new_network(NET, [wifi, cable])
+
+
+@pytest.mark.parametrize("other", [ROUTER, None])
+def test_wifi_and_cable_in_the_same_network(reg, other):
+    wifi, cable = link(), link(address="10.9.8.9", router_id=other, interface="en7")
+    assert reg.check_new_network(NET, [cable, wifi]).link.router_id == ROUTER
+
+
 def test_part_of_a_large_network(reg):
     assert reg.check_new_network("10.9.8.0/24", [link("10.9.0.0/16")]).link.network.prefixlen == 16
 

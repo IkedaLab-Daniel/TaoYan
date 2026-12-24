@@ -9,19 +9,18 @@ from ipaddress import IPv4Address, IPv4Network
 from taoyan.scope.budget import Budget
 from taoyan.scope.gate import Gate
 from taoyan.scope.models import Decision, Denied, IPAddress
-from taoyan.scope.network import Link, Surroundings, links_to
-from taoyan.scope.site import LOCALHOST
+from taoyan.scope.network import Link, Surroundings
+from taoyan.scope.site import LOCALHOST, PRINTERS
 from taoyan.tools.exchange import Connector
 from taoyan.tools.http import front
 from taoyan.tools.ports import NAMES, Connections, Looked
 from taoyan.tools.results import DeviceData, FoundFact, NetworkData, PortFact, Role, ToolOutcome, clean
-from taoyan.tools.services import PRINTERS, USUAL, recognise
+from taoyan.tools.services import USUAL, recognise
 from taoyan.tools.site_client import Fetched
 
 AT_ONCE_NETWORK, AT_ONCE_DEVICE = 100, 200
 _KNOCK = 80                 # the port that is tried to find a device. Any answer will do, also a refusal
 _AT_ONCE_WEB = 10
-_ONLY_PRINTERS = PRINTERS - {631}       # every Mac and Linux can have 631
 _EVERY = range(1, 65536)
 
 type Progress = Callable[[int, int], None]
@@ -35,7 +34,7 @@ class Scanner:
 
     def find(self, run_id: str, network: str, budget: Budget) -> ToolOutcome:
         """The devices in a registered network."""
-        links = links_to(network, self._surroundings.links())
+        links = self._gate.links(network)
         own = {x.address for x in links}
         tried, refused = 0, None
 
@@ -64,11 +63,11 @@ class Scanner:
         """The devices that told the system their hardware address. Some routers do that for every address, so of
         those with the address of a router only the router itself counts."""
         table = self._surroundings.hardware()
-        routers = {x.router for x in links if x.router}
-        of_routers = {table.get(ip) for ip in routers}
-        own = {x.address for x in links}
-        return {ip for ip in IPv4Network(network).hosts() if ip in table and ip not in own
-                and (ip in routers or table[ip] not in of_routers)}
+        routers = {(x.interface, x.router) for x in links if x.router}
+        of_routers = {table.get(router) for router in routers}
+        interfaces, there = {x.interface for x in links}, set(IPv4Network(network).hosts()) - {x.address for x in links}
+        return {at[1] for at, known in table.items() if at[0] in interfaces and at[1] in there
+                and (at in routers or known not in of_routers)}
 
     def look(self, run_id: str, target: str, name: str, role: Role | None, budget: Budget,
              on_progress: Progress = lambda done, total: None) -> ToolOutcome:
@@ -103,7 +102,7 @@ class Scanner:
             if page is not None:
                 pages[port] = page
         if all(x.complete for x in looks):          # only now it is known whether the device is a printer
-            await connections.each(_may_be_asked(said), ask, _AT_ONCE_WEB)
+            await connections.each(_may_be_asked(said, role), ask, _AT_ONCE_WEB)
         own_name = None if asked is None else await asked
         return DeviceData(address=name, name=clean(own_name) if own_name else None, role=role,
                           ports=[_fact(port, words, pages.get(port)) for port, words in said.items()],
@@ -124,10 +123,11 @@ def _outcome(data: NetworkData | DeviceData, end: Decision | Denied | None) -> T
     return ToolOutcome("ok", "", data) if end is None else ToolOutcome("refused", end.detail, data, reason=end.reason)
 
 
-def _may_be_asked(said: dict[int, bytes]) -> list[int]:
+def _may_be_asked(said: dict[int, bytes], role: Role | None) -> list[int]:
     """The open ports that get a web request: those that say nothing by themselves. Nothing goes to a printer port,
-    and to a printer only where web pages are usual: it may print whatever arrives on any other port."""
-    printer = not _ONLY_PRINTERS.isdisjoint(said)
+    and to a printer only where web pages are usual: it may print whatever arrives on any other port. Every Mac can
+    have such a port open for itself, so this computer does not count as one."""
+    printer = role != "this computer" and not PRINTERS.isdisjoint(said)
     return [port for port, words in said.items() if (not words or words.startswith(b"HTTP/"))
             and port not in PRINTERS and (not printer or USUAL.get(port) == "web")]
 

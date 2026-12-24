@@ -5,10 +5,11 @@ from __future__ import annotations
 import asyncio
 import errno
 import socket
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Coroutine, Iterable
 from dataclasses import dataclass, field
 from enum import Enum, auto
 from ipaddress import IPv4Address
+from typing import Any
 
 import dns.exception
 import dns.message
@@ -156,8 +157,7 @@ class Connections:
             to = self._connector(address, port)
             with socket.socket(_family(to[0]), socket.SOCK_STREAM) as s:
                 s.setblocking(False)
-                async with asyncio.timeout(wait):
-                    await loop.sock_connect(s, to)
+                await _in_time(loop.sock_connect(s, to), wait)
                 if _is_itself(s):
                     return _Port.refused, b""
                 return _Port.open, await _first_words(loop, s) if words else b""
@@ -169,10 +169,27 @@ class Connections:
             return (_Port.unreachable if e.errno in _NOT_REACHED else _Port.unknown), b""
 
 
+async def _in_time[T](work: Coroutine[Any, Any, T], seconds: float) -> T:
+    """The result of `work`, or TimeoutError. Between two answers the scan writes to the audit log, on a busy computer
+    for seconds. `asyncio.timeout` would then drop an answer that is already here; this looks for it first."""
+    task = asyncio.create_task(work, eager_start=True)      # at once: the time runs from now on
+    try:
+        if not task.done():
+            await asyncio.wait({task}, timeout=seconds)
+        if not task.done():
+            raise TimeoutError
+        return task.result()
+    finally:
+        if not task.done():
+            task.cancel()
+            await asyncio.wait({task})      # it lets go of the socket, which is closed next
+        if not task.cancelled():
+            task.exception()                # else Python complains if the scan ended before anyone looked at it
+
+
 async def _first_words(loop: asyncio.AbstractEventLoop, s: socket.socket) -> bytes:
     try:
-        async with asyncio.timeout(WAIT):
-            return await loop.sock_recv(s, MAX_WORDS)
+        return await _in_time(loop.sock_recv(s, MAX_WORDS), WAIT)
     except OSError:                     # also a TimeoutError: it says nothing by itself
         return b""
 

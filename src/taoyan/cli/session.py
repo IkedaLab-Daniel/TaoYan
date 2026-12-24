@@ -6,7 +6,7 @@ from urllib.parse import urlsplit
 import typer
 
 from taoyan.agents.taoyan.front import Chat, decide
-from taoyan.agents.taoyan.targets import asks_for_scan, scan_target, typed_target, why_not
+from taoyan.agents.taoyan.targets import asks_for_scan, scan_target, typed_target, why_no_scan, why_not
 from taoyan.cli.common import fail, opened, recent_runs, refusal
 from taoyan.cli.devices import device_lines
 from taoyan.cli.recon import PLANNER, Performed, perform
@@ -70,7 +70,7 @@ class Session:
 
     def _recon(self, site: Site, message: str) -> None:
         with opened(create=site.local) as core:
-            if core.registry.find(site.name) is None and not core.covered(site.name):
+            if not core.registry.entries(site.name):    # with one that does not count here and now, the gate says why
                 if not site.local:
                     self._say(f"{site.name} is not registered. If it is yours, register it in another terminal: "
                               f"taoyan target add {site.name}")
@@ -88,6 +88,10 @@ class Session:
     def _scan(self, proposed: str | None, message: str) -> None:
         """Scan the owner's network, or a device that they typed. Neither the model nor a website can start it: the
         owner asked for it in this message, or says yes to it now."""
+        if reason := why_no_scan(proposed, self._chat.typed()):
+            self._say(f"I cannot scan that: {reason}. Give me the address of one device, such as 192.168.254.20, or ask "
+                      "for your whole network.")
+            raise typer.Exit
         target = scan_target(proposed, self._chat.typed())
         if target is None:
             self._say("I only scan a device whose address you typed yourself, such as 192.168.254.20.")
@@ -96,12 +100,15 @@ class Session:
         with opened(create=True) as core:
             try:
                 name = target or core.here()
-                if not core.covered(name) and (as_network(name) or is_local(name)):
-                    (register_network if as_network(name) else register_local)(core, name)
+                if as_network(name) and not core.covered(name):
+                    register_network(core, name)
+                    asked = True
+                elif is_local(name) and not core.registry.entries(name):    # as for a recon
+                    register_local(core, name)
                     asked = True
                 if not asked and not is_yes(f"Scan {name} now?"):
                     fail("Nothing was scanned.")
-                done = perform_scan(core, name, PLANNER)
+                done, pressed = perform_scan(core, name, PLANNER)
             except Denied as e:
                 fail(refusal(e))
         lines = ["", *device_lines([r.data for r in done.run.results])]
@@ -109,6 +116,8 @@ class Session:
             lines += ["", f"Note: {done.note}"]
         typer.echo("\n".join([*lines, "", f"Saved. To see it again: taoyan show {done.run.id[:8]}"]))
         self._chat.about, self._chat.results = name, done.run.results
+        if pressed:
+            raise KeyboardInterrupt
         self._note(f"The scan of {name} is done.")
 
     def _open(self, row: RunRow) -> None:

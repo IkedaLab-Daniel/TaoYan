@@ -75,15 +75,16 @@ your computer.
 
 "Usually" means that the port is known for it, but the service did not say so. `taoyan scan` tries about 150 usual
 ports of each device. `taoyan scan 192.168.254.20` tries all 65,535 of one device, which takes seconds or, if its
-firewall keeps silent, up to 6 minutes. A machine that you registered by itself, such as `localhost` or a VM, can be
-scanned the same way.
+firewall keeps silent, up to 6 minutes. Ctrl-C ends a scan and shows what was found until then. A machine that you
+registered by itself, such as `localhost` or a VM, can be scanned the same way.
 
 - **Every device in the network has to be yours**, also phones and TVs. Do not register a network that other people
   use.
 - The entry ends after 7 days and only counts at the same router, because many places use the same numbers. Without a
   router it ends the same day.
 - TaoYan makes ordinary connections, asks each device for its name, reads what a service says first, and asks a silent
-  one for a web page. It sends nothing to printer ports, signs in nowhere and tries no passwords.
+  one for a web page. It signs in nowhere and tries no passwords. Neither a scan nor a recon sends anything to a
+  printer port, because a printer may print it.
 - It works on macOS only. A machine that you registered by itself can be scanned elsewhere too.
 
 If a device is missing:

@@ -428,6 +428,40 @@ def test_ctrl_c_during_a_scan(talk, lan):
     assert "Stopped" in r.output and "TaoYan: Hello!" in r.output and "interrupted" in CliRunner().invoke(app, ["runs"]).output
 
 
+def test_a_real_ctrl_c_shows_what_was_found(talk, lan, ctrl_c):
+    register_network(talk)
+
+    def press(address, port):
+        if port == 9999:
+            ctrl_c()
+    lan.before = press
+    model = Talker(sweep("10.9.8.20"), reply())
+    r = talk(model, "scan 10.9.8.20", "Hello")
+    assert "  22 SSH OpenSSH_10.2\n" in r.output and "Stopped" in r.output and "TaoYan: Hello!" in r.output, r.output
+    assert "Choose reply" not in model.users(Move)[1]        # no answer about the scan was asked for
+
+
+@pytest.mark.parametrize("move, message", [(sweep("10.9.8.20"), "scan 10.9.8.20"), (look("10.9.8.20:8000"), "look at 10.9.8.20:8000")])
+@pytest.mark.parametrize("case, why", [("elsewhere", "another network with the same numbers"), ("ended", f"taoyan target add {NET}")])
+def test_a_network_entry_is_not_replaced_by_one_for_its_device(talk, lan, move, message, case, why):
+    """That one would have no end, and would count in every network with these numbers."""
+    register_network(talk)
+    if case == "elsewhere":
+        lan.network.here = [link(router_id=OTHER_ROUTER)]
+    else:
+        talk.clock.elapsed += 8 * 86400
+    r = talk(Talker(move, reply()), message, "Hello")
+    assert why in r.output and "[y/N]" not in r.output and "TaoYan: Hello!" in r.output, r.output
+    assert lan.contacts == [] and talk.events().count("target_added") == 1
+
+
+@pytest.mark.parametrize("named", ["8.8.8.8", "192.168.0.0/16", "10.9.8.300", "Marks-MacBook.local"])
+def test_a_typed_target_that_cannot_be_scanned(talk, lan, named):
+    register_network(talk)
+    r = talk(Talker(sweep(named), reply()), f"scan {named}", "Hello")
+    assert "TaoYan: I cannot scan that: " in r.output and "TaoYan: Hello!" in r.output and lan.contacts == []
+
+
 def test_recon_of_a_device_in_the_network_needs_no_other_question(talk, lan):
     register_network(talk)
     lan.devices["10.9.8.20"].ports[8000] = talk.site.port

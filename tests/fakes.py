@@ -63,12 +63,13 @@ def link(network=NET, address="10.9.8.4", router="10.9.8.1", router_id=ROUTER, i
 
 class FakeNetwork:
     """What the system says about this computer's networks. `via` maps an address to the one of this computer that
-    a connection to it would use, if that is not the one in the same network."""
+    a connection to it would use, if that is not the one in the same network. `table` has the hardware address for an
+    address on en0, or for an interface and an address."""
 
     def __init__(self, *links, table=()):
         self.here, self.table, self.via, self.error, self.asked = list(links), dict(table), {}, None, []
 
-    def links(self, ask=True):
+    def links(self, ask=None):
         self.asked.append(ask)
         if self.error is not None:
             raise self.error
@@ -78,4 +79,5 @@ class FakeNetwork:
         return self.via.get(str(ip)) or next((x.address for x in self.here if ip in x.network), None)
 
     def hardware(self):
-        return {ip_address(ip): known for ip, known in self.table.items()}
+        at = {key if isinstance(key, tuple) else ("en0", key): known for key, known in self.table.items()}
+        return {(interface, ip_address(ip)): known for (interface, ip), known in at.items()}

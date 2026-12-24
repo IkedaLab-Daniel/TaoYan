@@ -1,5 +1,6 @@
 """The connections of a scan, with real ones to this computer and none to another."""
 import asyncio
+import gc
 import socket
 import time
 from ipaddress import ip_address
@@ -134,6 +135,39 @@ def test_which_addresses_answer(service):
             case _: raise TimeoutError
     got, _ = go(lambda c: c.answering((ip_address(f"10.9.8.{i}") for i in range(1, 5)), 80, 100), connector=connector)
     assert {str(ip) for ip in got} == {"10.9.8.1", "10.9.8.2"}
+
+
+def test_an_answer_that_came_while_the_scan_was_busy_counts(service):
+    """Each address is recorded in the audit log first. On a busy computer, 100 of these take longer than an answer
+    may take."""
+    mute, shut = service(b"SSH-2.0-x\r\n"), closed_port()
+
+    def recorded():
+        for i in range(1, 101):
+            time.sleep(0.025)
+            yield ip_address(f"10.9.8.{i}")
+    got, _ = go(lambda c: c.answering(recorded(), 80, 100), connector=lambda address, port: (
+        "127.0.0.1", mute.port if int(address) % 2 else shut))
+    assert len(got) == 100
+
+
+@pytest.mark.parametrize("words", [b"SSH-2.0-x\r\n", b""])
+def test_first_words_that_came_while_the_scan_was_busy_count(service, words):
+    here = service(words)
+    got, _ = go(lambda c: c.open_ports(HERE, [here.port, 1], 2), connector=lambda address, port: (
+        ("127.0.0.1", port) if port > 1 else time.sleep(1.2) or ("127.0.0.1", here.port)))
+    assert got.said == {here.port: words, 1: words}
+
+
+def test_nothing_is_complained_about_after_a_stop(service, caplog):
+    """Python reports a failed task that nobody waited for, for example a refusal in the moment of the stop."""
+    shut, until = closed_port(), time.monotonic() + 0.6
+    for _ in range(3):
+        got, _ = go(lambda c: c.open_ports(HERE, range(1, 65536), 200), stopped=lambda: time.monotonic() > until,
+                    connector=lambda address, port: ("127.0.0.1", shut))
+        gc.collect()
+        assert not got.complete and got.refused
+    assert caplog.records == []
 
 
 def test_a_problem_in_the_scan_itself_is_not_hidden():

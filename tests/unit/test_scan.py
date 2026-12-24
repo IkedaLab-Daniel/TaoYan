@@ -137,6 +137,23 @@ def test_nothing_is_sent_to_a_printer(core, lan, lab_server):
     assert not any(any(s.got) for s in silent.values())
 
 
+def test_a_printer_that_only_has_the_newest_of_the_printer_ports(core, lan):
+    silent = {port: Service() for port in (631, 5432, 50001)}
+    lan.add("10.9.8.40", ports=silent)
+    lan.add(ME, ports={631: None, 50001: Service(b"HTTP/1.0 200 OK\r\n\r\n")})      # any Mac can have it
+    scan(core)
+    scan(core, "10.9.8.40")
+    assert not any(x for service in silent.values() for x in service.got)
+
+
+def test_two_networks_with_the_same_numbers_at_once(core, lan):
+    """At the cable is a strange one. Its devices are not taken for the owner's."""
+    lan.network.here.append(link(address="10.9.8.9", router_id=OTHER_ROUTER, interface="en7"))
+    lan.network.table |= {("en7", GATEWAY): OTHER_ROUTER, ("en7", "10.9.8.66"): "cc:00:00:00:00:66", MAC: "cc:00:00:00:00:03"}
+    found = scan(core).run.results[0].data.devices
+    assert [d.address for d in found] == [GATEWAY, ME, MAC]
+
+
 def test_a_port_that_says_nothing_is_asked_for_a_web_page(core, lan):
     database, ssh, own = Service(), Service(b"SSH-2.0-x\r\n"), Service(b"HTTP/1.1 400 Bad Request\r\n\r\n")
     lan.add(MAC, ports={5432: database, 22: ssh, 8080: own})
@@ -246,7 +263,7 @@ def test_nothing_is_sent_to_a_router_before_a_network_is_registered(opened, lan)
     with opened(create=True) as core:
         with pytest.raises(Denied, match="this network is not registered"):
             scan(core)
-    assert lan.network.asked == [False]
+    assert lan.network.asked == [None]
 
 
 def test_a_network_without_a_router(opened, lan):

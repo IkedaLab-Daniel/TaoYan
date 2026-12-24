@@ -51,15 +51,16 @@ class NewNetwork:
 
 
 class Surroundings(Protocol):
-    def links(self, ask: bool = True) -> Sequence[Link]:
-        """The networks that this computer is in now, or NetworkError. With `ask`, a router whose hardware address
-        the system does not know gets an empty packet."""
+    def links(self, ask: str | None = None) -> Sequence[Link]:
+        """The networks that this computer is in now, or NetworkError. If the system does not know the hardware
+        address of the router of the network `ask`, that router gets an empty packet. No other does."""
 
     def source(self, ip: IPAddress) -> IPAddress | None:
         """The address of this computer that a connection to `ip` would use. Sends nothing."""
 
-    def hardware(self) -> Mapping[IPv4Address, str]:
-        """The hardware addresses of the devices that the system heard from in the last minutes."""
+    def hardware(self) -> Mapping[tuple[str, IPv4Address], str]:
+        """The hardware addresses of the devices that the system heard from in the last minutes, each by the
+        interface that it was heard at and its address."""
 
 
 def links_to(name: str, links: Sequence[Link]) -> list[Link]:

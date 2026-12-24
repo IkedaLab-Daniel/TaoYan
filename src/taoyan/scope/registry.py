@@ -73,7 +73,10 @@ class Registry:
         if not there:
             others = ", ".join(dict.fromkeys(x.name for x in links))
             raise RegistryError(NOT_HERE + (f". This computer is in {others}" if others else ""))
-        link = there[0]
+        known = {x.router_id for x in there if x.router_id is not None}
+        if len(known) > 1:
+            raise RegistryError("this computer is in two networks with these numbers; leave one of them first")
+        link = next((x for x in there if x.router_id in known), there[0])
         if link.router is not None and link.router_id is None:
             raise RegistryError(UNKNOWN_ROUTER)
         now = self._clock()

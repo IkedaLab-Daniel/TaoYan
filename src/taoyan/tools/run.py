@@ -151,7 +151,7 @@ class Core:
     def new_network(self, raw: str) -> NewNetwork:
         """The entry that `add_network` would make for a network that this computer is in."""
         try:
-            return self.registry.check_new_network(raw, self._surroundings.links())
+            return self.registry.check_new_network(raw, self._surroundings.links(as_network(raw)))
         except NetworkError as e:
             raise RegistryError(str(e)) from None
 
@@ -290,7 +290,7 @@ class Core:
         if here:
             return here[0]
         try:
-            links = self._surroundings.links(ask=False)     # its name is enough to say what can be registered
+            links = self._surroundings.links()      # asks no router: its name is enough to say what can be registered
         except NetworkError as e:
             raise Denied(Reason.wrong_network, str(e)) from None
         if not links:
