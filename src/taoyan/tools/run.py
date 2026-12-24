@@ -236,7 +236,7 @@ class Core:
         """Scan a registered network or machine from start to end, or raise Denied. None is the registered network
         that this computer is in. Each device is one result, saved as soon as it is done."""
         run_id = uuid4().hex
-        decision = self._gate.authorize_scan(run_id, self._here() if target is None else target)
+        decision = self._gate.authorize_scan(run_id, self.here() if target is None else target)
         if not decision.allowed:
             raise Denied(decision.reason, decision.detail, decision.hostname)
         name = decision.hostname
@@ -281,7 +281,7 @@ class Core:
                 return done, len(devices) - i - (done.data is not None)
         return None, 0
 
-    def _here(self) -> str:
+    def here(self) -> str:
         """The registered network that this computer is in. If none is, the one that could be registered."""
         here = list(dict.fromkeys(t.hostname for t in self.registry.all() if as_network(t.hostname) and self.counts(t)))
         if len(here) > 1:

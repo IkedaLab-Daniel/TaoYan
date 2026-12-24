@@ -10,11 +10,15 @@ from taoyan.tools.results import (
     BrowserFact,
     CheckResult,
     CookieFact,
+    DeviceData,
     DnsData,
     FieldFact,
     FormFact,
+    FoundFact,
+    NetworkData,
     OsintData,
     PageFact,
+    PortFact,
     SubdomainData,
     UrlData,
     clean,
@@ -130,3 +134,26 @@ def test_facts_can_have_more_room():
     assert "h9." in few and "h10." not in few and "/p9" in few and "/p10" not in few
     assert "h49." in more and "h50." not in more and "/p49" in more
     assert "links to" not in none
+
+
+def device(address, name=None, role=None, ports=(), refused=5):
+    return DeviceData(address=address, name=name and clean(name), role=role, more=0, tried=152, refused=refused, reachable=True,
+                      ports=[PortFact(port=p, service=None, usual="web", said=clean("hello")) for p in ports])
+
+
+def test_the_devices_of_a_scan_are_facts():
+    found = NetworkData(network="10.9.8.0/24", tried=253, has_router=True, devices=[
+        FoundFact(address="10.9.8.1", role="router"), FoundFact(address="10.9.8.20", role=None)])
+    text = facts(make_run(found, device("10.9.8.1", role="router"), device("10.9.8.20", "a<b>.local", ports=[80, 8000]),
+                          device("10.9.8.21", refused=0)).results, 3000)
+    assert "2 devices in 10.9.8.0/24: 10.9.8.1 (router), 10.9.8.20" in text
+    assert "10.9.8.1 router: no open port, 152 ports were tried" in text
+    assert '10.9.8.20 a(b).local: 80 web (usually), says "hello"; 8000 web (usually), says "hello"; 152 ports were tried' in text
+    assert "10.9.8.21: no open port, 152 ports were tried; No port answered. A firewall may keep silent" in text
+
+
+def test_short_results_leave_their_room_to_long_ones():
+    results = make_run(*[device(f"10.9.8.{i}") for i in range(1, 60)], device("10.9.8.200", "server.local", ports=range(8000, 8020))).results
+    text = facts(results, 6000)
+    assert len(text) <= 6000 and "8019 web" in text and all(f"[{n}]" in text for n in range(1, 61))
+    assert text.index("[1]") < text.index("[2]") < text.index("[60]")

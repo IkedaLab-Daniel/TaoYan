@@ -1,5 +1,5 @@
-"""Which targets the owner typed in the chat. The front model can only choose among these, so neither a
-website nor a mistake of the model decides where TaoYan goes."""
+"""Which targets the owner typed in the chat, and whether they asked for a scan. The front model can only choose among
+these, so neither a website nor a mistake of the model decides where TaoYan goes."""
 from __future__ import annotations
 
 import re
@@ -10,6 +10,7 @@ from taoyan.scope.hostname import HostnameError
 from taoyan.scope.site import Site, as_network, parse_site, site_of
 
 _BETWEEN_WORDS = re.compile(r"[\s,;()<>|\"'`“”‘’]+")
+_SCAN = re.compile(r"\b(scan\w*|nmap|networks?|wi-?fi|wlan|lan|devices?|ports)\b", re.IGNORECASE)
 _PORT = re.compile(r"\bport\s*[:#]?\s*([0-9]{1,5})\b", re.IGNORECASE)
 
 
@@ -78,6 +79,30 @@ def typed_target(proposed: str | None, messages: Sequence[str]) -> Site | None:
             if site.port == wanted.port:
                 return site
     return None
+
+
+def asks_for_scan(message: str) -> bool:
+    """Whether the message has a word that only a wish for a scan explains. Without one, the owner is asked first."""
+    return _SCAN.search(message) is not None
+
+
+def scan_target(proposed: str | None, messages: Sequence[str]) -> str | None:
+    """What the model wants to scan: a device or network that the owner typed, or "" for the network that this computer
+    is in. None if it names a device that the owner did not type."""
+    network = _network(proposed or "")
+    if network is not None:
+        return network if any(_network(w) == network for m in messages for w in _BETWEEN_WORDS.split(m)) else ""
+    if _site(proposed or "") is None:       # such as "my network", or the name that a device gave itself
+        return ""
+    site = typed_target(proposed, messages)
+    return None if site is None else site.name
+
+
+def _network(word: str) -> str | None:
+    try:
+        return as_network(_bare(word))
+    except HostnameError:
+        return None
 
 
 def why_not(proposed: str | None, messages: Sequence[str]) -> str | None:

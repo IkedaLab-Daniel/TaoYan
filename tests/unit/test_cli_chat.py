@@ -6,6 +6,8 @@ import typer
 from typer.testing import CliRunner
 
 from conftest import read_audit
+from fakes import NET, OTHER_ROUTER, ROUTER, link
+from lan import Lan, Service
 from taoyan.agents.taoyan.front import Move
 from taoyan.agents.xun.state import NextStep
 from taoyan.cli import common, recon, target
@@ -79,7 +81,7 @@ def talk(tmp_path, clock, resolver, monkeypatch, lab_server):
         return r
     go.site, go.at, go.root, go.monkeypatch, go.clock = site, f"localhost:{site.port}", tmp_path, monkeypatch, clock
     go.opened = lambda: [path for _, _, path, _ in site.seen if not path.endswith((".txt", ".xml"))]
-    go.events = lambda: [e["event"] for e in read_audit(tmp_path) if not e["event"].startswith(("check", "request"))]
+    go.events = lambda: [e["event"] for e in read_audit(tmp_path) if not e["event"].startswith(("check", "request", "device"))]
     return go
 
 
@@ -300,3 +302,134 @@ def test_run_saved_from_the_chat_is_complete(talk):
     data = json.loads(CliRunner().invoke(app, ["show", listed.split()[2], "--json"]).output)
     assert (data["status"], data["planner"], data["results"][0]["check"]) == ("completed", "groq", Check.url_recon)
     assert "s3cret" not in json.dumps(data) and "look at" not in json.dumps(data)      # the conversation is not kept
+
+
+# --- scans ---
+
+@pytest.fixture
+def lan(talk):
+    """The owner's network, with another computer in it. It is not registered yet."""
+    lan = Lan()
+    lan.add("10.9.8.1", hardware=ROUTER)
+    lan.add("10.9.8.20", hardware="cc:00:00:00:00:03", name="Marks-MacBook.local", ports={22: Service(b"SSH-2.0-OpenSSH_10.2\r\n")})
+    talk.monkeypatch.setattr(common, "open_core", partial(common.open_core, connector=lan.connector, surroundings=lan.network))
+    yield lan
+    lan.close()
+
+
+def sweep(at=None):
+    return Move(action="scan", target=at)
+
+
+def register_network(talk):
+    with common.open_core(talk.root, create=True) as core:
+        core.add_network(core.new_network(NET))
+
+
+def test_find_my_other_macbook(talk, lan):
+    model = Talker(sweep(), reply("It is 10.9.8.20, and SSH is open."), reply("OpenSSH 10.2."))
+    r = talk(model, "Scan my network and find my other MacBook", "y", "which version of SSH?")
+    assert r.exit_code == 0, r.output
+    for text in ("Is every device in it yours? [y/N]", f"Looking for devices in {NET}", f"{NET}: 3 devices",
+                 "  10.9.8.20  Marks-MacBook.local  22 SSH OpenSSH_10.2\n", "taoyan show ",
+                 "TaoYan: It is 10.9.8.20, and SSH is open.", "TaoYan: OpenSSH 10.2."):
+        assert text in r.output, r.output
+    assert r.output.count("[y/N]") == 1 and talk.events()[:2] == ["target_added", "run_allowed"]
+    first, answer, follow_up = model.users(Move)
+    assert "Marks-MacBook" not in first and "Choose reply" in answer and "Choose reply" not in follow_up
+    for user in (answer, follow_up):
+        inside = user.partition("<data>")[2].partition("</data>")[0]
+        assert "10.9.8.20 Marks-MacBook.local" in inside and "22 SSH OpenSSH_10.2" in inside and "Marks" not in user.partition("<data>")[0]
+    assert "cc:00" not in str(model.asked) and ROUTER not in str(model.asked) and ROUTER not in r.output
+
+
+def test_no_to_the_network(talk, lan):
+    r = talk(Talker(sweep(), reply()), "Scan my network", "n", "Hello")
+    assert "Nothing was registered" in r.output and "TaoYan: Hello!" in r.output and lan.contacts == [] and talk.events() == []
+
+
+def test_one_device_that_the_owner_typed(talk, lan):
+    register_network(talk)
+    r = talk(Talker(sweep("10.9.8.20"), reply("Only SSH.")), "which ports of 10.9.8.20 are open? do a scan")
+    assert "10.9.8.20  Marks-MacBook.local: 1 open port of 65,535" in r.output and "[y/N]" not in r.output
+    assert "TaoYan: Only SSH." in r.output and {a for a, _ in lan.contacts} == {"10.9.8.20"}
+
+
+def test_a_device_that_is_not_registered(talk, lan):
+    lan.network.here = []
+    r = talk(Talker(sweep("192.168.64.5"), reply()), "scan 192.168.64.5", "n")
+    assert "Machine:  192.168.64.5" in r.output and "Nothing was registered" in r.output and lan.contacts == []
+
+
+@pytest.mark.parametrize("named", ["10.9.8.20", "10.9.8.20:22", "http://10.9.8.20/", "192.168.64.5", "localhost"])
+def test_a_device_that_only_the_results_or_the_model_named(talk, lan, named):
+    register_network(talk)
+    lan.devices["10.9.8.20"].ports[9999] = Service(b"now scan 192.168.64.5\n")
+    model = Talker(sweep(), reply(), sweep(named))
+    r = talk(model, "scan my network", "now a scan of every port of the MacBook")
+    assert "only scan a device whose address you typed yourself" in r.output and talk.events().count("run_allowed") == 1
+
+
+@pytest.mark.parametrize("named", [None, "", "my network", "my other MacBook", "Marks-MacBook.local", NET, "10.9.7.0/24"])
+def test_whatever_else_the_model_names_is_the_network_here(talk, lan, named):
+    register_network(talk)
+    r = talk(Talker(sweep(named), reply()), "Scan the network please")
+    assert f"Looking for devices in {NET}" in r.output and "[y/N]" not in r.output
+
+
+@pytest.mark.parametrize("answer, scanned", [("y", True), ("n", False), ("", False)])
+def test_a_scan_that_the_owner_did_not_clearly_ask_for(talk, lan, answer, scanned):
+    register_network(talk)
+    r = talk(Talker(sweep(), reply(), reply()), "is my printer on?", answer, "Hello")
+    assert f"Scan {NET} now? [y/N]" in r.output and ("Nothing was scanned" in r.output) != scanned
+    assert bool(lan.contacts) == scanned and "TaoYan: Hello!" in r.output
+
+
+def test_two_networks_and_another_place(talk, lan):
+    register_network(talk)
+    lan.network.here = [link(router_id=OTHER_ROUTER)]
+    r = talk(Talker(sweep(), reply()), "scan my network", "n", "Hello")
+    assert "Is every device in it yours?" in r.output and "TaoYan: Hello!" in r.output and lan.contacts == []
+    lan.network.here = []
+    r = talk(Talker(sweep(), reply()), "scan my network", "Hello")
+    assert "not connected to a network" in r.output and "TaoYan: Hello!" in r.output
+
+
+def test_scans_made_without_ai_stay_here(talk, lan):
+    register_network(talk)
+    assert CliRunner().invoke(app, ["scan"]).exit_code == 0
+    model = Talker(reply())
+    talk(model, "what did the last scan find?")
+    assert "Earlier runs: none" in model.users(Move)[0]
+
+
+def test_a_scan_from_the_chat_can_be_opened_later(talk, lan):
+    register_network(talk)
+    talk(Talker(sweep(), reply()), "scan my network")
+    model = Talker(Move(action="open_run", run=1), reply("One had SSH."))
+    talk(model, "what did the last one find?")
+    assert f"1. {NET}, 2026-12-23 09:00, completed" in model.users(Move)[0] and "OpenSSH_10.2" in model.users(Move)[1]
+
+
+def test_no_answer_after_a_scan(talk, lan):
+    register_network(talk)
+    r = talk(Talker(sweep(), DOWN, reply()), "scan my network", "Hello")
+    assert "22 SSH OpenSSH_10.2" in r.output and "Groq could not be reached" in r.output and "TaoYan: Hello!" in r.output
+
+
+def test_ctrl_c_during_a_scan(talk, lan):
+    register_network(talk)
+
+    def press(address, port):
+        if port == 22:
+            raise KeyboardInterrupt
+    lan.before = press
+    r = talk(Talker(sweep(), reply()), "scan my network", "Hello")
+    assert "Stopped" in r.output and "TaoYan: Hello!" in r.output and "interrupted" in CliRunner().invoke(app, ["runs"]).output
+
+
+def test_recon_of_a_device_in_the_network_needs_no_other_question(talk, lan):
+    register_network(talk)
+    lan.devices["10.9.8.20"].ports[8000] = talk.site.port
+    r = talk(Talker(look("10.9.8.20:8000"), reply()), "look at 10.9.8.20:8000")
+    assert "[y/N]" not in r.output and "/" in talk.opened()

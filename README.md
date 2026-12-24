@@ -1,9 +1,9 @@
 # TaoYan
 
 A personal, authorization-aware security-testing project. The first part is Xún, a recon agent that maps
-websites and lab machines you have registered as your own and never contacts anything else.
+websites, lab machines and networks you have registered as your own and never contacts anything else.
 
-Use it only on sites and machines you own.
+Use it only on sites, machines and networks you own.
 
 ## Setup
 
@@ -43,14 +43,55 @@ Talk to it in your own words, for example:
 
 - It maps the target you name, lists the forms it found, and answers questions about the results or earlier runs.
 - It only looks at a target that you typed yourself, with its port, in one message.
-- If a local machine is not registered yet, it asks you first. A public site has to be registered with
-  `taoyan target add`.
-- It cannot test for vulnerabilities, scan ports or detect versions yet.
-- Runs made with `--no-ai` stay on your computer: the chat does not list or open them.
+- "Scan my network and find my other MacBook" [scans your network](#scan-your-network). For every port of one
+  device, type its address.
+- If a local machine or your network is not registered yet, it asks you first. A public site has to be registered
+  with `taoyan target add`.
+- It cannot test for vulnerabilities yet.
+- Runs made with `--no-ai` or `taoyan scan` stay on your computer: the chat does not list or open them.
 - The conversation is not saved. Runs and the audit log are. Ctrl-C stops a recon, and `/quit` ends the chat.
 
-It needs a Groq key. Each message takes one request, a question about an earlier run takes two, and a recon takes
-up to eight more, so a free plan's limit per day allows only a few recons.
+It needs internet and a Groq key. Each message takes one request, a scan or a question about an earlier run takes
+two, and a recon takes up to eight more, so a free plan's limit per day allows only a few recons.
+
+## Scan your network
+
+Register the network that your computer is in, once a week, and scan it:
+
+```sh
+taoyan target add 192.168.254.0/24
+taoyan scan
+```
+
+If you do not know its numbers, `taoyan scan` tells you. It needs no internet and no key, and its results stay on
+your computer.
+
+```text
+192.168.254.0/24: 3 devices
+  192.168.254.20   Marks-MacBook.local  22 SSH OpenSSH_10.2, 5900 screen sharing
+  192.168.254.174  this computer        5000 AirPlay AirTunes/1005.13.5
+  192.168.254.254  router               53 DNS (usually), 80 web "Home Gateway"
+```
+
+"Usually" means that the port is known for it, but the service did not say so. `taoyan scan` tries about 150 usual
+ports of each device. `taoyan scan 192.168.254.20` tries all 65,535 of one device, which takes seconds or, if its
+firewall keeps silent, up to 6 minutes. A machine that you registered by itself, such as `localhost` or a VM, can be
+scanned the same way.
+
+- **Every device in the network has to be yours**, also phones and TVs. Do not register a network that other people
+  use.
+- The entry ends after 7 days and only counts at the same router, because many places use the same numbers. Without a
+  router it ends the same day.
+- TaoYan makes ordinary connections, asks each device for its name, reads what a service says first, and asks a silent
+  one for a web page. It sends nothing to printer ports, signs in nowhere and tries no passwords.
+- It works on macOS only. A machine that you registered by itself can be scanned elsewhere too.
+
+If a device is missing:
+
+- **macOS may keep local devices from TaoYan**, for example when it was started from an editor. Use the Terminal app,
+  or allow it in System Settings, Privacy & Security, Local Network.
+- **The Wi-Fi may keep its devices apart.** Look for "client isolation" in the settings of the router.
+- **The device may be asleep.** Wake it up and scan again.
 
 ## Without Groq: the Claude CLI
 
@@ -66,8 +107,10 @@ Then ask Claude as you would ask in the chat. It needs no Groq key.
 
 - Claude can list your targets, start a recon, open pages that the site links to, and show runs. It cannot register
   or remove a target. Do that in a terminal; it works while Claude is open.
+- It can also scan your registered network or a device in it.
 - TaoYan cannot see what you typed, so Claude names the target. With the printed rules it asks you before every
-  recon. TaoYan starts at most 10 of them in an hour.
+  recon and scan. TaoYan starts at most 10 of them in an hour. If you added TaoYan to Claude before it could scan, run
+  `taoyan mcp` again and replace the rules.
 - What Claude writes is not saved. `taoyan show` shows what the run found.
 
 Claude can also run commands and change files on your computer, and TaoYan does not check those. Text on a website
@@ -98,6 +141,8 @@ taoyan recon localhost:8000
 | `taoyan chat` | Talk to TaoYan |
 | `taoyan recon my-site.example.com` | Recon, planned by Groq |
 | `taoyan recon my-site.example.com --no-ai` | The same checks in a fixed order and up to five linked pages, without a model |
+| `taoyan scan` | The devices in your network, and what runs on them |
+| `taoyan scan 192.168.254.20` | Every open port of one device |
 | `taoyan mcp` | How to use TaoYan from the Claude CLI |
 | `taoyan check my-site.example.com` | Says whether TaoYan may contact it, without contacting it |
 | `taoyan target list` | Every entry, including expired and removed ones |
@@ -114,7 +159,7 @@ rm var/STOP
 ```
 
 If there is no key, or Groq fails or its quota is used up, `recon` goes on in the fixed order and says so.
-The limits per run are 12 checks, 20 requests and 5 minutes spent in checks.
+The limits per run are 12 checks, 20 requests and 5 minutes spent in checks. A scan has 10 minutes.
 When a run reaches one of its limits, it still finishes with what it has, and a note names the limit.
 
 ## What it does and does not do
@@ -125,7 +170,7 @@ hostnames it finds, and redirects to them, are listed but never contacted.
 
 It shows what an app answers to any visitor: status, titles, headers, cookies, redirects and forms of the
 home page and of some pages that the site links to. The other links are listed. It does not guess pages that
-nothing links to, send forms, click, scan for open ports, detect versions or test for vulnerabilities.
+nothing links to, send forms, click or test for vulnerabilities. Only a scan looks for devices and open ports.
 
 With the browser part, a page that has scripts is also opened in a browser. That browser has no network access:
 TaoYan fetches up to 40 scripts and data files per run for it, each one checked and recorded like every request,
@@ -139,8 +184,10 @@ own. The DNS, RDAP and crt.sh lookups are skipped there.
 Others see some of this:
 
 - **DNS, RDAP (rdap.org and the domain's registry) and crt.sh** see the name being looked up.
-- **Groq** gets what you type in the chat and shortened results, also of local machines, but never the values of
-  cookies or form fields. Use `--no-ai` to keep results on your computer.
+- **Groq** gets what you type in the chat and shortened results, also of local machines and of scans from the chat:
+  names, addresses, open ports and what the services say. It never gets the values of cookies or form fields, or
+  hardware addresses. Use `--no-ai` or `taoyan scan` to keep results on your computer.
+- **The devices that you scan** can log the connections.
 - **The company behind the AI app**, for Claude that is Anthropic, gets the same when you use the MCP server.
 
 Pages that your `robots.txt` disallows for every visitor, or for `TaoYan` by name, are not opened. If
@@ -156,6 +203,8 @@ in another file and stay as they are. If nothing crashed, first find out what ch
 
 - The scope check covers TaoYan's own tools. A program or AI assistant that can run commands or edit files as
   you can go around it. Do not let one run `taoyan target` or change `var/`.
+- A device that left a few minutes ago can still be in the list, because the system remembers it for a while.
+- Whoever copies the hardware address of your router can make another network look like yours.
 - The audit log shows edits, but not whether its newest records were removed.
 - crt.sh is often slow or down. The check is then marked unavailable.
 - A public server is registered by its hostname, never by its IP. Local machines are `localhost` and private

@@ -61,7 +61,8 @@ def chat():
     return Chat([("owner", "Hello")])
 
 
-@pytest.mark.parametrize("move", [REPLY, Move(action="recon", target="localhost:8000"), Move(action="open_run", run=2)])
+@pytest.mark.parametrize("move", [REPLY, Move(action="scan"), Move(action="scan", target="10.9.8.20"),
+                                  Move(action="recon", target="localhost:8000"), Move(action="open_run", run=2)])
 def test_a_usable_answer_is_returned(move):
     model = Script(move)
     assert decide(model, chat(), RUNS) == move and len(model.asked) == 1

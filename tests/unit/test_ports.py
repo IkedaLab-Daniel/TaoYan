@@ -112,8 +112,8 @@ def test_no_more_than_so_many_at_once(service):
 
 
 def test_a_device_that_accepts_every_port(service):
-    mute = service()
-    got, took = look(*range(1, 1001), connector=lambda address, port: ("127.0.0.1", mute.port))
+    mute = [service() for _ in range(10)]   # macOS resets connections when more than 128 wait at one service
+    got, took = look(*range(1, 1001), connector=lambda address, port: ("127.0.0.1", mute[port % 10].port))
     assert len(got.said) == MAX_KEPT == 100 and got.more == 900 and took < 4
 
 

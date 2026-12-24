@@ -1,6 +1,6 @@
 import pytest
 
-from taoyan.agents.taoyan.targets import typed_sites, typed_target, why_not
+from taoyan.agents.taoyan.targets import asks_for_scan, scan_target, typed_sites, typed_target, why_not
 
 
 @pytest.mark.parametrize("message, sites", [
@@ -56,3 +56,22 @@ def test_the_typed_spelling_is_kept():
 def test_why_a_typed_target_cannot_be_used(proposed, message, reason):
     why = why_not(proposed, ["Hello", message, "please"])
     assert why is None if reason is None else reason in why
+
+
+@pytest.mark.parametrize("message, asks", [
+    ("Scan my network and find my other MacBook", True), ("find my other MacBook on this Wi-Fi", True), ("what is on my wifi?", True),
+    ("which devices are here", True), ("which ports are open on 10.9.8.20?", True), ("SCANNING please", True), ("open ports of my mac", True),
+    ("is my printer on?", False), ("look at localhost port 8000", False), ("Hello", False), ("", False), ("yes", False),
+    ("what did you find?", False)])
+def test_asks_for_scan(message, asks):
+    assert asks_for_scan(message) is asks
+
+
+@pytest.mark.parametrize("proposed, messages, target", [
+    ("10.9.8.20", ["scan 10.9.8.20"], "10.9.8.20"), ("10.9.8.20:8000", ["scan 10.9.8.20"], None), ("10.9.8.20", ["see 10.9.8.20:8000"], "10.9.8.20"),
+    ("127.0.0.1", ["scan localhost"], "localhost"), ("10.9.8.20", ["scan 10.9.8.21"], None), ("10.9.8.20", [], None),
+    ("a.example.com", ["scan a.example.com"], "a.example.com"), (None, ["scan 10.9.8.20"], ""), ("my network", [], ""),
+    ("10.9.8.0/24", [], ""), ("10.9.8.0/24", ["scan 10.9.8.0/24"], "10.9.8.0/24"), ("10.9.8.4/24", ["scan 10.9.8.0/24."], "10.9.8.0/24"),
+    ("Marks-MacBook.local", [], ""), ("192.168.0.0/16", ["scan 192.168.0.0/16"], "")])
+def test_what_a_scan_is_of(proposed, messages, target):
+    assert scan_target(proposed, messages) == target

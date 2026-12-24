@@ -13,11 +13,13 @@ _HELP = """Ask in your own words, for example:
   Recon test, look at localhost:8000. I hid a form there, see if you can find it.
   Does it set any cookies?
   What did the last run of a.example.com show?
-TaoYan only looks at a target that you typed yourself. /quit ends the chat."""
+  Scan my network and find my other MacBook.
+TaoYan only looks at a target that you typed yourself, or at your own network after you registered it.
+/quit ends the chat."""
 
 
 def chat() -> None:
-    """Talk with TaoYan: ask for a recon, or about what was found."""
+    """Talk with TaoYan: ask for a recon or a scan, or about what was found."""
     if not target.is_interactive():
         fail("the chat needs a terminal, with a person at it")
     model, problem = recon.load_model()

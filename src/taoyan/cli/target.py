@@ -42,7 +42,7 @@ def _points_to(core: Core, name: str) -> str:
         return str(e)
 
 
-def _is_yes(question: str) -> bool:
+def is_yes(question: str) -> bool:
     read_ahead()        # and forget it: what was typed or pasted before the question cannot be its answer
     # Not asked again: the next line of a paste could be a y.
     return typer.prompt(f"{question} [y/N]", default="n", show_default=False).strip().lower() in ("y", "yes")
@@ -60,7 +60,7 @@ def register_network(core: Core, name: str) -> None:
                    "That includes phones, TVs and whatever guests connect. Do not register a network that other people "
                    "use too.\nResults of `taoyan scan` stay here. In the chat they go to Groq, and through the MCP server "
                    "to the app that uses it.")
-        if not _is_yes("Is every device in it yours?"):
+        if not is_yes("Is every device in it yours?"):
             fail("Nothing was registered.")
         core.add_network(new)
     except RegistryError as e:
@@ -76,7 +76,7 @@ def register_local(core: Core, name: str) -> None:
                    "TaoYan may then look at every port of it, until you remove it.\n"
                    "Results of a run go to the AI that plans it: Groq, or the app that uses the MCP server. With --no-ai "
                    "they stay here. Only register a machine that is yours.")
-        if not _is_yes("Register it?"):
+        if not is_yes("Register it?"):
             fail("Nothing was registered.")
         core.add_local_target(name)
     except RegistryError as e:
