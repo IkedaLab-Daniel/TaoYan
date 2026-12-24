@@ -313,13 +313,13 @@ def test_between_two_devices(core, lan, tmp_path, clock, case, why):
 
 @pytest.mark.parametrize("case, why", CASES)
 def test_inside_one_device(core, lan, tmp_path, clock, case, why):
-    lan.add(MAC, ports={22: Service(b"SSH-2.0-x\r\n")})
+    ssh = Service(b"SSH-2.0-x\r\n")
+    lan.add(MAC, ports={22: ssh})
     began = []
 
     def before(address, port):
-        if began:
-            time.sleep(0.0002)      # a real device does not answer at once
-        if port == 9999 and not began:
+        time.sleep(0.0002)          # a real device does not answer at once
+        if ssh.got and not began:   # its greeting was read
             began.append(len(lan.contacts))
             stopped_by(case, core, lan, tmp_path, clock)
     lan.before = before
