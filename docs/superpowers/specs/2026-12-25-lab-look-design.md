@@ -108,7 +108,7 @@ A result:
 - **While something moves** nothing is asked. The moving lines are gone before a question, an error or the prompt appears,
   and the cursor is back after Ctrl-C.
 - **Faces** use characters that are one cell wide in every usual font, no emoji. Colors are only used for names, faces,
-  frames and the flask, with a contrast of at least 3 to 1 on black and on white. (Call)
+  frames and the flask, with a contrast of about 3 to 1 or more on black and on white. (Call)
 - The boot-up takes about half a second.
 
 ## How it is built

@@ -13,6 +13,8 @@ from io import StringIO
 from rich.cells import cell_len
 from rich.console import Console
 
+from taoyan.cli.lab import Lab
+
 LIMIT = 20          # seconds, only reached when a test fails
 
 
@@ -137,3 +139,34 @@ def lab_console(width=80, height=24, file=None, **env):
     """A console as at a real terminal. It would read markup and emoji codes in a `str`, so the lab may not use one."""
     return Console(file=file or StringIO(), force_terminal=True, legacy_windows=False, width=width, height=height,
                    _environ={"TERM": "xterm-256color"} | env)
+
+
+class Stage:
+    """A lab at a terminal of its own. `sleep` is what it does instead of waiting."""
+
+    def __init__(self, width=80, height=24, sleep=None, **env):
+        self.console, self.slept = lab_console(width, height, **env), []
+        self.lab = Lab(self.console, sleep or self.slept.append)
+
+    @property
+    def raw(self):
+        return self.console.file.getvalue()
+
+    @property
+    def text(self):
+        """Everything that was ever on the screen, without its colors."""
+        return re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", self.raw)
+
+    @property
+    def screen(self):
+        return Screen(self.console.width).feed(self.raw)
+
+    @property
+    def lines(self):
+        return self.screen.lines()
+
+    def until(self, text):
+        end = time.monotonic() + LIMIT
+        while text not in self.text:
+            assert time.monotonic() < end, f"{text!r} did not come: {self.raw!r}"
+            time.sleep(0.01)

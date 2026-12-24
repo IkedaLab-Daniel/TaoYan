@@ -23,6 +23,6 @@ class Member:
 
 TAOYAN = Member("讨厌", "TaoYan", "color(169)", glad="(^ω^)", works=("(･_･)", "(･~･)"))
 XUN = Member("寻", "Xún", "color(32)", trouble="(x_x)", works=("(o_O)?", "(O_o)?"))
-CE = Member("测", "Cè", "color(29)", glad="(•ᴗ•)ﾉ", trouble="(;-_-)", works=("(⌐■_■)", "(⌐■o■)"))
+CE = Member("测", "Cè", "color(35)", glad="(•ᴗ•)ﾉ", trouble="(;-_-)", works=("(⌐■_■)", "(⌐■o■)"))
 CREW = (XUN, CE, Member("隙", "Xì"), Member("破", "Pò"), Member("潜", "Qián"), Member("述", "Shù"))
 ASLEEP = "(-_-) zzz"

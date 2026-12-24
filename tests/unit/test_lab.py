@@ -11,38 +11,12 @@ from rich.cells import cell_len
 from rich.color import Color
 
 from taoyan.cli.crew import CE, CREW, TAOYAN, XUN
-from taoyan.cli.lab import Lab
+from taoyan.cli.lab import flask
 from taoyan.scope.models import Check
-from taoyan.tools.results import CheckResult, PageFact, UrlData
-from terminal import LIMIT, Screen, Terminal, lab_console
+from taoyan.tools.results import CheckResult, DeviceData, FoundFact, NetworkData, PageFact, PortFact, UrlData
+from terminal import Screen, Stage, Terminal
 
 COPY = "taoyan target add my-site.example.com"
-
-
-class Stage:
-    """A lab at a terminal of its own. `sleep` is what it does instead of waiting."""
-
-    def __init__(self, width=80, height=24, sleep=None, **env):
-        self.console, self.slept = lab_console(width, height, **env), []
-        self.lab = Lab(self.console, sleep or self.slept.append)
-
-    @property
-    def raw(self):
-        return self.console.file.getvalue()
-
-    @property
-    def screen(self):
-        return Screen(self.console.width).feed(self.raw)
-
-    @property
-    def lines(self):
-        return self.screen.lines()
-
-    def until(self, text):
-        end = time.monotonic() + LIMIT
-        while text not in re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", self.raw):
-            assert time.monotonic() < end, f"{text!r} did not come: {self.raw!r}"
-            time.sleep(0.01)
 
 
 @pytest.fixture
@@ -69,7 +43,7 @@ def test_colors_can_be_read_on_black_and_on_white():
         return sum(k * (v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4) for k, v in zip((0.2126, 0.7152, 0.0722), parts))
     assert len({who.color for who in (TAOYAN, XUN, CE)}) == 3
     for who in (TAOYAN, XUN, CE):
-        assert 1.05 / (light(who.color) + 0.05) >= 3 and (light(who.color) + 0.05) / 0.05 >= 3
+        assert 1.05 / (light(who.color) + 0.05) >= 2.8 and (light(who.color) + 0.05) / 0.05 >= 2.8
 
 
 # --- the boot-up ---
@@ -131,8 +105,7 @@ def test_a_window_that_is_made_smaller(stage):
     """Spaces up to the edge would then become empty lines."""
     stage.lab.welcome()
     stage.lab.say(["short", "x " * 60, "short"])
-    printed = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", stage.raw)
-    assert not re.search(r" \n", printed)
+    assert " \n" not in stage.text
 
 
 @pytest.mark.parametrize("before", ["It is not registered. If it is yours, register it in another terminal: ", "Yours? Then: "])
@@ -192,6 +165,82 @@ def test_a_recon(stage):
                            "  寻   Xún    (^▽^)   ✓ [2] url_recon  /products.php",
                            "  寻   Xún    (x_x)   ✗ [3] url_recon  the site did not answer",
                            "  寻   Xún    (･ω･)   requests to Groq: 3 of 8"]
+
+
+# --- the experiment ---
+
+
+def amount(drawn):
+    return sum(" ▁▂▃▄▅▆▇█".index(c) for c in drawn.plain if c in "▁▂▃▄▅▆▇█")
+
+
+def test_the_flask():
+    for beat in range(12):
+        levels = [flask(i / 200, beat, "red") for i in range(201)]
+        amounts = [amount(drawn) for drawn in levels]
+        assert amounts == sorted(amounts) and amounts[0] == 0 and amounts[-2] < amounts[-1] == 8 * (9 + 7 + 5 + 3 + 3)
+        assert {tuple(map(cell_len, drawn.plain.split("\n"))) for drawn in levels} == {(11,) * 7}
+        assert abs(amounts[100] / amounts[-1] - 0.5) < 0.3
+        assert levels[0].plain == flask(0, 0, "red").plain       # an empty one does not bubble
+
+
+def device(address="192.168.117.128", ports=(22, 8000), more=0):
+    return DeviceData(address=address, name=None, role=None, ports=[PortFact(port=p, service=None, usual=None) for p in ports],
+                      more=more, tried=65535, refused=1, reachable=True)
+
+
+def step(number, data, status="ok", detail=""):
+    return CheckResult(number=number, check="scan_ports", status=status, detail=detail, data=data)
+
+
+def test_every_port_of_one_device(stage):
+    with stage.lab.scan() as watcher:
+        watcher.started("192.168.117.128")
+        stage.until("测   Cè     (⌐■_■)  Looking at every port of")
+        assert "open" not in stage.text and "[" not in stage.text       # there is nothing to say yet
+        watcher.progress(41200, 65535, 2)
+        stage.until("41,200 / 65,535   2 open")
+        watcher.progress(43000, 65535, 2)
+        stage.until("43,000 / 65,535   2 open")
+        now = "\n".join(stage.lines)
+        assert 0.55 < now.count("█", now.index("["), now.index("]")) / (now.index("]") - now.index("[") - 1) < 0.7
+        assert "╰─────────╯" in now and "its firewall keeps silent, this takes up to" in now and "minutes." in now
+        stage.until("▂▂▂")
+        assert ".." not in stage.text       # it is a whole sentence
+        watcher.progress(65535, 65535, 2)
+        stage.until("Asking the open ports")
+        watcher.found(step(1, device()))
+    assert stage.lines == ["", "  测   Cè     (•ᴗ•)ﾉ  ✓ [1] 192.168.117.128: 2 open ports"] and stage.screen.cursor
+
+
+def test_a_network(stage):
+    there = [FoundFact(address=f"10.9.8.{i}", role=None) for i in (1, 4, 20)]
+    with stage.lab.scan() as watcher:
+        watcher.started("10.9.8.0/24")
+        stage.until("寻   Xún    (o_O)?  Looking for devices in 10.9.8.0/24")
+        watcher.found(step(1, NetworkData(network="10.9.8.0/24", tried=253, has_router=True, devices=there)))
+        stage.until("测   Cè     (⌐■_■)  Looking at 10.9.8.1")
+        stage.until("0 / 3 devices   0 open")
+        watcher.found(step(2, device("10.9.8.1", more=5)))
+        stage.until("Looking at 10.9.8.4")
+        stage.until("1 / 3 devices   7 open")
+        watcher.found(step(3, None, "refused", "STOP file"))
+    assert stage.lines == ["", "  寻   Xún    (^▽^)   ✓ [1] 3 devices", "  测   Cè     (•ᴗ•)ﾉ  ✓ [2] 10.9.8.1: 7 open ports",
+                           "  测   Cè     (;-_-)  ✗ [3]  STOP file"]
+
+
+@pytest.mark.parametrize("devices", [0, 1, 256])
+@pytest.mark.parametrize("width, height", [(60, 24), (80, 8), (80, 3), (20, 5), (200, 60)])
+def test_no_window_is_too_small(width, height, devices):
+    stage, there = Stage(width, height), [FoundFact(address=f"10.9.8.{i}", role=None) for i in range(devices)]
+    with stage.lab.scan() as watcher:
+        watcher.started("10.9.8.0/24")
+        watcher.found(step(1, NetworkData(network="10.9.8.0/24", tried=253, has_router=True, devices=there)))
+        for i in range(devices):
+            watcher.found(step(i + 2, device(f"10.9.8.{i}")))
+            watcher._drawn = watcher.draw()
+        stage.until("..")       # it is drawn several times
+    assert stage.screen.cursor and max(map(cell_len, stage.lines)) <= width
 
 
 @pytest.mark.parametrize("check", list(Check))

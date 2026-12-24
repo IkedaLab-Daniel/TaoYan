@@ -14,18 +14,19 @@ from rich.padding import Padding
 from rich.table import Table
 from rich.text import Text
 
-from taoyan.cli.crew import ASLEEP, CREW, TAOYAN, XUN, Member
+from taoyan.cli.crew import ASLEEP, CE, CREW, TAOYAN, XUN, Member
 from taoyan.cli.keyboard import unseen
-from taoyan.cli.look import Look, checked
+from taoyan.cli.look import Look, checked, scanned, starting
 from taoyan.scope.models import Check
-from taoyan.tools.results import CheckResult, plain
-from taoyan.tools.run import Run
+from taoyan.tools.results import CheckResult, DeviceData, NetworkData, plain
+from taoyan.tools.run import Run, Watcher
 
 _PER_SECOND = 8             # how often moving lines are drawn
 _WAKES = 0.15               # seconds between two that wake up
 _SIDE = 2                   # cells left of everything
 _BESIDE = 22                # cells for a name and a face
 _THREE = 76                 # cells for three agents beside each other
+_LONGEST_BAR = 30
 _MAX_PATH = 200
 _COMMAND = re.compile(r"(?<=: )(?=(?:taoyan|\.venv/bin/\w+) )")
 _MARKS = {"✓": "green", "-": "yellow", "✗": "red"}
@@ -34,6 +35,10 @@ _BEGINS = {Check.dns_lookup: "Looking up its DNS records", Check.url_recon: "Ope
 # The scientist, with room for the eyes, and a flask.
 _SCENE = ((" ∧,,,∧     ", "┬─┬"), ("( {eyes[0]}ω{eyes[1]} )    ", "│°│"), ("/  v  \\づ ", "╱ o ╲"),
           ("|__:__|  ", "╱▄▄▄▄▄╲"))
+# The flask of a scan: what is around the inside of each row, and how wide that is.
+_FLASK = (("   │", 3, "│   "), ("   │", 3, "│   "), ("  ╱", 5, "╲  "), (" ╱", 7, "╲ "),
+          ("╱", 9, "╲"))
+_FLASK_WIDTH = 11
 
 
 class Lab(Look):
@@ -78,7 +83,7 @@ class Lab(Look):
         def ended(result: CheckResult) -> None:
             if planned:
                 self._doing = "Thinking"
-            self._print(XUN, XUN.glad if result.status == "ok" else XUN.trouble, [checked(result)])
+            self.tell(XUN, result, checked(result))
         run.on_check = begins
         self._console.print()
         with self._working(XUN):
@@ -86,6 +91,13 @@ class Lab(Look):
 
     def asked(self, used: int, allowed: int) -> None:
         self._print(XUN, XUN.calm, [f"requests to Groq: {used} of {allowed}"])
+
+    @contextmanager
+    def scan(self) -> Iterator[Watcher]:
+        experiment = Experiment(self)
+        self._console.print()
+        with self._moving(experiment.draw, transient=True):
+            yield experiment
 
     # --- drawing ---
 
@@ -105,22 +117,31 @@ class Lab(Look):
         """A line that says what `who` does, and is gone afterwards."""
         self._doing = "Thinking"
         def draw() -> RenderableType:
-            return Group(*above, self._line(who, self._face(who), [self._doing + "." * (self._beat() % 4)]))
+            return Group(*above, self.at_work(who, self._doing, self._console.width))
         with self._moving(draw, transient=True):
             yield
 
-    def _beat(self) -> int:
+    def beat(self) -> int:
+        """Counts on while something moves."""
         return int(self._console.get_time() * 3)
 
-    def _face(self, who: Member) -> str:
-        return who.works[self._beat() // 2 % len(who.works)]
+    def width(self) -> int:
+        return self._console.width
+
+    def at_work(self, who: Member, doing: str, width: int) -> RenderableType:
+        dots = "" if doing.endswith(".") else "." * (self.beat() % 4)
+        return self._line(who, who.works[self.beat() // 2 % len(who.works)], [doing + dots], width)
+
+    def tell(self, who: Member, result: CheckResult, text: str) -> None:
+        """One result, by the agent that got it."""
+        self._print(who, who.glad if result.status == "ok" else who.trouble, [text])
 
     def _print(self, who: Member, face: str, lines: Sequence[str]) -> None:
-        self._console.print(Trimmed(self._line(who, face, lines)))
+        self._console.print(Trimmed(self._line(who, face, lines, self._console.width)))
 
-    def _line(self, who: Member, face: str, lines: Sequence[str]) -> RenderableType:
+    def _line(self, who: Member, face: str, lines: Sequence[str], width: int) -> RenderableType:
         """Name, face and text. Further lines start below the text, so that they cannot look like someone else's."""
-        width = max(self._console.width - _BESIDE, 1)
+        width = max(width - _BESIDE, 1)
         grid = Table.grid()
         grid.add_column(width=_BESIDE, no_wrap=True)
         grid.add_column(width=width, overflow="fold")
@@ -141,6 +162,74 @@ class Lab(Look):
         for i in range(below):
             crew.add_row(*(_badge(who, who in awake) for who in CREW[i::below]))
         return Padding(Group(Text(), top, Text(), crew), (0, 0, 0, _SIDE + 1))
+
+
+class Experiment(Watcher):
+    """A scan that goes on. Its flask fills with what was really tried."""
+
+    def __init__(self, lab: Lab) -> None:
+        self._lab = lab
+        self._who, self._doing = CE, ""
+        self._done, self._total, self._open, self._what = 0, 0, 0, ""
+        self._left: list[str] = []          # the devices of a network that were not looked at yet
+
+    def started(self, name: str) -> None:
+        self._who, self._doing = XUN if "/" in name else CE, starting(name)
+
+    def progress(self, done: int, total: int, found: int) -> None:
+        self._done, self._total, self._open = done, total, found
+        if done == total and found:
+            self._doing = "Asking the open ports what they are"
+
+    def found(self, result: CheckResult) -> None:
+        d = result.data
+        self._lab.tell(self._who, result, scanned(result))
+        if isinstance(d, NetworkData):
+            self._who, self._left = CE, [x.address for x in d.devices]
+            self._total, self._what = len(d.devices), " device" if len(d.devices) == 1 else " devices"
+        elif isinstance(d, DeviceData) and self._left:
+            self._left.pop(0)
+            self._done, self._open = self._done + 1, self._open + len(d.ports) + d.more
+        if self._left:
+            self._doing = f"Looking at {self._left[0]}"
+
+    def draw(self) -> RenderableType:
+        if not self._doing:                 # the scope check still decides whether there is a scan
+            return Text()
+        level = self._done / self._total if self._total else 0
+        width = self._lab.width() - _SIDE - _FLASK_WIDTH - 1
+        beside = [Text(), self._lab.at_work(self._who, self._doing, width)]
+        if self._total:
+            beside += [Text(), self._bar(level, width - 2 * _SIDE)]
+        grid = Table.grid()
+        grid.add_column(width=_FLASK_WIDTH + _SIDE + 1)
+        grid.add_column()
+        grid.add_row(Padding(flask(level, self._lab.beat(), self._who.color), (0, 0, 0, _SIDE)), Group(*beside))
+        return grid
+
+    def _bar(self, level: float, width: int) -> Text:
+        total = f"{self._total:,}"
+        numbers = f"{self._done:>{len(total)},} / {total}{self._what}   {self._open:,} open"
+        # As long as it can be, and always the same: the numbers beside it get longer.
+        cells = max(min(width - 2 * len(total) - len(self._what) - 18, _LONGEST_BAR), 1)
+        full = int(level * cells)
+        return Text.assemble(" " * _SIDE + "[", ("█" * full, self._who.color), ("░" * (cells - full), "dim"),
+                             "]  " + numbers)
+
+
+def flask(level: float, beat: int, color: str) -> Text:
+    """A flask that is filled up to `level`, from 0 to 1. Its surface rises by an eighth of a row at a time."""
+    filled = int(level * 8 * len(_FLASK))
+    lines = ["   ┬───┬   "]
+    for i, (left, width, right) in enumerate(_FLASK):
+        above = len(_FLASK) - 1 - i         # rows below this one
+        eighths = min(max(filled - 8 * above, 0), 8)
+        inside = " ▁▂▃▄▅▆▇█"[eighths] * width
+        if filled and not eighths and (beat + i) % 2:
+            at = (beat * 2 + i * 3) % width
+            inside = inside[:at] + "°o"[(beat + i) // 2 % 2] + inside[at + 1:]
+        lines.append(left + inside + right)
+    return Text("\n".join([*lines, "╰─────────╯"]), color)
 
 
 class Trimmed:
