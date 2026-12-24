@@ -1,6 +1,8 @@
-"""How everything is shown. `Look` prints plain lines: for a script, a file and `--plain`."""
+"""How everything is shown. `Look` prints plain lines: for a script, a file, `--plain`, and a terminal that cannot show
+more. At any other terminal, `Lab` in `lab.py` shows the same with the crew."""
 from __future__ import annotations
 
+import sys
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -10,6 +12,7 @@ from urllib.parse import urlsplit
 import typer
 
 from taoyan.cli.devices import count, device_lines
+from taoyan.cli.keyboard import in_front
 from taoyan.scope.site import LOCALHOST
 from taoyan.tools.results import CheckResult, DeviceData, NetworkData, UrlData
 from taoyan.tools.run import Run, Watcher
@@ -17,6 +20,7 @@ from taoyan.tools.run import Run, Watcher
 PLAIN = typer.Option(False, "--plain", help="Plain lines, without the lab and its crew.")
 _MARKS = {"ok": "✓", "unavailable": "-", "failed": "✗", "refused": "✗"}
 _EVERY = 10.0               # seconds between two lines about the progress of a scan
+_MIN_WIDTH = 60             # cells that the lab needs
 
 
 @dataclass(frozen=True)
@@ -93,7 +97,14 @@ class Shown(Watcher):
 
 def choose(plain: bool) -> Look:
     """The look for this command."""
-    return Look()
+    if plain or not sys.stdout.isatty() or not in_front(sys.stdout.fileno()):
+        return Look()
+    from rich.console import Console
+    console = Console()
+    if not console.is_interactive or console.options.ascii_only or console.width < _MIN_WIDTH:
+        return Look()
+    from taoyan.cli.lab import Lab
+    return Lab(console)
 
 
 # --- the words that every look uses ---
