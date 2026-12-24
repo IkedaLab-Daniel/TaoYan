@@ -120,7 +120,7 @@ def test_a_device_that_accepts_every_port(service):
 
 def test_progress():
     seen = []
-    go(lambda c: c.open_ports(HERE, range(1, 20000), 200, lambda done: seen.append(done)))
+    go(lambda c: c.open_ports(HERE, range(1, 20000), 200, lambda now: seen.append(now.tried)))
     assert seen == sorted(seen) and seen[-1] <= 19999 and len(seen) >= 1
 
 

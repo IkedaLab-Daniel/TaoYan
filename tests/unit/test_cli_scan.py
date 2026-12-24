@@ -10,7 +10,7 @@ from typer.testing import CliRunner
 from conftest import read_audit
 from fakes import NET, OTHER_ROUTER, ROUTER, link
 from lan import Device, Lan, Service
-from taoyan.cli import common, scan as command, target
+from taoyan.cli import common, look, target
 from taoyan.cli.devices import device_lines
 from taoyan.cli.main import app
 from taoyan.tools.results import DeviceData, FoundFact, NetworkData, PortFact, clean
@@ -85,12 +85,12 @@ def test_one_device_with_every_port(home, lan):
 
 def test_the_progress_of_a_long_scan(monkeypatch, capsys):
     now = [0.0]
-    monkeypatch.setattr(command.time, "monotonic", lambda: now[0])
-    shown = command.Shown()
+    monkeypatch.setattr(look.time, "monotonic", lambda: now[0])
+    shown = look.Shown()
     shown.started("10.9.8.20")
     for i in range(1, 26):
         now[0] = float(i)
-        shown.progress(i * 100, 65535)
+        shown.progress(i * 100, 65535, 0)
     assert capsys.readouterr().out.splitlines()[1:] == ["  1,000 of 65,535 ports", "  2,000 of 65,535 ports"]
 
 

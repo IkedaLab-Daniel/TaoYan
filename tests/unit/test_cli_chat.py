@@ -75,7 +75,7 @@ def talk(tmp_path, clock, resolver, monkeypatch, lab_server):
                        "/hidden/feedback.php": Page(200, FORM, HTML)})
 
     def go(model, *lines):
-        monkeypatch.setattr(recon, "load_model", lambda: (model, None))
+        monkeypatch.setattr(recon, "load_model", lambda look: (model, None))
         r = CliRunner().invoke(app, ["chat"], input="".join(line + "\n" for line in lines))
         assert r.exception is None or isinstance(r.exception, SystemExit), r.output
         return r

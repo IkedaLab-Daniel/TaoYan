@@ -191,22 +191,26 @@ def test_every_port_of_one_device(core, lan, tmp_path):
     progress = []
 
     class Watch(Seen):
-        def progress(self, done, total):
-            progress.append((done, total))
+        def progress(self, done, total, found):
+            progress.append((done, total, found))
     watch = Watch()
     done = scan(core, MAC, watch)
     [result] = done.run.results
     assert watch.names == [MAC] and done.complete and result.data.tried == 65535 and result.data.name.value == "Marks-MacBook.local"
     assert lines(result.data) == ["22 SSH OpenSSH_10.2", '54321 unknown, says "hello there"']
     assert set(dict(lan.contacts)) == {MAC} and [p for _, p in lan.contacts if p != 5353][:3] == [21, 22, 23]
-    assert [r["ports"] for r in records(tmp_path)] == ["1-65535, 5353 (its name)"] and progress[-1][1] == 65535
+    assert [r["ports"] for r in records(tmp_path)] == ["1-65535, 5353 (its name)"] and progress[-1] == (65535, 65535, 2)
     assert core.store.run(done.run.id).hostname == MAC
 
 
 def test_this_computer_at_both_of_its_addresses(core, lan, tmp_path):
     core.add_local_target("localhost")
     lan.devices["127.0.0.1"], lan.devices["::1"] = Device({3000: None}), Device({3000: None, 4000: None})
-    [result] = scan(core, "localhost").run.results
+    progress = []
+    watch = Seen()
+    watch.progress = lambda *now: progress.append(now)
+    [result] = scan(core, "localhost", watch).run.results
+    assert progress[-1] == (131070, 131070, 2) and max(found for *_, found in progress) == 2     # 3000 is counted once
     assert lines(result.data) == ["3000 web (usually)", "4000 web (usually)"] and result.data.role == "this computer"
     assert {address for address, _ in lan.contacts} == {"127.0.0.1", "::1"} 
     assert lan.contacts.count(("::1", 5353)) == lan.contacts.count(("127.0.0.1", 5353)) == 1      # as a port, not for a name

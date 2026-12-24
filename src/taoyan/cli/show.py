@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 import typer
 
 from taoyan.cli.common import USAGE, fail, opened
-from taoyan.cli.devices import device_lines
+from taoyan.cli.look import PLAIN, Report, choose
 from taoyan.scope.hostname import HostnameError
 from taoyan.scope.models import Reason
 from taoyan.scope.site import Site, as_network, parse_site, site_of
@@ -53,14 +53,17 @@ def runs(name: str = typer.Argument(None, help="Only runs of this site, machine 
 
 
 def show(run_id: str = typer.Argument(help="The run's id, or the start of it."),
-         as_json: bool = typer.Option(False, "--json", help="Everything that was saved, as JSON.")) -> None:
+         as_json: bool = typer.Option(False, "--json", help="Everything that was saved, as JSON."),
+         plain: bool = PLAIN) -> None:
     """Show what one run found."""
     with opened() as core:
         matches = [r for r in core.store.runs() if run_id and r.id.startswith(run_id)]
         if len(matches) != 1:
             fail("more than one run starts with that id" if matches else "there is no such run")
-        text = _as_json(core, matches[0]) if as_json else render_run(core, matches[0].id)
-    typer.echo(text)
+        if as_json:
+            typer.echo(_as_json(core, matches[0]))
+        else:
+            choose(plain).report(report_of(core, matches[0].id))
 
 
 def _as_json(core: Core, run: RunRow) -> str:
@@ -76,30 +79,23 @@ def _as_json(core: Core, run: RunRow) -> str:
     }, indent=2)
 
 
-def render_run(core: Core, run_id: str) -> str:
+def report_of(core: Core, run_id: str) -> Report:
+    """All that was saved of a run."""
     run = core.store.run(run_id)
-    lines = [f"{run.hostname}  {run.started_at:%Y-%m-%d %H:%M}  {run.status}"]
-    if run.note:
-        lines.append(f"Note: {run.note}")
     results = [(r, load_data(r.data_json) if r.data_json else None) for r in core.store.results(run_id)]
-    scanned = [data for _, data in results if isinstance(data, (NetworkData, DeviceData))]
-    lines += ["", *device_lines(scanned)] if scanned else []
-    for result, data in results:
-        if not isinstance(data, (NetworkData, DeviceData)):
-            lines += ["", *_result(result, data)]
-    left = _not_opened([d for _, d in results if isinstance(d, UrlData)])
-    if left:
+    blocks = [list(_result(r, data)) for r, data in results if not isinstance(data, (NetworkData, DeviceData))]
+    if left := _not_opened([d for _, d in results if isinstance(d, UrlData)]):
         more = f" and {len(left) - _MAX_SHOWN} more" if len(left) > _MAX_SHOWN else ""
-        lines += ["", f"Linked pages that were not opened: {', '.join(left[:_MAX_SHOWN])}{more}"]
-    notes = browser_notes([data for _, data in results])
-    lines += ["", *notes] if notes else []
-    found = core.store.candidates(run_id)
-    if found:
-        lines += ["", "Other hostnames found, not contacted. Add one only if it is yours: taoyan target add NAME"]
-        lines += [f"  {c.hostname}  ({c.source})" for c in found]
+        blocks.append([f"Linked pages that were not opened: {', '.join(left[:_MAX_SHOWN])}{more}"])
+    blocks.append(browser_notes(data for _, data in results))
+    if found := core.store.candidates(run_id):
+        blocks.append(["Other hostnames found, not contacted. Add one only if it is yours: taoyan target add NAME",
+                       *(f"  {c.hostname}  ({c.source})" for c in found)])
     if run.summary_json:
-        lines += ["", *summary_lines(Summary.model_validate_json(run.summary_json))]
-    return "\n".join(lines)
+        blocks.append(summary_lines(Summary.model_validate_json(run.summary_json)))
+    head = [f"{run.started_at:%Y-%m-%d %H:%M}  {run.status}", *([f"Note: {run.note}"] if run.note else [])]
+    devices = [data for _, data in results if isinstance(data, (NetworkData, DeviceData))]
+    return Report(run.id, run.hostname, head, devices, blocks, len(results))
 
 
 def summary_lines(summary: Summary) -> list[str]:

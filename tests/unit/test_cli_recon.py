@@ -184,7 +184,7 @@ class ScriptedModel:
 
 
 def with_model(monkeypatch, model):
-    monkeypatch.setattr(recon, "load_model", lambda: (model, None))
+    monkeypatch.setattr(recon, "load_model", lambda look: (model, None))
 
 
 def test_recon_shows_ai_summary_apart(cli, monkeypatch):
@@ -197,7 +197,7 @@ def test_recon_shows_ai_summary_apart(cli, monkeypatch):
 
 
 def test_no_ai_never_loads_a_model(cli, monkeypatch):
-    monkeypatch.setattr(recon, "load_model", lambda: 1 / 0)
+    monkeypatch.setattr(recon, "load_model", lambda look: 1 / 0)
     r = cli("recon", HOST, "--no-ai")
     assert r.exit_code == 0 and "AI" not in r.output
 
