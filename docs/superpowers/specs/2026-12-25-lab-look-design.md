@@ -48,8 +48,8 @@ The chat starts. The sleepers are dim:
 
 ```text
     ∧,,,∧     ┬─┬
-   ( ^ω^ )    │°│     讨厌  T A O Y A N   L A B
-   /  v  \づ ╱ o ╲    Recon for sites, machines and networks you own.
+   ( ^ω^ )    │°│      讨厌  T A O Y A N   L A B
+   /  v  \づ ╱ o ╲     Recon for sites, machines and networks you own.
    |__:__|  ╱▄▄▄▄▄╲
 
    寻 Xún   (･ω･) awake     隙 Xì    (-_-) zzz     潜 Qián  (-_-) zzz
@@ -65,28 +65,28 @@ Who is talking, and how it is going. The last line changes while Xún works, and
   讨厌 TaoYan (^ω^)   Which port does your site use?
   寻   Xún    (^▽^)   ✓ [1] url_recon
   寻   Xún    (x_x)   ✗ [2] url_recon  /old.php  the site did not answer
-  寻   Xún    (o_O)?  Following /products.php...
+  寻   Xún    (O_o)?  Following /products.php..
 ```
 
 A scan, also only while it runs:
 
 ```text
-      ┬───┬
-      │ ° │      测   Cè     (⌐■_■)  Looking at every port of 192.168.117.128. If its
-      │   │                          firewall keeps silent, this takes up to 6 minutes.
-     ╱  o  ╲
-    ╱▅▅▅▅▅▅▅╲    [██████████████████░░░░░░░░░░░░]  41,200 / 65,535   2 open
-   ╱█████████╲
-   ╰─────────╯
+     ┬───┬
+     │   │      测   Cè     (⌐■o■)  Looking at every port of 192.168.117.128. If
+     │▁▁▁│                          its firewall keeps silent, this takes up to
+    ╱█████╲                         6 minutes.
+   ╱███████╲
+  ╱█████████╲   [██████████████████░░░░░░░░░░░░]  41,200 / 65,535   2 open
+  ╰─────────╯
 ```
 
 A result:
 
 ```text
-  ╭─ SPECIMEN 192.168.117.128 ──────────────╮
-  │ 22    SSH  OpenSSH_10.2                 │
-  │ 8000  web  "My test site"               │
-  ╰─ 2 open of 65,535 ── filed: 1a2b3c4d ───╯
+  ╭─ SPECIMEN 192.168.117.128 ───────────────╮
+  │ 22    SSH  OpenSSH_10.2                  │
+  │ 8000  web  "My test site"                │
+  ╰─ 2 open of 65,535 ───── filed: 1a2b3c4d ─╯
 ```
 
 ## Rules
@@ -99,14 +99,17 @@ A result:
   code. The flask and the bar show how many ports or devices were really tried, and the open ones among them.
 - **Plain lines** are what TaoYan printed until now, unchanged. They are used with `--plain` (Owner), and by themselves
   when the output is not a terminal, or one that cannot show the lab: `TERM=dumb`, or narrower than 60 columns. (Call)
+  A job in the background of a shell gets them too, because the shell would stop it when it changes the terminal.
   `NO_COLOR` keeps the lab and leaves out the colors.
 - **Where.** `chat`, `recon`, `scan` and `show` have the lab and `--plain`. Lists such as `runs` and `target list`, and
   everything that registers a target, stay plain. (Call)
-- **Text from outside** is printed as it is and never read as markup. Longer text continues below itself, indented, so it
-  cannot start a line that looks like the crew's.
+- **Text from outside** is printed as it is and never read as markup. Longer text continues below itself, so it cannot
+  start a line that looks like the crew's. In a card it continues further to the right than any fact begins, so that the
+  long title of a page cannot look like a finding of its own.
 - **Commands to copy**, such as `taoyan target add NAME`, are not broken in the middle when they fit on a line.
 - **While something moves** nothing is asked. The moving lines are gone before a question, an error or the prompt appears,
-  and the cursor is back after Ctrl-C.
+  and the cursor is back after Ctrl-C. What is typed meanwhile is not shown, but it is there at the next prompt, as
+  before.
 - **Faces** use characters that are one cell wide in every usual font, no emoji. Colors are only used for names, faces,
   frames and the flask, with a contrast of about 3 to 1 or more on black and on white. (Call)
 - The boot-up takes about half a second.

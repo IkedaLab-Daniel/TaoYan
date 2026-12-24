@@ -54,6 +54,30 @@ Talk to it in your own words, for example:
 It needs internet and a Groq key. Each message takes one request, a scan or a question about an earlier run takes
 two, and a recon takes up to eight more, so a free plan's limit per day allows only a few recons.
 
+## The lab
+
+At a terminal, `chat`, `recon`, `scan` and `show` look like a small laboratory. The chat begins like this:
+
+```text
+    ∧,,,∧     ┬─┬
+   ( ^ω^ )    │°│      讨厌  T A O Y A N   L A B
+   /  v  \づ ╱ o ╲     Recon for sites, machines and networks you own.
+   |__:__|  ╱▄▄▄▄▄╲
+
+   寻 Xún   (･ω･) awake     隙 Xì    (-_-) zzz     潜 Qián  (-_-) zzz
+   测 Cè    (･ω･) awake     破 Pò    (-_-) zzz     述 Shù   (-_-) zzz
+
+   Messages and results go to Groq.
+   /help shows what you can ask, /quit ends the chat.
+```
+
+TaoYan talks with you. Xún does the recons and finds the devices in a network. Cè measures their ports, while a flask
+fills with the ports that were really tried. The other agents are asleep until they are built.
+
+- `--plain` shows plain lines instead, for example to copy them. A file, a pipe, a job in the background and a window
+  narrower than 60 columns get plain lines without it.
+- `NO_COLOR=1` keeps the lab and leaves out the colors.
+
 ## Scan your network
 
 Register the network that your computer is in, once a week, and scan it:
@@ -67,10 +91,13 @@ If you do not know its numbers, `taoyan scan` tells you. It needs no internet an
 your computer.
 
 ```text
-192.168.254.0/24: 3 devices
-  192.168.254.20   Marks-MacBook.local  22 SSH OpenSSH_10.2, 5900 screen sharing
-  192.168.254.174  this computer        5000 AirPlay AirTunes/1005.13.5
-  192.168.254.254  router               53 DNS (usually), 80 web "Home Gateway"
+  ╭─ SPECIMEN 192.168.254.0/24 ───────────────────────────────────────────╮
+  │ 192.168.254.20   Marks-MacBook.local  22   SSH OpenSSH_10.2           │
+  │                                       5900 screen sharing             │
+  │ 192.168.254.174  this computer        5000 AirPlay AirTunes/1005.13.5 │
+  │ 192.168.254.254  router               53 DNS (usually)                │
+  │                                       80 web "Home Gateway"           │
+  ╰─ 3 devices ───────────────────────────────────────── filed: 1a2b3c4d ─╯
 ```
 
 "Usually" means that the port is known for it, but the service did not say so. `taoyan scan` tries about 150 usual
