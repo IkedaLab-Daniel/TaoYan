@@ -108,7 +108,8 @@ registered by itself, such as `localhost` or a VM, can be scanned the same way.
 - **Every device in the network has to be yours**, also phones and TVs. Do not register a network that other people
   use.
 - The entry ends after 7 days and only counts at the same router, because many places use the same numbers. Without a
-  router it ends the same day.
+  router it ends the same day, and also when macOS hides the hardware address of the router from Python. TaoYan then
+  cannot tell your network from another one with the same numbers, so use it only at home.
 - TaoYan makes ordinary connections, asks each device for its name, reads what a service says first, and asks a silent
   one for a web page. It signs in nowhere and tries no passwords. Neither a scan nor a recon sends anything to a
   printer port, because a printer may print it.
@@ -116,8 +117,10 @@ registered by itself, such as `localhost` or a VM, can be scanned the same way.
 
 If a device is missing:
 
-- **macOS may keep local devices from TaoYan**, for example when it was started from an editor. Use the Terminal app,
-  or allow it in System Settings, Privacy & Security, Local Network.
+- **macOS may keep local devices from TaoYan.** Allow it for Python and for the app that runs TaoYan in System Settings,
+  Privacy & Security, Local Network.
+- **It may say nothing at all**, for example a Mac whose firewall is in stealth mode. Newer versions of macOS hide such
+  devices from Python. Scan it by its address: `taoyan scan 192.168.254.20`.
 - **The Wi-Fi may keep its devices apart.** Look for "client isolation" in the settings of the router.
 - **The device may be asleep.** Wake it up and scan again.
 
@@ -219,7 +222,7 @@ Others see some of this:
 - **The company behind the AI app**, for Claude that is Anthropic, gets the same when you use the MCP server.
 
 Pages that your `robots.txt` disallows for every visitor, or for `TaoYan` by name, are not opened. If
-`robots.txt` cannot be read, only the home page is.
+`robots.txt` of a public site cannot be read, only the home page is.
 
 ## If the audit log is damaged
 

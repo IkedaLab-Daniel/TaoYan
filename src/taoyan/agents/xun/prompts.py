@@ -20,7 +20,8 @@ _SUMMARY = ("You summarize recon of a website for its owner, a developer. Write 
             "point names the numbers of the results that support it. State only what the results show. Do not "
             "guess at vulnerabilities, and do not call something a risk without saying why. " + DATA_RULE)
 _SUMMARY_GOAL = (" The first point answers what the owner asked for, or says that the results do not show it. This "
-                 "recon only looks at pages and tests nothing, so never say that something is or is not vulnerable.")
+                 "recon only looks at pages and tests nothing, so never say that something is or is not vulnerable. A form with a hidden "
+                 "field such as csrfmiddlewaretoken carries a CSRF token; whether the site checks it was not tested.")
 _CORRECTION = "Your last choice was not on the list. Choose exactly one step from the list below.\n"
 
 

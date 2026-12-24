@@ -92,7 +92,8 @@ def _url_facts(d: UrlData, links: int) -> Iterator[str]:
     if d.absent_files:
         yield f"not published: {', '.join(d.absent_files)}"
     if d.unread_files:
-        yield f"could not be read: {', '.join(d.unread_files)}"
+        yield (f"could not be read: {', '.join(d.unread_files)}"
+               + (", so linked pages are not opened" if d.closed else ""))
     if d.blocked_redirects:
         yield f"redirects to unregistered {', '.join(d.blocked_redirects)}"
     if d.links[:links]:

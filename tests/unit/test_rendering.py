@@ -155,10 +155,19 @@ def test_ctrl_c_goes_through(lab):
         look()
 
 
-def test_robots_that_cannot_be_read_allows_no_files(lab):
+def test_robots_that_cannot_be_read_on_an_own_machine(lab):
     lab.pages["/robots.txt"] = Page(500, "x")
     browser = Browser(("script", lab.at + "/app.js"))
-    assert lab.start(browser)().data.pages[0].browser.missing == 1 and lab.paths() == ["/"]
+    assert lab.start(browser)().data.pages[0].browser.missing == 0 and lab.paths() == ["/", "/app.js"]
+
+
+def test_robots_that_cannot_be_read_allows_no_files_of_a_public_site(tmp_path, clock, resolver, web):
+    web.pages |= {"/": Page(200, SHELL, HTML), "/robots.txt": Page(500, "x"), "/app.js": Page(200, "1", JS)}
+    with open_core(tmp_path, create=True, clock=clock, resolver=resolver, connector=web.connector, ssl_context=web.client_context,
+                   browser=Browser(("script", "https://a.example.com/app.js"))) as core:
+        core.add_target("a.example.com", "I own it", (NOW + timedelta(days=1)).date())
+        page = core.run_check(core.start_run("a.example.com", "none"), "url_recon", {}).data.pages[0]
+    assert page.browser.missing == 1 and "/app.js" not in [path for _, _, path, _ in web.seen]
 
 
 @pytest.mark.parametrize("served, shown, expected", [

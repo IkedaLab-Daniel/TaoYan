@@ -297,7 +297,7 @@ def test_unreadable_robots_offers_no_pages(site, answer):
     site.pages["/robots.txt"] = answer
     r = site.recon()
     assert r.status == "ok" and r.data.unread_files == ["robots.txt"] and "robots.txt" not in r.data.absent_files
-    assert site.run.known_paths == set()
+    assert site.run.known_paths == set() and r.data.closed
     assert not any(host == "www.example.com" for _, host, _, _ in site.seen)
 
 
@@ -348,6 +348,18 @@ def lab(tmp_path, clock, resolver):
         lab = start
         lab.core = core
         yield lab
+
+
+def test_a_broken_robots_file_does_not_close_an_app_of_ones_own(lab, lab_server):
+    """Some apps answer every path that they do not know with an error, such as a Django project in development."""
+    app = lab_server()
+    app.default = Page(500, "<title>ValueError</title>", HTML)
+    app.pages["/"] = Page(200, '<a href="/login">x</a>', HTML)
+    app.pages["/login"] = Page(200, "<form method=post><input type=hidden name=csrfmiddlewaretoken value=s3cret><input name=username></form>", HTML)
+    r = lab(app.port)
+    assert r.data.unread_files[0] == "robots.txt" and lab.run.known_paths == {"/login"} and not r.data.closed
+    [form] = lab.recon(path="/login").data.pages[0].forms
+    assert form.line() == "POST to /login: csrfmiddlewaretoken (hidden), username (text)"
 
 
 def test_lab_app_on_a_port(lab, lab_server):

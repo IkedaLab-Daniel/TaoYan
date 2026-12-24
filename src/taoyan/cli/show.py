@@ -103,6 +103,12 @@ def summary_lines(summary: Summary) -> list[str]:
             *(f"  - {p.text} [{', '.join(map(str, p.results))}]" for p in summary.points)]
 
 
+def closed_notes(results: Iterable[Data | None]) -> list[str]:
+    """Why a recon ended at the home page, for a report that does not show each result."""
+    return ["Linked pages were not opened, because robots.txt could not be read."] if any(
+        isinstance(d, UrlData) and d.closed for d in results) else []
+
+
 def browser_notes(results: Iterable[Data | None]) -> list[str]:
     """What the scripts of the pages may have shown to a visitor, but not to TaoYan."""
     pages = [(urlsplit(p.url).path or "/", p.browser) for d in results if isinstance(d, UrlData)
@@ -189,7 +195,7 @@ def _url(data: UrlData) -> Iterator[str]:
         yield f"    not published: {', '.join(data.absent_files)}"
     if data.unread_files:
         yield (f"    could not be read: {', '.join(data.unread_files)}"
-               + (". Without robots.txt, no linked pages are visited" if "robots.txt" in data.unread_files else ""))
+               + (". Without robots.txt, no linked pages are visited" if data.closed else ""))
     for host in data.blocked_redirects:
         yield f"    It redirects to {host}, which is not registered. If it is yours: taoyan target add {host}"
     others = {there.name for p in data.pages if (there := _there(p.url))} - {here.name if here else None}

@@ -78,6 +78,13 @@ def test_missing_and_unread_files_are_facts():
     assert "not published: security.txt" in user and "could not be read: robots.txt" in user
 
 
+def test_the_model_knows_why_no_linked_page_was_opened():
+    def shown(base):
+        return summary_prompt(make_run(UrlData(base=base, pages=[PAGE], unread_files=["robots.txt"])))[1]
+    assert "so linked pages are not opened" in shown("https://a.example.com")
+    assert "so linked pages are not opened" not in shown("http://localhost:8000")
+
+
 def test_forms_and_links_are_facts():
     form = FormFact(action=clean("https://a.example.com/hidden/save.php"), elsewhere=False, method="post",
                     fields=[FieldFact(name=clean("msg"), type="text"), FieldFact(name=clean(""), type="file")])

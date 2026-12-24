@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
 from taoyan.scope.models import Reason
 from taoyan.scope.network import ALLOW_IT
+from taoyan.scope.site import site_of
 
 MAX_TEXT = 256
 _INPUT_BOUND = 4096
@@ -129,6 +130,12 @@ class UrlData(_Strict):
     blocked_redirects: list[str] = []   # valid hostnames that are not registered
     links: list[UntrustedText] = []     # paths of this site that were linked to, opened or not
 
+    @property
+    def closed(self) -> bool:
+        """No linked page may be opened: this is a public site, and its robots.txt could not be read. On a machine of
+        the owner's own it is only an app that fails for a path it does not know."""
+        return "robots.txt" in self.unread_files and not site_of(self.base).local
+
 
 class OsintData(_Strict):
     """Registration of the domain. No names or contact details of people."""
@@ -167,7 +174,7 @@ class NetworkData(_Strict):
     kind: Literal["network"] = "network"
     network: str
     tried: int                          # addresses, without this computer's own
-    has_router: bool
+    has_router: bool                    # one whose hardware address was seen
     devices: list[FoundFact]
 
     def note(self) -> str | None:

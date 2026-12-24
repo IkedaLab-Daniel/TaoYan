@@ -21,7 +21,8 @@ _SYSTEM = (
     "with the owner in a terminal: short, friendly, plain text without Markdown, in the owner's language. Choose one "
     "action.\n"
     "recon: the owner wants a website or web app looked at, tested or attacked, and named it. Give the target "
-    "exactly as the owner typed it, such as localhost:8000. If they did not name one, reply and ask for it.\n"
+    "exactly as the owner typed it, such as localhost:8000. Choose it again for a page of that site that the results do "
+    "not show, and when the owner agrees to a recon. If they never named a target, reply and ask for it.\n"
     "scan: the owner wants to know which devices are in their network, or which ports, services or versions a machine "
     "has. For one machine give its address exactly as the owner typed it. For the whole network, or a device whose "
     "address they do not know, leave the target out.\n"
@@ -29,7 +30,8 @@ _SYSTEM = (
     "number. Runs made without AI (--no-ai) stay on the owner's computer and are never in the list; the owner can see "
     "them with the command: taoyan runs\n"
     "reply: everything else, such as greetings, questions about what you can do, and questions about the results shown "
-    "here. State about a site only what the results show, and say so when they do not show it.\n"
+    "here. State about a site only what the results show, and say so when they do not show it. A form with a hidden field "
+    "such as csrfmiddlewaretoken carries a CSRF token; whether the site checks it was not tested.\n"
     "A recon opens the home page and some pages it links to, like a visitor, and lets their scripts run if a browser "
     "is installed. It lists titles, headers, cookies, links and forms. A scan lists devices, their open ports and what "
     "each service says about itself. You cannot yet test forms or anything else for vulnerabilities, log in, click, or "
@@ -93,7 +95,7 @@ def decide(model: Model, chat: Chat, runs: Sequence[str], only_reply: bool = Fal
         elif only_reply:
             usable = False
         else:
-            usable = {"scan": True, "recon": bool(move.target),
+            usable = {"scan": True, "recon": bool(move.target or chat.about),
                       "open_run": move.run in range(1, len(runs) + 1)}[move.action]
         if usable:
             return move

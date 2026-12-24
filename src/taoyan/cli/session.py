@@ -11,7 +11,7 @@ from taoyan.cli.common import fail, opened, recent_runs, refusal
 from taoyan.cli.look import Look, Report
 from taoyan.cli.recon import PLANNER, Performed, perform
 from taoyan.cli.scan import perform_scan
-from taoyan.cli.show import browser_notes, report_of, summary_lines
+from taoyan.cli.show import browser_notes, closed_notes, report_of, summary_lines
 from taoyan.cli.target import is_yes, register_local, register_network
 from taoyan.llm.provider import Model, ModelUnavailable
 from taoyan.scope.models import Denied
@@ -60,8 +60,9 @@ class Session:
             move = self._decide(listed, only_reply=True)
             self._say(move.text if move else "That is what the scan found.")
         else:
-            site = typed_target(move.target, self._chat.typed())
-            if site is None and (reason := why_not(move.target, self._chat.typed())):
+            wanted = move.target or self._chat.about        # a question about a page of the same site
+            site = typed_target(wanted, self._chat.typed())
+            if site is None and (reason := why_not(wanted, self._chat.typed())):
                 self._say(f"I cannot look at that target: {reason}.", sorry=True)
             elif site is None:
                 self._say("I only look at a target that you typed yourself, with its port. "
@@ -154,4 +155,4 @@ def _report(core: Core, done: Performed) -> Report:
              for page in d.pages for form in page.forms]
     return Report(done.run.id, str(done.run.site), [], [], [
         ["Forms found:", *dict.fromkeys(forms)] if forms else ["No forms on the pages that were opened."],
-        browser_notes(data), [f"Note: {done.note}"] if done.note else [], summary_lines(done.summary)], len(data))
+        [*closed_notes(data), *browser_notes(data)], [f"Note: {done.note}"] if done.note else [], summary_lines(done.summary)], len(data))

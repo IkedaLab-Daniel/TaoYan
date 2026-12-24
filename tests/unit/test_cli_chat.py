@@ -12,10 +12,11 @@ from taoyan.agents.taoyan.front import Move
 from taoyan.agents.xun.state import NextStep
 from taoyan.cli import common, recon, target
 from taoyan.cli.main import app
+from taoyan.cli.show import closed_notes
 from taoyan.llm.provider import InvalidAnswer, ModelUnavailable
 from taoyan.scope.models import Check
 from taoyan.state import StateDir
-from taoyan.tools.results import Summary, SummaryPoint
+from taoyan.tools.results import Summary, SummaryPoint, UrlData
 from taoyan.tools.run import open_core
 from web_server import Page
 
@@ -105,6 +106,27 @@ def test_from_hello_to_the_hidden_form(talk):
     assert all("I hid a vulnerable form" in user for user in model.users(NextStep) + model.users(Summary))
     follow_up = model.users(Move)[-1]
     assert "PHPSESSID" in follow_up and "The form is at" in follow_up and "s3cret" not in str(model.asked) + r.output
+
+
+def test_a_question_about_a_page_of_the_same_site(talk):
+    """As the owner asked it. The app fails for robots.txt, and the model leaves out the target the second time."""
+    talk.site.pages |= {"/robots.txt": Page(500, "x"), "/": Page(200, '<a href="/login">x</a>', HTML), "/login": Page(
+        200, "<form method=post><input type=hidden name=csrfmiddlewaretoken value=s3cret></form>", HTML)}
+    model = Talker(look(talk.at), look(None), steps=[NextStep(action="finish"), page("/login"), NextStep(action="finish")])
+    r = talk(model, f"recon {talk.at}", "y", "visit /login and see if it is csrf protected")
+    assert "did not get that" not in r.output and "/login: POST to /login: csrfmiddlewaretoken (hidden)" in r.output, r.output
+    assert "csrf protected" in model.users(NextStep)[-1] and "- page /login" in model.users(NextStep)[-1]
+
+
+def test_no_target_at_all(talk):
+    r = talk(Talker(look(None), look(None)), "recon")
+    assert "I did not get that" in r.output and talk.events() == []
+
+
+def test_the_chat_says_why_no_linked_page_was_opened():
+    data = UrlData(base="https://a.example.com", pages=[], unread_files=["robots.txt"])
+    assert closed_notes([data, None, data]) == ["Linked pages were not opened, because robots.txt could not be read."]
+    assert closed_notes([data.model_copy(update={"base": "http://localhost:8000"})]) == []
 
 
 @pytest.mark.parametrize("answer", ["n", "", "maybe"])
