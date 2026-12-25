@@ -37,11 +37,17 @@ class Report:
 class Look:
     """Prints all that a recon, a scan, a past run and the chat show."""
 
-    def welcome(self) -> None:
-        """The chat begins."""
-        typer.echo("Messages and results go to Groq. /help shows what you can ask, /quit ends the chat.")
+    character = ""      # what the model is told about TaoYan's character. Without one it makes no remarks
 
-    def say(self, lines: list[str], sorry: bool = False) -> None:
+    def welcome(self) -> str:
+        """The chat begins. Returns what TaoYan said."""
+        typer.echo("Messages and results go to Groq. /help shows what you can ask, /quit ends the chat.")
+        return ""
+
+    def bye(self) -> None:
+        """The owner has ended the chat."""
+
+    def say(self, lines: list[str], sorry: bool = False, remark: str = "") -> None:
         """TaoYan says something. `sorry` if that is not what the owner hoped for."""
         typer.echo("TaoYan: " + "\n".join(lines))
 

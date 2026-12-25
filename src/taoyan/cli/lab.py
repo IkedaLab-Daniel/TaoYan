@@ -20,7 +20,7 @@ from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
-from taoyan.cli.crew import ASLEEP, CREW, DAISY, DANDELION, TAOYAN, Member, Says
+from taoyan.cli.crew import ASLEEP, CHARACTER, CREW, DAISY, DANDELION, TAOYAN, Member, Says
 from taoyan.cli.devices import count, devices_of, missing, ports
 from taoyan.cli.keyboard import in_front, unseen
 from taoyan.cli.look import Look, Report, checked, scanned, starting
@@ -57,6 +57,8 @@ _FLASK_WIDTH = 11
 
 
 class Lab(Look):
+    character = CHARACTER
+
     def __init__(self, console: Console, sleep: Callable[[float], None] = time.sleep,
                  choose: Callable[[Sequence[str]], str] = random.choice) -> None:
         self._console = console
@@ -65,7 +67,7 @@ class Lab(Look):
         self._last: dict[Says, str] = {}        # the line of each that was said last
         self._doing = ""            # what the moving line says
 
-    def welcome(self) -> None:
+    def welcome(self) -> str:
         awake: list[Member] = []
         with self._moving(lambda: self._boot(awake), auto_refresh=False) as live:
             live.refresh()
@@ -75,11 +77,16 @@ class Lab(Look):
                     awake.append(who)
                     live.refresh()
         self._console.print(Text("\n   Messages and results go to Groq.\n"
-                                 "   /help shows what you can ask, /quit ends the chat."))
+                                 "   /help shows what you can ask, /quit ends the chat.\n"))
+        return self.speak(TAOYAN, TAOYAN.begins)
 
-    def say(self, lines: list[str], sorry: bool = False) -> None:
+    def bye(self) -> None:
         self._console.print()
-        self._print(TAOYAN, TAOYAN.trouble if sorry else TAOYAN.glad, lines)
+        self.speak(TAOYAN, TAOYAN.ends)
+
+    def say(self, lines: list[str], sorry: bool = False, remark: str = "") -> None:
+        self._console.print()
+        self._print(TAOYAN, TAOYAN.trouble if sorry else TAOYAN.glad, lines, remark)
 
     @contextmanager
     def thinking(self) -> Iterator[None]:
@@ -176,19 +183,25 @@ class Lab(Look):
         self._print(who, says.face, [line])
         return line
 
-    def _print(self, who: Member, face: str, lines: Sequence[str]) -> None:
-        self._console.print(Trimmed(self._line(who, face, lines, self._console.width)))
+    def _print(self, who: Member, face: str, lines: Sequence[str], remark: str = "") -> None:
+        self._console.print(Trimmed(self._line(who, face, lines, self._console.width, remark)))
 
-    def _line(self, who: Member, face: str, lines: Sequence[str], width: int) -> RenderableType:
-        """Name, face and text. Further lines start below the text, so that they cannot look like someone else's."""
+    def _line(self, who: Member, face: str, lines: Sequence[str], width: int, remark: str = "") -> RenderableType:
+        """Name, face and text, and a remark in the color of `who`. Further lines start below the text, so that they cannot
+        look like someone else's."""
         name = Text.assemble(" " * _SIDE, (f"{who.flower} {who.name:<{_NAME}} ", f"bold {who.color}"), (face, who.color))
-        if width < _BESIDE + _NARROW:
-            return Group(name, *(row for line in lines for row in rows(self._console, line, width)))
-        width -= _BESIDE
+        is_narrow = width < _BESIDE + _NARROW
+        width -= 0 if is_narrow else _BESIDE
+        said = [row for line in lines for row in rows(self._console, line, width)]
+        for row in rows(self._console, remark, width) if remark else ():
+            row.stylize(who.color)
+            said.append(row)
+        if is_narrow:
+            return Group(name, *said)
         grid = Table.grid()
         grid.add_column(width=_BESIDE, no_wrap=True)
         grid.add_column(width=width, overflow="fold")
-        grid.add_row(name, Group(*(row for line in lines for row in rows(self._console, line, width))))
+        grid.add_row(name, Group(*said))
         return grid
 
     def _boot(self, awake: Sequence[Member]) -> RenderableType:

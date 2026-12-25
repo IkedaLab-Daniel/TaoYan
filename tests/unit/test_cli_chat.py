@@ -1,3 +1,4 @@
+import importlib
 import json
 from functools import partial
 
@@ -8,9 +9,10 @@ from typer.testing import CliRunner
 from conftest import read_audit
 from fakes import NET, OTHER_ROUTER, ROUTER, link
 from lan import Lan, Service
-from taoyan.agents.taoyan.front import Move
+from taoyan.agents.taoyan.front import InCharacter, Move
 from taoyan.agents.recon.state import NextStep
 from taoyan.cli import common, recon, target
+from taoyan.cli.crew import CHARACTER, DAISY, DANDELION, TAOYAN
 from taoyan.cli.look import Look
 from taoyan.cli.main import app
 from taoyan.cli.show import closed_notes
@@ -19,6 +21,7 @@ from taoyan.scope.models import Check
 from taoyan.state import StateDir
 from taoyan.tools.results import Summary, SummaryPoint, UrlData
 from taoyan.tools.run import open_core
+from terminal import Stage
 from web_server import Page, redirect
 
 HTML = [("Content-Type", "text/html")]
@@ -43,29 +46,30 @@ class Talker:
 
     def __init__(self, *moves, steps=(NextStep(action="finish"),), summary=("The form is at /hidden/feedback.php.", [1])):
         self.moves, self.steps, self.summary = list(moves), list(steps), summary
-        self.calls_left, self.asked, self.efforts, self.before = 8, [], set(), lambda: None
+        self.calls_left, self.asked, self.efforts, self.before, self.told = 8, [], set(), lambda: None, []
 
     def fresh(self, effort="low"):
         self.calls_left, self.effort = 8, effort
         return self
 
     def ask(self, system, user, schema, max_output, strict=False):
-        assert strict is (schema is Move)       # in the strict form, Groq refused 3 of 8 real summaries
+        assert strict is issubclass(schema, Move)       # in the strict form, Groq refused 3 of 8 real summaries
         self.calls_left -= 1
         self.asked.append((schema, user))
+        self.told.append(system)
         self.efforts.add((schema.__name__, self.effort))
         self.before()
         if schema is Summary:
             answer = self.summary if isinstance(self.summary, Exception) else Summary(
                 points=[SummaryPoint(text=self.summary[0], results=self.summary[1])])
         else:
-            answer = (self.moves if schema is Move else self.steps).pop(0)
+            answer = (self.moves if issubclass(schema, Move) else self.steps).pop(0)
         if isinstance(answer, BaseException):
             raise answer
         return answer
 
     def users(self, schema):
-        return [user for s, user in self.asked if s is schema]
+        return [user for s, user in self.asked if issubclass(s, schema)]
 
 
 @pytest.fixture
@@ -1015,3 +1019,115 @@ def test_an_area_without_a_path_is_up_to_the_model(trap):
 def test_a_recon_without_a_model_would_not_know_the_wishes(talk, words, hinted):
     r = talk(Talker(DOWN), words)
     assert "No answer: Groq could not be reached. Try again later." in r.output and ("--no-ai" in r.output) is hinted
+
+
+# --- with the crew ---
+
+HELLO, BYE = TAOYAN.begins.lines[0], TAOYAN.ends.lines[0]
+SPEAKS, BESIDE = "  ✿ TaoYan    (^ω^)   ", " " * 22
+
+
+def proud(text, remark):
+    return InCharacter(action="reply", text=text, remark=remark)
+
+
+@pytest.fixture
+def lab(talk):
+    """A chat in the lab. `lab.lines` is what the crew showed."""
+    def go(*args, **kw):
+        stage = Stage()
+        for module in ("chat", "show"):
+            talk.monkeypatch.setattr(importlib.import_module(f"taoyan.cli.{module}"), "choose", lambda plain: stage.lab)
+        r = talk(*args, **kw)
+        go.lines = stage.lines
+        return r
+    go.at, go.site, go.opened, go.talk = talk.at, talk.site, talk.opened, talk
+    return go
+
+
+@pytest.mark.parametrize("ending", ["/quit", "exit", "/exit now", None])
+def test_a_chat_in_the_lab(lab, ending):
+    model = Talker(proud("Two devices.", "You could have counted yourself."), reply("SSH."))
+    r = lab(model, "how many are there?", "and what is open?", *([ending] if ending else []))
+    greeted = lab.lines.index(f"  ✿ TaoYan    (¬_¬)   {HELLO}")
+    assert r.exit_code == 0 and lab.lines[greeted - 1:] == [
+        "", f"  ✿ TaoYan    (¬_¬)   {HELLO}", "", SPEAKS + "Two devices.", BESIDE + "You could have counted yourself.", "", SPEAKS + "SSH.",
+        *(["", f"  ✿ TaoYan    (¬_¬)   {BYE}"] if ending else [])], lab.lines
+    assert "TaoYan" not in r.output
+
+
+def test_what_the_model_sees_of_the_crew(lab):
+    """What was said, also the greeting: the owner may answer it. But not in the part that it has to follow."""
+    model = Talker(proud("Which site?", None), proud("I see no form.", "Did you even build one?"), proud("I see.", ""))
+    lab(model, "hello", "the shop", "yes")
+    first, second, third = model.users(Move)
+    assert {schema for schema, _ in model.asked} == {InCharacter} and all(told.endswith(" " + CHARACTER) for told in model.told)
+    assert first.endswith(f"Conversation:\nTaoYan: {HELLO}\nOwner: hello\n") and "remark" not in second
+    assert third.endswith("TaoYan: I see no form.\nTaoYan's remark: Did you even build one?\nOwner: yes\n")
+    assert not any("Did you even build one?" in told for told in model.told)
+
+
+@pytest.mark.parametrize("remark", ["Port 22? Really?", "Look at /admin yourself.", "哼。", "It is OPEN!", "x" * 91, "Two\nlines."])
+def test_a_remark_that_breaks_a_rule_leaves_the_answer_alone(lab, remark):
+    model = Talker(proud("SSH: it is open.", remark), reply("Yes."))
+    lab(model, "what is open?", "sure?")
+    assert lab.lines[-4:] == ["", SPEAKS + "SSH: it is open.", "", SPEAKS + "Yes."] and len(model.asked) == 2
+    assert "remark:" not in model.users(Move)[1]
+
+
+def test_no_remark_twice(lab):
+    model = Talker(proud("One.", "Hmph. Obviously."), proud("Two.", "Hmph, obviously!"), proud("Three.", "Hmph. Finally."))
+    lab(model, "first?", "second?", "third?")
+    assert [line.strip() for line in lab.lines if line.startswith(BESIDE)] == ["Hmph. Obviously.", "Hmph. Finally."]
+
+
+@pytest.mark.parametrize("said", ["There is a link to /reset-db.", "There is a link to /reset-db. Shall I open it?"])
+@pytest.mark.parametrize("answer", ["yes", "no", "yes, open it"])
+def test_an_answer_to_a_remark_means_what_it_means_without_one(trap, lab, said, answer):
+    """A yes to a teasing question opens nothing."""
+    opened = []
+    for remark in (None, "Do you want me to break it?"):
+        model = Talker(proud(said, remark), look(None), reply("Fine."), steps=[NextStep(action="finish")])
+        r = lab(model, f"what is at {trap.at}?", answer, "n", unused=True)      # the last one for a question, if there is one
+        assert (BESIDE + "Do you want me to break it?" in lab.lines) is bool(remark and "?" not in said)
+        opened.append((trap.opened(), r.output.count("[y/N]")))
+        trap.site.seen.clear()
+    assert opened[0] == opened[1] and opened[0][0], opened
+
+
+def test_the_crew_in_a_whole_chat(lab):
+    """Each at its moment, and the model is asked as often as in a plain chat."""
+    script = dict(steps=[page("/products.php"), NextStep(action="finish")])
+    words = ("Hello", f"recon {lab.at}", "y", "does it set any cookies?", "/quit")
+    plain = Talker(reply(), reply("Yes, PHPSESSID."), **script)
+    lab.talk(plain, *words)
+    lab.site.seen.clear()
+    model = Talker(proud("Hello!", "You are loud."), proud("Yes, PHPSESSID.", "Sweet ones, even."), **script)
+    lab(model, *(word for word in words if word != "y"))        # it is registered now
+    assert [schema for schema, _ in plain.asked] == [Move if schema is InCharacter else schema for schema, _ in model.asked]
+    said = [line for line in lab.lines if line.strip()]
+    order = [f"(¬_¬)   {HELLO}", "Hello!", "You are loud.", DANDELION.begins.lines[0], "✓ [1] url_recon", "requests to Groq",
+             DANDELION.ends.lines[0], "SPECIMEN", "Yes, PHPSESSID.", "Sweet ones, even.", BYE]
+    places = [next(i for i, line in enumerate(said) if text in line) for text in order]
+    assert places == sorted(places), said
+    assert DAISY.begins.lines[0] not in "\n".join(said)
+
+
+def test_no_remark_after_a_refusal(lab):
+    """Nobody comments on trouble. The next message is not trouble any more."""
+    register(lab.talk)
+    model = Talker(look(lab.at), look("other.example.com"), proud("The other one is not registered.", "Told you."), proud("Yes.", "Fine, ask."),
+                   steps=[NextStep(action="finish")])
+    lab(model, f"compare {lab.at} with other.example.com", "are you sure?")
+    assert lab.lines[-5:] == ["", SPEAKS + "The other one is not registered.", "", SPEAKS + "Yes.", BESIDE + "Fine, ask."], lab.lines
+    assert "Told you." not in model.users(Move)[-1]
+
+
+def test_a_plain_chat_has_no_characters(talk):
+    register(talk)
+    model = Talker(reply(), reply("Yes."), steps=[NextStep(action="finish")])
+    r = talk(model, "Hello", f"recon {talk.at}", "sure?", "/quit")
+    assert {schema for schema, _ in model.asked} == {Move, NextStep, Summary} and not any(CHARACTER[:20] in told for told in model.told)
+    assert r.output.startswith("Messages and results go to Groq. /help shows what you can ask, /quit ends the chat.\n\nYou: ")
+    assert r.output.endswith("\nYou: TaoYan: Yes.\n\nYou: ") and not any(
+        line in r.output for who in (TAOYAN, DANDELION, DAISY) for says in (who.begins, who.ends) for line in says.lines)

@@ -11,7 +11,7 @@ import pytest
 from rich.cells import cell_len
 from rich.color import Color
 
-from taoyan.cli.crew import CREW, DAISY, DANDELION, TAOYAN, Says
+from taoyan.cli.crew import CHARACTER, CREW, DAISY, DANDELION, TAOYAN, Says
 from taoyan.cli.lab import Lab, flask
 from taoyan.cli.look import Look, Report
 from taoyan.scope.models import Check
@@ -106,8 +106,9 @@ def test_the_owner_can_shorten_the_lists(stage, says, said):
 @pytest.mark.parametrize("width, below", [(60, 3), (78, 3), (79, 2), (80, 2), (200, 2)])
 def test_boot_up(width, below):
     stage = Stage(width)
-    stage.lab.welcome()
+    said = stage.lab.welcome()
     text = "\n".join(stage.lines)
+    assert said == TAOYAN.begins.lines[0] and bare(text).endswith(bare(f"ends the chat. ✿ TaoYan (¬_¬) {said}"))
     assert "T A O Y A N   L A B" in text and "( ^ω^ )" in text and stage.screen.cursor
     assert [who.name for who in CREW] == ["Dandelion", "Daisy", "Violet", "Snapdragon", "Spider Lily", "Forget-me-not"]
     for who in CREW:
@@ -141,6 +142,34 @@ def test_taoyan_says_something(stage):
     stage.lab.say(["I did not get that."], sorry=True)
     assert stage.lines == ["", "  ✿ TaoYan    (^ω^)   Which port does your site use?",
                            "", "  ✿ TaoYan    (>_<)   I did not get that."]
+
+
+def test_a_remark_has_a_line_and_a_color_of_its_own(stage):
+    """So nobody takes it for a part of the answer."""
+    stage.lab.say(["Your MacBook is at 10.9.8.20,", "and SSH is open."], remark="Hmph. Do you even use that?")
+    assert stage.lines == ["", "  ✿ TaoYan    (^ω^)   Your MacBook is at 10.9.8.20,", " " * 22 + "and SSH is open.",
+                           " " * 22 + "Hmph. Do you even use that?"]
+    assert "\x1b[38;5;169mHmph. Do you even use that?\x1b[0m" in stage.raw and "9mYour" not in stage.raw and "9mand" not in stage.raw
+
+
+@pytest.mark.parametrize("width", range(6, 60))
+def test_a_remark_in_a_window_that_was_made_narrow(width):
+    stage, remark = Stage(width), "[bold]You[/] could have looked :smile: yourself, you know."
+    stage.lab.say(["It is open."], remark=remark)
+    assert bare("".join(stage.lines)).endswith("(^ω^)" + bare("It is open." + remark)) and "\x1b[1mYou" not in stage.raw
+    assert max(map(cell_len, stage.lines)) <= width or width < 22
+
+
+def test_taoyan_says_goodbye(stage):
+    stage.lab.bye()
+    assert stage.lines == ["", f"  ✿ TaoYan    (¬_¬)   {TAOYAN.ends.lines[0]}"]
+
+
+def test_the_model_is_told_who_taoyan_is():
+    """And of nobody who does not exist. The program looks for `remark`."""
+    assert Look.character == "" and Lab.character == CHARACTER and 0 < len(CHARACTER) <= 800
+    assert all(who.name in CHARACTER for who in CREW) and "`remark`" in CHARACTER and "`text`" in CHARACTER
+    assert not CHINESE.search(CHARACTER) and "\n" not in CHARACTER
 
 
 def test_what_is_said_cannot_look_like_someone_else(stage):
@@ -572,8 +601,9 @@ class Model:
         if "scan" in said:
             time.sleep(20)
         if "look" in said:
-            return Move(action="recon", target="localhost:8000")
-        return Move(action="reply", text=f"I heard {len(said.split())} words.")
+            return schema(action="recon", target="localhost:8000")
+        remark = {"remark": "Hmph. Is that all?"} if schema is not Move else {}
+        return schema(action="reply", text=f"I heard {len(said.split())} words.", **remark)
 recon.load_model = lambda look: (Model(), None)
 app(%r)
 """
@@ -612,9 +642,13 @@ def test_a_chat_at_a_real_terminal(program):
     assert terminal.ended() == 0
     lines = Screen().feed(terminal.sent.decode()).lines()
     asked = lines.index("You: look at localhost:8000")
-    assert lines[asked - 4:asked + 2] == ["You: Hello there", "", "  ✿ TaoYan    (^ω^)   I heard 2 words.", "",
-                                          "You: look at localhost:8000", "Machine:  localhost (this computer)"]
-    assert lines[-4:] == ["Register it? [y/N]: n", "Nothing was registered.", "", "You: /quit"]
+    assert lines[asked - 5:asked + 2] == ["You: Hello there", "", "  ✿ TaoYan    (^ω^)   I heard 2 words.",
+                                          " " * 22 + "Hmph. Is that all?", "", "You: look at localhost:8000",
+                                          "Machine:  localhost (this computer)"]
+    greeting, farewell = lines[lines.index("You: Hello there") - 2], lines[-1]
+    assert (greeting[:22], farewell[:22]) == ("  ✿ TaoYan    (¬_¬)   ",) * 2
+    assert greeting[22:] in TAOYAN.begins.lines and farewell[22:] in TAOYAN.ends.lines
+    assert lines[-6:-1] == ["Register it? [y/N]: n", "Nothing was registered.", "", "You: /quit", ""]
 
 
 def test_what_is_typed_while_it_thinks_is_the_next_message(program):
@@ -628,8 +662,8 @@ def test_what_is_typed_while_it_thinks_is_the_next_message(program):
     terminal.until("I heard 5 words.")
     lines = Screen().feed(terminal.sent.decode()).lines()
     said = lines.index("You: Hello")
-    assert lines[said:said + 5] == ["You: Hello", "", "  ✿ TaoYan    (^ω^)   I heard 1 words.", "", "You:"]
-    assert "Thinking" not in "\n".join(lines) and "three four five" in "\n".join(lines[said + 5:])
+    assert lines[said:said + 6] == ["You: Hello", "", "  ✿ TaoYan    (^ω^)   I heard 1 words.", " " * 22 + "Hmph. Is that all?", "", "You:"]
+    assert "Thinking" not in "\n".join(lines) and "three four five" in "\n".join(lines[said + 6:])
 
 
 def test_ctrl_c_while_it_thinks(program):
@@ -716,4 +750,7 @@ def test_plain_lines_at_a_terminal(program, args, setting):
     terminal.until("You: ")
     terminal.type("Hello\n")
     terminal.until("TaoYan: I heard 1 words.\n")
+    terminal.until("You: ", 2)
+    terminal.type("/quit\n")
+    assert terminal.ended() == 0 and terminal.shown.endswith("TaoYan: I heard 1 words.\n\nYou: /quit\n")
     assert "\x1b[?25" not in terminal.shown and "\x1b[38" not in terminal.shown and "Dandelion" not in terminal.shown

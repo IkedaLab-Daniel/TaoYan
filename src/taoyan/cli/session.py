@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 import typer
 
 from taoyan.agents.fixed import visited
-from taoyan.agents.taoyan.front import AFTER_STEP, EFFORT, Chat, Move, decide, impossible, not_shown
+from taoyan.agents.taoyan.front import AFTER_STEP, EFFORT, Chat, Move, decide, impossible, not_shown, remark_of
 from taoyan.agents.taoyan.orders import order, orders_scan
 from taoyan.agents.taoyan.steps import Impossible, Step, step
 from taoyan.agents.taoyan.targets import asks_for_scan, named_last, typed_target
@@ -33,10 +33,11 @@ _MAX_LINES, _MAX_LINE = 60, 2000
 
 
 class Session:
-    def __init__(self, model: Model, look: Look) -> None:
+    def __init__(self, model: Model, look: Look, greeting: str = "") -> None:
+        """`greeting` is what TaoYan said when the chat began. The first message can be an answer to it."""
         self._model = model
         self._look = look
-        self._chat = Chat()
+        self._chat = Chat([("taoyan", greeting)] if greeting else [])
         self._opened: dict[str, set[str]] = {}      # pages, by site
         # What the owner said about pages: after how many messages, at which site, which page, and whether to open it.
         self._answers: list[tuple[int, str, str, bool]] = []
@@ -63,6 +64,7 @@ class Session:
         move, hint, left, done = order(message), "", _DECISIONS, []
         by_rule = move is not None
         kept, sent_back = None, False       # a reply that the model was asked to think over: better than none
+        refused = False                     # then nobody jokes
         while True:
             if move is None:
                 left -= 1
@@ -75,7 +77,7 @@ class Session:
                 # The last decision can only be a reply, so there is no use in asking for a step then.
                 pages = self._not_opened(message) if left > 1 and not sent_back else []
                 if not pages:
-                    self._say(move.text)
+                    self._say(move.text, remark="" if refused else remark_of(move, self._chat))
                     return
                 move, hint, kept, sent_back = None, not_shown(pages), move, True
                 continue
@@ -91,7 +93,7 @@ class Session:
                 if not done:
                     self._say(str(e), e.sorry)
                     return
-                move, hint, left = None, impossible(str(e)), 1
+                move, hint, left, refused = None, impossible(str(e)), 1, True
                 continue
             if now.action == "recon" and not self._more(message, done):
                 return                  # the summary is the answer
@@ -232,14 +234,16 @@ class Session:
         """The model's decision. If it gives none, or the owner does not wait for it, `kept`."""
         try:
             with self._look.thinking():
-                return decide(self._model.fresh(EFFORT), self._chat, runs, only_reply, hint) or kept
+                return decide(self._model.fresh(EFFORT), self._chat, runs, only_reply, hint, self._look.character) or kept
         except (ModelUnavailable, KeyboardInterrupt):
             if kept is None:
                 raise
             return kept
 
-    def _say(self, text: str, sorry: bool = False) -> None:
-        self._look.say([plain(line, _MAX_LINE) for line in text.strip().splitlines()[:_MAX_LINES]], sorry)
+    def _say(self, text: str, sorry: bool = False, remark: str = "") -> None:
+        self._look.say([plain(line, _MAX_LINE) for line in text.strip().splitlines()[:_MAX_LINES]], sorry, remark)
+        if remark:
+            self._chat.remarks[len(self._chat.messages)] = remark
         self._note(text)
 
     def _note(self, text: str) -> None:
