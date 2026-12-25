@@ -178,6 +178,9 @@ bounding. (Call) This also helps the CLI when Groq throttling makes a run wait.
 
 # Part B — The MCP server
 
+Reworked on 2026-12-24, after the chat and the browser were built: `2026-12-24-mcp-server-design.md` replaces this
+part.
+
 ## What it is and how the owner uses it
 
 A stdio MCP server, `python -m taoyan.mcp_server --root <project>`, a thin adapter over the same

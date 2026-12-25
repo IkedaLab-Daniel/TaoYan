@@ -15,10 +15,9 @@ from taoyan.audit.log import AuditError, verify
 from taoyan.scope.models import Decision, Denied, Reason
 from taoyan.state import EngineLocked, StateDir, StateDirError
 from taoyan.store.db import RunRow, StoreError
-from taoyan.tools.run import Core, NoDataError, open_core
+from taoyan.tools.run import NO_MODEL, Core, NoDataError, open_core
 
 FAILED, USAGE, REFUSED = 1, 2, 3
-NO_MODEL = "none"           # the planner of a run made without AI
 
 
 def data_root() -> Path:

@@ -26,6 +26,8 @@ you have none, `.venv/bin/playwright install chromium` downloads a browser.
 .venv/bin/pip install -r requirements-browser.lock
 ```
 
+To let the Claude CLI plan a recon, see [Without Groq: the Claude CLI](#without-groq-the-claude-cli).
+
 Commands below are written as `taoyan`. Either run `source .venv/bin/activate` first, or type
 `.venv/bin/taoyan`. Run them from this folder, or set `TAOYAN_ROOT` to it: the data is in its `var/` folder.
 
@@ -50,6 +52,29 @@ Talk to it in your own words, for example:
 It needs a Groq key. Each message takes one request, a question about an earlier run takes two, and a recon takes
 up to eight more, so a free plan's limit per day allows only a few recons.
 
+## Without Groq: the Claude CLI
+
+When Groq is not available, an AI app that supports MCP can plan the recon instead. Install the package once, then
+let TaoYan say how to add it. It prints the command and the permission rules with your own paths:
+
+```sh
+.venv/bin/pip install -r requirements-mcp.lock
+taoyan mcp
+```
+
+Then ask Claude as you would ask in the chat. It needs no Groq key.
+
+- Claude can list your targets, start a recon, open pages that the site links to, and show runs. It cannot register
+  or remove a target. Do that in a terminal; it works while Claude is open.
+- TaoYan cannot see what you typed, so Claude names the target. With the printed rules it asks you before every
+  recon. TaoYan starts at most 10 of them in an hour.
+- What Claude writes is not saved. `taoyan show` shows what the run found.
+
+Claude can also run commands and change files on your computer, and TaoYan does not check those. Text on a website
+could try to give Claude orders. TaoYan passes on only short facts and marks them as data, but do not use this while
+Claude's permission questions are turned off. The rules that deny commands match their text, so they stop mistakes,
+not every way around them.
+
 ## Commands
 
 Register a site you own. TaoYan asks why you may test it, until when (at most 90 days), and for the name again:
@@ -73,6 +98,7 @@ taoyan recon localhost:8000
 | `taoyan chat` | Talk to TaoYan |
 | `taoyan recon my-site.example.com` | Recon, planned by Groq |
 | `taoyan recon my-site.example.com --no-ai` | The same checks in a fixed order and up to five linked pages, without a model |
+| `taoyan mcp` | How to use TaoYan from the Claude CLI |
 | `taoyan check my-site.example.com` | Says whether TaoYan may contact it, without contacting it |
 | `taoyan target list` | Every entry, including expired and removed ones |
 | `taoyan target remove my-site.example.com` | Withdraws the permission |
@@ -115,6 +141,7 @@ Others see some of this:
 - **DNS, RDAP (rdap.org and the domain's registry) and crt.sh** see the name being looked up.
 - **Groq** gets what you type in the chat and shortened results, also of local machines, but never the values of
   cookies or form fields. Use `--no-ai` to keep results on your computer.
+- **The company behind the AI app**, for Claude that is Anthropic, gets the same when you use the MCP server.
 
 Pages that your `robots.txt` disallows for every visitor, or for `TaoYan` by name, are not opened. If
 `robots.txt` cannot be read, only the home page is.

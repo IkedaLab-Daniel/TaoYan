@@ -25,6 +25,9 @@ agent = [
 browser = [
     "playwright>=1.66,<2",
 ]
+mcp = [
+    "mcp>=2.4,<3",
+]
 dev = [
     "pytest>=9,<10",
     "trustme>=1,<2",

@@ -10,7 +10,7 @@ CORE = {"scope", "audit", "tools", "store", "state.py"}
 AI = {"langgraph", "langchain", "langchain_core", "langchain_groq", "groq", "langsmith"}
 NETWORK = {"socket", "ssl", "http", "urllib.request", "asyncio", "httpx", "httpcore", "requests", "dns"}
 # Only this file may import it: it runs in a process of its own, and TaoYan works without the package.
-ONLY_IN = {"playwright": "tools/browser_process.py", "subprocess": "tools/browser.py"}
+ONLY_IN = {"playwright": "tools/browser_process.py", "subprocess": "tools/browser.py", "mcp": "mcp_server.py"}
 TOOLS_FOR_ALL = {"taoyan.tools.run", "taoyan.tools.results"}
 
 
@@ -43,7 +43,9 @@ def check_source(path: str, source: str) -> list[str]:
             found.append(f"{path}: {name} import")
         if part in CORE and (under(name, AI) or under(name, {"taoyan.agents", "taoyan.llm", "taoyan.cli"})):
             found.append(f"{path}: the core imports {name}")
-        if part in ("agents", "cli") and under(name, {"taoyan.tools"}) and name != "taoyan.tools" \
+        if part == "mcp_server.py" and under(name, AI | {"taoyan.llm", "taoyan.cli"}):
+            found.append(f"{path}: the server imports {name}")
+        if part in ("agents", "cli", "mcp_server.py") and under(name, {"taoyan.tools"}) and name != "taoyan.tools" \
                 and not under(name, TOOLS_FOR_ALL):
             found.append(f"{path}: imports the tool {name}")
         if part not in ("tools", "llm") and under(name, NETWORK):
@@ -77,6 +79,11 @@ def test_core_never_imports_ai():
     ("cli/x.py", "from ..tools import http"),
     ("tools/browser.py", "from playwright.sync_api import sync_playwright"),
     ("tools/x.py", "import subprocess"),
+    ("tools/x.py", "from mcp.server import MCPServer"),
+    ("cli/mcp.py", "import mcp"),
+    ("mcp_server.py", "from taoyan.llm.settings import load_settings"),
+    ("mcp_server.py", "from taoyan.tools.http import url_recon"),
+    ("mcp_server.py", "import httpx"),
     ("agents/x.py", "import importlib\nimportlib.import_module('httpx')"),
 ])
 def test_checker_catches(path, source):
@@ -91,6 +98,8 @@ def test_checker_catches(path, source):
     ("scope/x.py", "from urllib.parse import urlsplit"),
     ("tools/browser_process.py", "from playwright.sync_api import sync_playwright"),
     ("tools/browser.py", "import subprocess"),
+    ("mcp_server.py", "from mcp.server import MCPServer\nfrom taoyan.agents.facts import facts"),
+    ("cli/mcp.py", "from taoyan.mcp_server import make_server"),
 ])
 def test_checker_allows(path, source):
     assert check_source(path, source) == []

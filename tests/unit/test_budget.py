@@ -85,3 +85,13 @@ def test_page_files_are_counted_apart_but_share_the_time():
     with b.running():
         now[0] = 300
         assert not b.files.has_request()
+
+
+def test_left():
+    now = [0.0]
+    b = Budget(lambda: now[0], max_checks=3, max_requests=2, seconds=300)
+    b.take_check(), b.take_request()
+    assert b.left() == (2, 1)
+    with b.running():
+        now[0] = 300
+    assert b.left() == (0, 0)

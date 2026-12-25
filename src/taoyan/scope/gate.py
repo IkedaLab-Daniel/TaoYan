@@ -102,7 +102,7 @@ class Gate:
 
     def _check_stop(self) -> None:
         if self._state.stop_requested() is not False:
-            raise Denied(Reason.stop_file, "the STOP file exists")
+            raise Denied(Reason.stop_file, "it was stopped" if self._state.shutting_down else "the STOP file exists")
 
     def _active_site(self, raw: object) -> Site:
         """Steps 1 to 3: no STOP file, an exact registered name, inside its dates."""

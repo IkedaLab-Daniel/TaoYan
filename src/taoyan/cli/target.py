@@ -49,7 +49,8 @@ def register_local(core: Core, name: str) -> None:
         core.registry.check_new_local(name)
         typer.echo(f"Machine:  {name}{' (this computer)' if name == LOCALHOST else ''}\n"
                    "TaoYan may then look at every port of it that you name, until you remove it.\n"
-                   "Results of a run go to Groq, unless you use --no-ai. Only register a machine that is yours.")
+                   "Results of a run go to the AI that plans it: Groq, or the app that uses the MCP server. With --no-ai "
+                   "they stay here. Only register a machine that is yours.")
         read_ahead()        # and forget it: what was typed or pasted before the question cannot be its answer
         answer = typer.prompt("Register it? [y/N]", default="n", show_default=False)
         if answer.strip().lower() not in ("y", "yes"):      # not asked again: the next line of a paste could be a y

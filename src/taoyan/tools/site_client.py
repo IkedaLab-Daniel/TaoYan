@@ -63,18 +63,17 @@ class SiteClient:
         self._sleep = sleep
         self._clock = clock
         self._timeout = timeout
-        self._last: float | None = None
 
     def fetch(self, run_id: str, url: str, budget: Budget, site: Site | None = None,
               files: bool = False) -> Fetched:
         """One GET of a run that maps `site`. A redirect is returned, not followed. With `files` it is a file
         of a page in the browser: it has its own limits, and the owner's own machine is not given a pause."""
         if not (files and site is not None and site.local):
-            self._pace()
+            self._pace(budget)
         decision = self._gate.authorize_request(run_id, url, budget.files if files else budget, site)
         if not decision.allowed or not decision.addresses:
             return Fetched(url, refused=decision)
-        self._last = self._clock()
+        budget.last_request = self._clock()
         name, context = decision.hostname, self._ssl_context
         if is_local(name):
             # Asked by the name in the URL: an app can treat localhost and 127.0.0.1 as two sites.
@@ -113,8 +112,9 @@ class SiteClient:
             got.append(self.fetch(run_id, following, budget, site, files))
         return got
 
-    def _pace(self) -> None:
-        if self._last is not None:
-            left = self._last + INTERVAL - self._clock()
+    def _pace(self, budget: Budget) -> None:
+        """Wait until the last request of this run is long enough ago, also if another client made it."""
+        if budget.last_request is not None:
+            left = budget.last_request + INTERVAL - self._clock()
             if left > 0:
                 self._sleep(left)

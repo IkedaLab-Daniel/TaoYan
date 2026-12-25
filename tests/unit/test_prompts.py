@@ -115,8 +115,18 @@ def test_long_or_odd_goal():
 @pytest.mark.parametrize("browser, said", [
     (None, None), (BrowserFact(files=1, missing=0, sends=0, elsewhere=[]), None),
     (BrowserFact(files=1, missing=0, sends=0, elsewhere=["cdn.example.com", "localhost:8000"]), "scripts and data not loaded from cdn.example.com, localhost:8000"),
-    (BrowserFact(files=0, missing=0, sends=0, elsewhere=[], problem=NO_PLAYWRIGHT), "its scripts did not run")])
+    (BrowserFact(files=0, missing=0, sends=0, elsewhere=[], problem=NO_PLAYWRIGHT), "its scripts did not run, because Playwright is not installed")])
 def test_what_the_browser_missed_is_a_fact(browser, said):
     page = PageFact(url="http://localhost:8000/", status=200, browser=browser)
     text = facts([CheckResult(number=1, check="url_recon", status="ok", detail="", data=UrlData(base="http://localhost:8000", pages=[page]))], 1000)
     assert text == f"[1] url_recon: ok; http://localhost:8000/ 200{'; ' + said if said else ''}\n"
+
+
+def test_facts_can_have_more_room():
+    found = [CheckResult(number=1, check="subdomain_enum", status="ok", detail="", data=SUBS),
+             CheckResult(number=2, check="url_recon", status="ok", detail="",
+                         data=UrlData(base="https://a.example.com", pages=[PAGE], links=[clean(f"/p{i}") for i in range(50)]))]
+    few, more, none = facts(found, 9000), facts(found, 9000, names=50, links=50), facts(found, 9000, links=0)
+    assert "h9." in few and "h10." not in few and "/p9" in few and "/p10" not in few
+    assert "h49." in more and "h50." not in more and "/p49" in more
+    assert "links to" not in none

@@ -10,11 +10,11 @@ from urllib.parse import urlsplit
 import typer
 
 from taoyan.agents.fixed import run_fixed
-from taoyan.cli.common import FAILED, NO_MODEL, REFUSED, data_root, fail, opened, refusal
+from taoyan.cli.common import FAILED, REFUSED, data_root, fail, opened, refusal
 from taoyan.cli.show import render_run
 from taoyan.scope.models import Denied
 from taoyan.tools.results import CheckResult, Summary, UrlData
-from taoyan.tools.run import Core, Run
+from taoyan.tools.run import NO_MODEL, Core, Run
 
 if TYPE_CHECKING:
     from taoyan.llm.provider import Model
