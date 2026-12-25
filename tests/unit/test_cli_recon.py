@@ -7,8 +7,9 @@ from functools import partial
 import pytest
 from typer.testing import CliRunner
 
-from taoyan.agents.xun.state import NextStep
-from taoyan.cli import common, recon, target
+from taoyan.agents.recon.state import NextStep
+from taoyan.cli import common, recon, show, target
+from taoyan.cli.crew import DANDELION
 from taoyan.cli.main import app
 from taoyan.cli.show import report_of
 from taoyan.llm.provider import ModelUnavailable
@@ -67,6 +68,49 @@ def test_the_lab_says_the_same(cli, width):
     assert len(lines) > 25 and report.name == HOST and run_id in shown
     for text in (HOST, "[bold]My[/] shop", *lines):
         assert bare(text) in shown, text
+
+
+@pytest.fixture
+def stage(monkeypatch):
+    """What `recon` and `show` say in the lab."""
+    stage = Stage()
+    for command in (recon, show):
+        monkeypatch.setattr(command, "choose", lambda plain: stage.lab)
+    return stage
+
+
+OFF, BACK = (f"  ❋ Dandelion (^▽^)   {says.lines[0]}" for says in (DANDELION.begins, DANDELION.ends))
+
+
+def test_dandelion_goes_and_comes_back(cli, stage):
+    assert cli("recon", HOST, "--no-ai").exit_code == 0
+    frame = next(i for i, line in enumerate(stage.lines) if "SPECIMEN" in line)
+    assert stage.lines[:2] == ["", OFF] and stage.lines[frame - 2:frame] == [BACK, ""]
+    assert len([line for line in stage.lines if line.startswith("  ❋ Dandelion")]) == 2 + 4       # and a result for each check
+    said, run_id = len(stage.lines), stage.lines[-1].rpartition(" ")[2]
+    assert cli("show", run_id).exit_code == 0 and len(stage.lines) > said + 10
+    assert OFF not in stage.lines[said:] and BACK not in stage.lines[said:]
+
+
+def test_nobody_goes_where_the_scope_check_says_no(cli, stage):
+    assert cli("recon", "other.example.com", "--no-ai").exit_code == 3 and stage.lines == []
+
+
+@pytest.mark.parametrize("how", ["stop file", "ctrl-c", "site down"])
+def test_nobody_jokes_about_trouble(cli, stage, how):
+    send = cli.web.connector
+
+    def end(address, port):
+        if how == "ctrl-c":
+            raise KeyboardInterrupt
+        (cli.root / "var" / "STOP").touch()
+        return send(address, port)
+    if how == "site down":
+        cli.web.ports.update({80: 1, 443: 1})
+    else:
+        common.open_core.keywords["connector"] = end
+    cli("recon", HOST, "--no-ai")
+    assert stage.lines[:2] == ["", OFF] and BACK not in stage.lines and stage.screen.cursor
 
 
 def test_unregistered_host(cli):

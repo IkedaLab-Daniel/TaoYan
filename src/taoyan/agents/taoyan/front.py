@@ -3,13 +3,14 @@ it. This model cannot contact, register or remove anything."""
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from typing import Literal, Protocol
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from taoyan.agents.facts import DATA_RULE, cut, facts
+from taoyan.agents.taoyan.words import unaddressed
 from taoyan.llm.provider import InvalidAnswer
 from taoyan.tools.results import CheckResult, plain
 
@@ -17,6 +18,8 @@ LIMIT = 7500                # characters, system and user text together
 OUTPUT = 1500               # tokens, with those for thinking
 EFFORT = "medium"
 _MESSAGES, _LAST, _EARLIER, _LONGEST_HINT = 6, 1500, 350, 300
+_REMARKS, _LONGEST_REMARK = 3, 90
+_ROOM, _SHORTER = 1000, (200, 100, 50)      # with a character: what is kept free for results, by shorter earlier messages
 
 _SYSTEM = (
     "You are TaoYan, an assistant that maps websites, lab machines and networks for the person who owns them. You talk "
@@ -52,6 +55,9 @@ _UNREADABLE = ("The owner cannot read your last answer, because it was not in th
                "English.\n")
 # Letters that are not Latin. One alone can be part of a face, such as (^ω^).
 _OTHER_LETTERS = re.compile(r"[^\W\d_A-Za-z\u00aa\u00b5\u00ba\u00c0-\u024f\u1e00-\u1eff]{2,}")
+_OR_ONE_SIGN = re.compile(_OTHER_LETTERS.pattern + r"|[\u3400-\u9fff]")     # a Chinese one is a word by itself
+_QUESTION = re.compile(r"[?？؟](?!\w)")                                      # and not a part of /search?q=
+_NO_REMARK = re.compile(r" (?:none|null|empty|no remark)? ")                # by `_words`: only signs, or a word for nothing
 _ONLY_REPLY = "Choose reply now. Answer the owner's last message from what is known, and say what is still open.\n"
 AFTER_STEP = ("The results above come from a step for the owner's last message. If they answer it, choose reply and answer "
               "it. If not, choose the step that is still missing.\n")
@@ -79,6 +85,13 @@ class Move(BaseModel):
     run: int | None = Field(default=None, description="Only for open_run: the number of the run in the list.")
 
 
+class InCharacter(Move):
+    """What to do with the owner's last message."""
+    model_config = ConfigDict(title="Move")
+    remark: str | None = Field(default=None, description="Only for reply: one short remark of your character, shown below "
+                                                         "the text.")
+
+
 class Model(Protocol):
     def ask[T: BaseModel](self, system: str, user: str, schema: type[T], max_output: int, strict: bool = False) -> T: ...
 
@@ -89,12 +102,14 @@ class Chat:
     messages: list[tuple[Literal["owner", "taoyan"], str]] = field(default_factory=list)
     about: str = ""                                                 # the target of the run whose results are shown
     results: list[CheckResult] = field(default_factory=list)
+    remarks: dict[int, str] = field(default_factory=dict)           # by the place of the answer in `messages`
 
     def typed(self) -> list[str]:
-        return [text for who, text in self.messages if who == "owner"]
+        """The owner's messages, as the rules read them."""
+        return [unaddressed(text) for who, text in self.messages if who == "owner"]
 
     def replies(self) -> list[str]:
-        """What TaoYan said right before each message of the owner."""
+        """What TaoYan said right before each message of the owner, without the remarks."""
         found, said = [], []
         for who, text in self.messages:
             if who == "owner":
@@ -106,43 +121,76 @@ class Chat:
 
 
 def front_prompt(chat: Chat, runs: Sequence[str], correction: str = "", only_reply: bool = False,
-                 hint: str = "") -> tuple[str, str]:
+                 hint: str = "", character: str = "") -> tuple[str, str]:
+    system = f"{_SYSTEM} {character}" if character else _SYSTEM
     listed = "\n" + "\n".join(f"{i}. {cut(r, 120)}" for i, r in enumerate(runs, 1)) if runs else " none"
     before = f"Earlier runs:{listed}\n"
-    talk = chat.messages[-_MESSAGES:]
-    # What TaoYan noted about its steps can follow it.
-    newest = max((i for i, (who, _) in enumerate(talk) if who == "owner"), default=len(talk) - 1)
-    after = ("Conversation:\n" + "".join(
-        cut(f"{'Owner' if who == 'owner' else 'TaoYan'}: {_tidy(text)}", _LAST if i == newest else _EARLIER) + "\n"
-        for i, (who, text) in enumerate(talk))
-             + hint + (_ONLY_REPLY if only_reply else "") + correction)
     if chat.results:
         before += f"Results of the run of {chat.about}:\n<data>\n"
-        after = "</data>\n" + after
-        before += facts(chat.results, LIMIT - len(_SYSTEM) - len(before) - len(after))
-    return _SYSTEM, before + after
+    for longest in (_EARLIER, *(_SHORTER if character else ())):
+        after = (("</data>\n" if chat.results else "") + "Conversation:\n" + "".join(_talk(chat, longest))
+                 + hint + (_ONLY_REPLY if only_reply else "") + correction)
+        left = LIMIT - len(system) - len(before) - len(after)
+        if left >= (_ROOM if chat.results else 0):
+            break
+    return system, before + (facts(chat.results, left) if chat.results else "") + after
+
+
+def _talk(chat: Chat, longest: int) -> Iterator[str]:
+    """The last messages, each at most `longest` characters, but the owner's last one has room for more. What TaoYan noted
+    about its steps can follow it."""
+    first = max(len(chat.messages) - _MESSAGES, 0)
+    talk = list(enumerate(chat.messages))[first:]
+    newest = max((i for i, (who, _) in talk if who == "owner"), default=len(chat.messages) - 1)
+    remarks = sorted(i for i in chat.remarks if i >= first)[-_REMARKS:]
+    for i, (who, text) in talk:
+        yield cut(f"{'Owner' if who == 'owner' else 'TaoYan'}: {_tidy(text)}", _LAST if i == newest else longest) + "\n"
+        if i in remarks:
+            yield f"TaoYan's remark: {cut(_tidy(chat.remarks[i]), _LONGEST_REMARK)}\n"
 
 
 def _tidy(text: str) -> str:
     return plain(" ".join(text.split()), _LAST)
 
 
-def _is_unreadable(text: str, chat: Chat, shown: str) -> bool:
+def remark_of(move: Move, chat: Chat) -> str:
+    """The remark that is shown below a reply. It is empty if it could be taken for a finding, cannot be read, says nothing
+    or something again, or would stand between a question and the owner's answer."""
+    remark = (move.remark or "").strip() if isinstance(move, InCharacter) and move.action == "reply" else ""
+    if len(remark.splitlines()) != 1 or _QUESTION.search(move.text or ""):
+        return ""
+    remark = plain(remark).strip()
+    said = [*chat.remarks.values(), *(text for who, text in chat.messages if who == "taoyan")]
+    if (_NO_REMARK.fullmatch(_words(remark)) or len(remark) > _LONGEST_REMARK or "/" in remark
+            or any(c.isnumeric() for c in remark) or _is_unreadable(remark, chat, "", _OR_ONE_SIGN)
+            or _words(remark) in map(_words, said) or _words(remark) in _words(move.text or "")):
+        return ""
+    return remark
+
+
+def _words(text: str) -> str:
+    return f" {' '.join(re.findall(r'\w+', text.casefold()))} "
+
+
+def _is_unreadable(text: str, chat: Chat, shown: str, letters: re.Pattern[str] = _OTHER_LETTERS) -> bool:
     """Whether `text` has words in letters that the owner never typed, such as Chinese ones. Those that are in `shown`, what
     the model was given, can be a quote, such as the title of a page."""
-    return (not any(_OTHER_LETTERS.search(typed) for typed in chat.typed())
-            and any(word not in shown for word in _OTHER_LETTERS.findall(text)))
+    return (not any(letters.search(typed) for typed in chat.typed())
+            and any(word not in shown for word in letters.findall(text)))
 
 
-def decide(model: Model, chat: Chat, runs: Sequence[str], only_reply: bool = False, hint: str = "") -> Move | None:
+def decide(model: Model, chat: Chat, runs: Sequence[str], only_reply: bool = False, hint: str = "",
+           character: str = "") -> Move | None:
     """The model's answer to the last message, or None if it twice gave none that can be used. `hint` is what it is told
-    about the steps before. A reply that the owner cannot read is sent back once: better than none."""
+    about the steps before. A reply that the owner cannot read is sent back once: better than none. With a `character` the
+    answer can have a remark; nothing is asked again because of that."""
+    form = InCharacter if character else Move
     kept, correction = None, ""
     for _ in range(2):
-        system, user = front_prompt(chat, runs, correction, only_reply, hint)
+        system, user = front_prompt(chat, runs, correction, only_reply, hint, character)
         correction = _CORRECTION
         try:
-            move = model.ask(system, user, Move, OUTPUT, strict=True)       # or a reply can come without its text
+            move = model.ask(system, user, form, OUTPUT, strict=True)       # or a reply can come without its text
         except InvalidAnswer:
             continue
         if move.action == "reply":

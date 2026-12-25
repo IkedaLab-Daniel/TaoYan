@@ -6,7 +6,7 @@ import re
 
 from taoyan.agents.taoyan.exclusions import OPEN, SOME
 from taoyan.agents.taoyan.targets import named_last
-from taoyan.agents.taoyan.words import APP, LATER, LEAD, POLITE, Part, is_question
+from taoyan.agents.taoyan.words import APP, LATER, LEAD, NAMES, POLITE, Part, is_question
 
 # A path is asked about if the word before it is one of these,
 _ASKING = frozenset("""is are was were does do did has have can could isnt arent doesnt didnt hasnt wasnt what whats which who why
@@ -97,7 +97,7 @@ _OPEN_IT = re.compile(LEAD + r"(?:open|visit|load|go to) (?:it|them|these|those|
 # takes a polite `can you` away from the start for good.
 _ABOUT_US = re.compile(
     LEAD + r"+(?:(?:what|which|why|how|when|where) )?(?:is|are|am|do|does|did|will|would|can|could|may|should|have|has|had|was|were) "
-           r"(?:i|you|u|we|taoyan|(?<!can )(?<!could )(?:some|any)(?:one|body))\b")
+           rf"(?:i|you|u|we|{NAMES}|(?<!can )(?<!could )(?:some|any)(?:one|body))\b")
 _WHAT_WE_SEE = re.compile(LEAD + r"(?:what|why|which \w+) (?:do|can) (?:i|you|u|we) (?:get|see|find|think|know|say)\b")
 _ACTING = re.compile(
     LEAD + r"+.*?(?:\bhow to\b|\b(?:i|you|u|we|ill|well|youll) (?:(?:can|could|should|may|must|would|will|have to|need to) )?"

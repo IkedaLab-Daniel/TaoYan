@@ -1,7 +1,7 @@
 # TaoYan
 
-A personal, authorization-aware security-testing project. The first part is Xún, a recon agent that maps
-websites, lab machines and networks you have registered as your own and never contacts anything else.
+A personal, authorization-aware security-testing project. The first part is Dandelion, a recon agent that maps websites,
+lab machines and networks you have registered as your own and never contacts anything else.
 
 Use it only on sites, machines and networks you own.
 
@@ -74,23 +74,30 @@ day allows only a few recons.
 At a terminal, `chat`, `recon`, `scan` and `show` look like a small laboratory. The chat begins like this:
 
 ```text
-    ∧,,,∧     ┬─┬
-   ( ^ω^ )    │°│      讨厌  T A O Y A N   L A B
+    ∧,,,∧✿    ┬─┬
+   ( ^ω^ )    │°│      T A O Y A N   L A B
    /  v  \づ ╱ o ╲     Recon for sites, machines and networks you own.
    |__:__|  ╱▄▄▄▄▄╲
 
-   寻 Xún   (･ω･) awake     隙 Xì    (-_-) zzz     潜 Qián  (-_-) zzz
-   测 Cè    (･ω･) awake     破 Pò    (-_-) zzz     述 Shù   (-_-) zzz
+   ❋ Dandelion (･ω･) awake   ✾ Violet     (-_-) zzz   ✻ Spider Lily   (-_-) zzz
+   ❁ Daisy     (･ω･) awake   ❃ Snapdragon (-_-) zzz   ❀ Forget-me-not (-_-) zzz
 
    Messages and results go to Groq.
    /help shows what you can ask, /quit ends the chat.
+
+  ✿ TaoYan    (¬_¬)   You again? Fine. What do you want me to look at?
 ```
 
-TaoYan talks with you. Xún does the recons and finds the devices in a network. Cè measures their ports, while a flask
-fills with the ports that were really tried. The other agents are asleep until they are built.
+Each agent has the name of a flower that reminds you of its job. TaoYan, the Black Rose, talks with you: a genius who never
+admits that she cares. Dandelion, who never sits still, does the recons and finds the devices in a network. Daisy counts
+their open ports one by one, while a flask fills with the ports that were really tried. The others are asleep until they
+are built.
 
-- `--plain` shows plain lines instead, for example to copy them. A file, a pipe, a job in the background and a window
-  narrower than 60 columns get plain lines without it.
+- You can call them by name, as in "Daisy, scan my network". It changes nothing about what is done.
+- Below an answer TaoYan may add a remark in her own color. It is never a finding, and it takes no extra request to Groq.
+  What the others say comes from the lists in `src/taoyan/cli/crew.py`. You can change them there.
+- `--plain` shows plain lines without characters instead, for example to copy them. A file, a pipe, a job in the
+  background and a window narrower than 60 columns get plain lines without it.
 - `NO_COLOR=1` keeps the lab and leaves out the colors.
 
 ## Scan your network
@@ -273,11 +280,14 @@ and shows which decisions were right:
 
 ```sh
 .venv/bin/python evals/chat.py
+.venv/bin/python evals/chat.py --plain
 .venv/bin/python evals/chat.py --no-rules --effort low
 TAOYAN_LLM_MODEL=openai/gpt-oss-20b .venv/bin/python evals/chat.py
 ```
 
-It judges one decision for each message, not what the chat does after it. It contacts no site and opens none of your
-runs. It uses your key and up to about 50,000 tokens, and takes several minutes because of Groq's limit per minute. A
-difference of one or two messages can be chance. Another model has to accept a reasoning effort of `low`, `medium` or
-`high`, and Groq's structured outputs (`json_schema`), as Groq's two gpt-oss models do.
+It judges one decision for each message, not what the chat does after it. TaoYan has her character there, as in the lab,
+and each of her remarks is shown. With `--plain` it asks without the character, so you can see whether that costs right
+decisions. It contacts no site and opens none of your runs. It uses your key and up to about 60,000 tokens, and takes
+several minutes because of Groq's limit per minute. A difference of one or two messages can be chance. Another model has
+to accept a reasoning effort of `low`, `medium` or `high`, and Groq's structured outputs (`json_schema`), as Groq's two
+gpt-oss models do.

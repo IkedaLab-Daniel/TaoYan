@@ -1,8 +1,10 @@
 """Measures how well the chat decides what to do. It has 30 messages as the owner types them, each with one right decision,
-mostly the first, and asks Groq as the chat would. What the chat does after that is not judged, nor is the program's
-check before a reply. It contacts no site, and opens neither the registry nor saved runs.
+mostly the first, and asks Groq as the chat in the lab would, with TaoYan's character, or with --plain as the plain chat.
+What the chat does after that is not judged, nor are her remarks or the program's check before a reply. It contacts no site,
+and opens neither the registry nor saved runs.
 
     python evals/chat.py
+    python evals/chat.py --plain
     python evals/chat.py --no-rules --effort low
     TAOYAN_LLM_MODEL=openai/gpt-oss-20b python evals/chat.py
 """
@@ -14,10 +16,11 @@ from typing import Annotated, Literal
 
 import typer
 
-from taoyan.agents.taoyan.front import AFTER_STEP, EFFORT, Chat, Move, decide
+from taoyan.agents.taoyan.front import AFTER_STEP, EFFORT, Chat, InCharacter, Move, decide, remark_of
 from taoyan.agents.taoyan.orders import order
 from taoyan.agents.taoyan.steps import Impossible, step
 from taoyan.cli.common import data_root, fail
+from taoyan.cli.crew import CHARACTER, TAOYAN
 from taoyan.cli.look import Look
 from taoyan.llm.provider import Model, ModelUnavailable
 from taoyan.llm.settings import SettingsError, load_settings
@@ -54,8 +57,10 @@ class Case:
                              "localhost:8000, 2026-12-24 21:15, completed")
     hint: str = ""                  # what the model is told in a later step for the same message
 
-    def chat(self) -> Chat:
-        return Chat([*self.before, ("owner", self.message)], self.about, list(self.results))
+    def chat(self, greeting: str = "") -> Chat:
+        """The conversation. In the lab it began with a greeting."""
+        greeted = [("taoyan", greeting)] if greeting else []
+        return Chat([*greeted, *self.before, ("owner", self.message)], self.about, list(self.results))
 
 
 # --- made-up results ---
@@ -161,12 +166,22 @@ def wrong(case: Case, move: Move | None) -> str | None:
     return None
 
 
+def remark(chat: Chat, move: Move | None) -> str | None:
+    """The remark that came with a reply, and whether the chat would show it."""
+    made = plain((move.remark or "").strip(), _SHOWN) if isinstance(move, InCharacter) else ""
+    if not made:
+        return None
+    return f"remark: {made}" if remark_of(move, chat) else f"remark that is not shown: {made}"
+
+
 app = typer.Typer(add_completion=False)
 
 
 @app.command()
 def main(effort: Annotated[Literal["low", "medium", "high"], typer.Option(help="How long the model thinks.")] = EFFORT,
-         rules: Annotated[bool, typer.Option(help="Let the rules decide about clear orders, as in the chat.")] = True) -> None:
+         rules: Annotated[bool, typer.Option(help="Let the rules decide about clear orders, as in the chat.")] = True,
+         is_plain: Annotated[bool, typer.Option("--plain", help="Ask as the plain chat, without TaoYan's character.")] = False,
+         ) -> None:
     """Ask Groq what to do with each message, and show what was right."""
     try:
         settings = load_settings(data_root(), os.environ)
@@ -175,17 +190,20 @@ def main(effort: Annotated[Literal["low", "medium", "high"], typer.Option(help="
     if settings is None:
         fail(f"there is no GROQ_API_KEY in {data_root() / '.env'}")
     model = Model(settings, sleep=Look().wait)
-    typer.echo(f"{settings.model}, effort {effort}, {'with' if rules else 'without'} rules\n")
+    how = f"{'with' if rules else 'without'} rules, {'plain' if is_plain else 'in character'}"
+    typer.echo(f"{settings.model}, effort {effort}, {how}\n")
     right = done = asked = 0
     problem = None
-    for case in CASES:
+    greetings = TAOYAN.begins.lines
+    for i, case in enumerate(CASES):
         move = order(case.message) if rules and not case.hint else None     # rules only decide about the first step
         by = "rule" if move else "model"
+        chat = case.chat("" if is_plain else greetings[i % len(greetings)])
         if move is None:
             fresh = model.fresh(effort)
             before = fresh.calls_left
             try:
-                move = decide(fresh, case.chat(), case.runs, hint=case.hint)
+                move = decide(fresh, chat, case.runs, hint=case.hint, character="" if is_plain else CHARACTER)
             except ModelUnavailable as e:
                 problem = str(e)
             except KeyboardInterrupt:
@@ -203,6 +221,8 @@ def main(effort: Annotated[Literal["low", "medium", "high"], typer.Option(help="
                 typer.echo(f"     noted: {plain(move.wants, _SHOWN)} / missing: {plain(move.missing, _SHOWN) or 'nothing'}")
             if move and move.text:
                 typer.echo(f"     said:  {plain(move.text, _SHOWN)}")
+        if said := remark(chat, move):
+            typer.echo(f"     {said}")
     typer.echo(f"\n{right} of {done} right, {asked} requests to Groq")
     if problem:
         fail(f"This ended early: {problem}")

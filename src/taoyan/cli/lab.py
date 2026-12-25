@@ -1,8 +1,9 @@
-"""The lab: what `look.py` prints, shown with the crew. It adds faces, colors and movement, but no facts, and leaves
-none out. All text goes through `Text`: what a site, a device or a model wrote is never read as markup."""
+"""The lab: what `look.py` prints, shown with the crew. It adds faces, colors, movement and what they say, but no facts, and
+leaves none out. All text goes through `Text`: what a site, a device or a model wrote is never read as markup."""
 from __future__ import annotations
 
 import os
+import random
 import re
 import signal
 import threading
@@ -19,21 +20,22 @@ from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
-from taoyan.cli.crew import ASLEEP, CE, CREW, TAOYAN, XUN, Member
+from taoyan.cli.crew import ASLEEP, CHARACTER, CREW, DAISY, DANDELION, TAOYAN, Member, Says
 from taoyan.cli.devices import count, devices_of, missing, ports
 from taoyan.cli.keyboard import in_front, unseen
 from taoyan.cli.look import Look, Report, checked, scanned, starting
 from taoyan.scope.models import Check
-from taoyan.tools.results import CheckResult, DeviceData, NetworkData, plain
+from taoyan.tools.results import CheckResult, DeviceData, NetworkData, UrlData, plain
 from taoyan.tools.run import Run, Watcher
 
 _PER_SECOND = 8             # how often moving lines are drawn
 _LOCKED = 0.5               # seconds at most that Ctrl-Z waits for a drawing to be complete
 _WAKES = 0.15               # seconds between two that wake up
 _SIDE = 2                   # cells left of everything
-_BESIDE = 22                # cells for a name and a face
+_NAME = 9                   # cells for a name before a face
+_BESIDE = 22                # cells for both, with the flower
 _NARROW = 20                # with fewer cells beside them, a text starts below them
-_THREE = 76                 # cells for three agents beside each other
+_THREE = 79                 # cells for three agents beside each other
 _LONGEST_BAR = 30
 _NARROWEST = 40             # cells inside a card
 _LISTED = 30                # so many open ports of a device in a network get a line each
@@ -45,8 +47,8 @@ _COMMAND = re.compile(r"(?<=: )(?=(?:taoyan|\.venv/bin/\w+) )")
 _MARKS = {"✓": "green", "-": "yellow", "✗": "red"}
 _BEGINS = {Check.dns_lookup: "Looking up its DNS records", Check.url_recon: "Opening the home page",
            Check.osint_recon: "Looking up its registration", Check.subdomain_enum: "Looking for names below it"}
-# The scientist, with room for the eyes, and a flask.
-_SCENE = ((" ∧,,,∧     ", "┬─┬"), ("( {eyes[0]}ω{eyes[1]} )    ", "│°│"), ("/  v  \\づ ", "╱ o ╲"),
+# The scientist, with room for the eyes and the flower at the ear, and a flask.
+_SCENE = ((" ∧,,,∧{flower}    ", "┬─┬"), ("( {eyes[0]}ω{eyes[1]} )    ", "│°│"), ("/  v  \\づ ", "╱ o ╲"),
           ("|__:__|  ", "╱▄▄▄▄▄╲"))
 # The flask of a scan: what is around the inside of each row, and how wide that is.
 _FLASK = (("   │", 3, "│   "), ("   │", 3, "│   "), ("  ╱", 5, "╲  "), (" ╱", 7, "╲ "),
@@ -55,12 +57,17 @@ _FLASK_WIDTH = 11
 
 
 class Lab(Look):
-    def __init__(self, console: Console, sleep: Callable[[float], None] = time.sleep) -> None:
+    character = CHARACTER
+
+    def __init__(self, console: Console, sleep: Callable[[float], None] = time.sleep,
+                 choose: Callable[[Sequence[str]], str] = random.choice) -> None:
         self._console = console
         self._sleep = sleep
+        self._choose = choose
+        self._last: dict[Says, str] = {}        # the line of each that was said last
         self._doing = ""            # what the moving line says
 
-    def welcome(self) -> None:
+    def welcome(self) -> str:
         awake: list[Member] = []
         with self._moving(lambda: self._boot(awake), auto_refresh=False) as live:
             live.refresh()
@@ -70,11 +77,16 @@ class Lab(Look):
                     awake.append(who)
                     live.refresh()
         self._console.print(Text("\n   Messages and results go to Groq.\n"
-                                 "   /help shows what you can ask, /quit ends the chat."))
+                                 "   /help shows what you can ask, /quit ends the chat.\n"))
+        return self.speak(TAOYAN, TAOYAN.begins)
 
-    def say(self, lines: list[str], sorry: bool = False) -> None:
+    def bye(self) -> None:
         self._console.print()
-        self._print(TAOYAN, TAOYAN.trouble if sorry else TAOYAN.glad, lines)
+        self.speak(TAOYAN, TAOYAN.ends)
+
+    def say(self, lines: list[str], sorry: bool = False, remark: str = "") -> None:
+        self._console.print()
+        self._print(TAOYAN, TAOYAN.trouble if sorry else TAOYAN.glad, lines, remark)
 
     @contextmanager
     def thinking(self) -> Iterator[None]:
@@ -96,14 +108,19 @@ class Lab(Look):
         def ended(result: CheckResult) -> None:
             if planned:
                 self._doing = "Thinking"
-            self.tell(XUN, result, checked(result))
+            self.tell(DANDELION, result, checked(result))
         run.on_check = begins
         self._console.print()
-        with self._working(XUN):
+        self.speak(DANDELION, DANDELION.begins)
+        with self._working(DANDELION):
             yield ended
 
+    def returned(self, run: Run, complete: bool) -> None:
+        if complete and any(r.status == "ok" and isinstance(r.data, UrlData) for r in run.results):
+            self.speak(DANDELION, DANDELION.ends)
+
     def asked(self, used: int, allowed: int) -> None:
-        self._print(XUN, XUN.calm, [f"requests to Groq: {used} of {allowed}"])
+        self._print(DANDELION, DANDELION.calm, [f"requests to Groq: {used} of {allowed}"])
 
     @contextmanager
     def scan(self) -> Iterator[Watcher]:
@@ -157,33 +174,49 @@ class Lab(Look):
         """One result, by the agent that got it."""
         self._print(who, who.glad if result.status == "ok" else who.trouble, [text])
 
-    def _print(self, who: Member, face: str, lines: Sequence[str]) -> None:
-        self._console.print(Trimmed(self._line(who, face, lines, self._console.width)))
+    def speak(self, who: Member, says: Says | None) -> str:
+        """One of these lines, which is returned. It is another one than the last time, if there are several."""
+        if says is None or not says.lines:
+            return ""
+        line = self._choose([line for line in says.lines if line != self._last.get(says)] or says.lines)
+        self._last[says] = line
+        self._print(who, says.face, [line])
+        return line
 
-    def _line(self, who: Member, face: str, lines: Sequence[str], width: int) -> RenderableType:
-        """Name, face and text. Further lines start below the text, so that they cannot look like someone else's."""
-        sign = who.sign + " " * (4 - cell_len(who.sign))
-        name = Text.assemble(" " * _SIDE, (f"{sign} {who.name:<6} ", f"bold {who.color}"), (face, who.color))
-        if width < _BESIDE + _NARROW:
-            return Group(name, *(row for line in lines for row in rows(self._console, line, width)))
-        width -= _BESIDE
+    def _print(self, who: Member, face: str, lines: Sequence[str], remark: str = "") -> None:
+        self._console.print(Trimmed(self._line(who, face, lines, self._console.width, remark)))
+
+    def _line(self, who: Member, face: str, lines: Sequence[str], width: int, remark: str = "") -> RenderableType:
+        """Name, face and text, and a remark in the color of `who`. Further lines start below the text, so that they cannot
+        look like someone else's."""
+        name = Text.assemble(" " * _SIDE, (f"{who.flower} {who.name:<{_NAME}} ", f"bold {who.color}"), (face, who.color))
+        is_narrow = width < _BESIDE + _NARROW
+        width -= 0 if is_narrow else _BESIDE
+        said = [row for line in lines for row in rows(self._console, line, width)]
+        for row in rows(self._console, remark, width) if remark else ():
+            row.stylize(who.color)
+            said.append(row)
+        if is_narrow:
+            return Group(name, *said)
         grid = Table.grid()
         grid.add_column(width=_BESIDE, no_wrap=True)
         grid.add_column(width=width, overflow="fold")
-        grid.add_row(name, Group(*(row for line in lines for row in rows(self._console, line, width))))
+        grid.add_row(name, Group(*said))
         return grid
 
     def _boot(self, awake: Sequence[Member]) -> RenderableType:
         eyes = "^^" if TAOYAN in awake else "--"
-        scene = Text("\n").join(Text.assemble((left.format(eyes=eyes), TAOYAN.color), (right, XUN.color))
-                                for left, right in _SCENE)
+        scene = Text("\n").join(Text.assemble((left.format(eyes=eyes, flower=TAOYAN.flower), TAOYAN.color),
+                                              (right, DANDELION.color)) for left, right in _SCENE)
         top = Table.grid(padding=(0, 4, 0, 0))
-        top.add_row(scene, Text.assemble("\n", (f"{TAOYAN.sign}  T A O Y A N   L A B", f"bold {TAOYAN.color}"),
+        top.add_row(scene, Text.assemble("\n", ("T A O Y A N   L A B", f"bold {TAOYAN.color}"),
                                          "\nRecon for sites, machines and networks you own."))
-        crew = Table.grid(padding=(0, 5, 0, 0))
+        crew = Table.grid(padding=(0, 3, 0, 0))
         below = 2 if self._console.width >= _THREE else 3
-        for i in range(below):
-            crew.add_row(*(_badge(who, who in awake) for who in CREW[i::below]))
+        columns = [CREW[i:i + below] for i in range(0, len(CREW), below)]
+        for beside in zip(*columns):
+            crew.add_row(*(_badge(who, who in awake, max(len(other.name) for other in column))
+                           for who, column in zip(beside, columns)))
         return Padding(Group(Text(), top, Text(), crew), (0, 0, 0, _SIDE + 1))
 
 
@@ -252,12 +285,14 @@ class Experiment(Watcher):
 
     def __init__(self, lab: Lab) -> None:
         self._lab = lab
-        self._who, self._doing = CE, ""
+        self._who, self._doing = DAISY, ""
         self._done, self._total, self._open, self._what = 0, 0, 0, ""
         self._left: list[str] = []          # the devices of a network that were not looked at yet
+        self._fine = True                   # until something is refused or fails
 
     def started(self, name: str) -> None:
-        self._who, self._doing = XUN if "/" in name else CE, starting(name)
+        self._who, self._doing = DANDELION if "/" in name else DAISY, starting(name)
+        self._lab.speak(self._who, self._who.begins)
 
     def progress(self, done: int, total: int, found: int) -> None:
         self._done, self._total, self._open = done, total, found
@@ -266,16 +301,21 @@ class Experiment(Watcher):
 
     def found(self, result: CheckResult) -> None:
         d = result.data
+        self._fine = self._fine and result.status == "ok"
         self._lab.tell(self._who, result, scanned(result))
         if isinstance(d, NetworkData):
-            self._who, self._left = CE, [x.address for x in d.devices]
+            self._who, self._left = DAISY, [x.address for x in d.devices]
             self._total, self._what = len(d.devices), " device" if len(d.devices) == 1 else " devices"
+            if self._left and self._fine:
+                self._lab.speak(DAISY, DAISY.begins)
         elif self._left:                    # also a device that could not be looked at
             self._left.pop(0)
             self._done += 1
             self._open += len(d.ports) + d.more if isinstance(d, DeviceData) else 0
         if self._left:
             self._doing = f"Looking at {self._left[0]}"
+        elif self._fine and isinstance(d, DeviceData):
+            self._lab.speak(DAISY, DAISY.ends)
 
     def draw(self) -> RenderableType:
         if not self._doing:                 # the scope check still decides whether there is a scan
@@ -365,7 +405,7 @@ def _card(report: Report) -> Card:
         left = f"{len(d.ports) + d.more:,} open of {d.tried:,}"
     found = [_network(devices)] if network is not None else [line for _, _, d in devices for line in _device(d)]
     return Card(name, [report.head, found, *([note] for note in missing(report.devices)), *report.blocks], left,
-                f"filed: {report.id[:8]}", (CE if devices else XUN).color)
+                f"filed: {report.id[:8]}", (DAISY if devices else DANDELION).color)
 
 
 def _device(d: DeviceData) -> list[str | RenderableType]:
@@ -405,8 +445,8 @@ def _columns(between: int, number: int) -> Table:
     return grid
 
 
-def _badge(who: Member, awake: bool) -> Text:
-    name = f"{who.sign} {who.name:<5} "
+def _badge(who: Member, awake: bool, wide: int) -> Text:
+    name = f"{who.flower} {who.name:<{wide}} "
     if awake:
         return Text.assemble((name, f"bold {who.color}"), (who.calm, who.color), " awake")
     return Text(name + ASLEEP, "dim")

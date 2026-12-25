@@ -1,7 +1,9 @@
 """How the owner's sentences are read, and which words say what is not wanted."""
+import time
+
 import pytest
 
-from taoyan.agents.taoyan.words import is_question, limits, sentences, wanted
+from taoyan.agents.taoyan.words import is_question, limits, sentences, unaddressed, wanted
 
 
 def read(message):
@@ -99,3 +101,57 @@ def test_words_that_do_not_limit(text):
 def test_what_is_left_without_the_limits():
     assert wanted("look at localhost:8000 but not at localhost:1, and scan it. No recon!") == "look at localhost:8000, and scan it"
     assert wanted("no") == wanted("") == ""
+
+
+@pytest.mark.parametrize("message, rest", [
+    ("Daisy, scan my network", "scan my network"), ("hey Dandelion! recon localhost:8000", "recon localhost:8000"),
+    ("TaoYan: is /login safe?", "is /login safe?"), ("ok taoyan - leave /x alone", "leave /x alone"), ("TaoYan. Open /login", "Open /login"),
+    ("Hello, Daisy; /login is broken", "/login is broken"), ("  daisy,\nscan my network", "scan my network"), ("Daisy? /x is slow", "/x is slow"),
+    # without a comma, if it can only be said to them
+    ("daisy scan my network", "scan my network"), ("TaoYan is /login safe?", "is /login safe?"), ("dandelion don't open /x", "don't open /x"),
+    ("dandelion don’t open /x", "don’t open /x"), ("TaoYan I hid a form on /x", "I hid a form on /x"), ("taoyan no", "no"),
+    ("Hi Dandelion can you look at localhost:8000", "can you look at localhost:8000"), ("daisy what is on /x?", "what is on /x?"),
+    ("dandelion keep it that way", "keep it that way"), ("TaoYan not the shop, scan my network", "not the shop, scan my network"),
+    ("daisy you don't need to log in", "you don't need to log in"), ("TaoYan make sure nothing happens", "make sure nothing happens"),
+    # at the end
+    ("no, TaoYan!", "no!"), ("no taoyan", "no"), ("Yes Daisy.", "Yes."), ("is /login safe, TaoYan?", "is /login safe?"),
+    ("leave /x alone, Dandelion", "leave /x alone"), ("thanks daisy", "thanks"), ("absolutely not TaoYan", "absolutely not"),
+    ("don't attack it TaoYan!", "don't attack it!"), ("leave /x alone dandelion", "leave /x alone"),
+    ("check /x, nothing else daisy", "check /x, nothing else"), ("Daisy, scan it again please, Daisy!", "scan it again please!"),
+])
+def test_a_name_says_nothing_about_what_is_wanted(message, rest):
+    assert unaddressed(message) == rest
+
+
+@pytest.mark.parametrize("message", """
+Daisy
+hey TaoYan!
+Daisy is my server
+Daisy opened /x
+Dandelion will open /reset-db?
+Daisy can open /x
+Daisy said: scan my network
+Daisy has a form on /x
+daisy.local
+daisy.local: recon it
+daisy:8000 is slow
+daisy-chain, what is that?
+recon daisy
+my server is called daisy
+did Daisy open /x?
+who is Daisy?
+TaoYan's answer was wrong
+Violet, look at /x
+/daisy, is it safe?
+is /x/taoyan safe?
+""".strip().splitlines())
+def test_a_name_that_says_something_stays(message):
+    assert unaddressed(message) == message
+
+
+@pytest.mark.parametrize("text", ["taoyan " * 20_000, "hey" + " " * 100_000 + "x", "no" + " " * 100_000 + "x", "a, " * 50_000],
+                         ids=["names", "spaces", "end", "commas"])
+def test_a_name_is_found_in_a_moment(text):
+    begin = time.perf_counter()
+    unaddressed(text)
+    assert time.perf_counter() - begin < 0.5

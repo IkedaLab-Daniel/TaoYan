@@ -11,6 +11,7 @@ from conftest import read_audit
 from fakes import NET, OTHER_ROUTER, ROUTER, link
 from lan import Device, Lan, Service
 from taoyan.cli import common, look, scan as command, target
+from taoyan.cli.crew import DAISY, DANDELION
 from taoyan.cli.devices import device_lines
 from taoyan.cli.main import app
 from taoyan.tools.results import DeviceData, FoundFact, NetworkData, PortFact, clean
@@ -171,6 +172,23 @@ def test_a_second_ctrl_c_does_not_wait(home, lan, ctrl_c):
     assert pressed == ["once"] and signal.getsignal(signal.SIGINT) is before and "interrupted" in home("runs").output
 
 
+OFF = f"  ❋ Dandelion (^▽^)   {DANDELION.begins.lines[0]}"
+COUNT, COUNTED = f"  ❁ Daisy     (⌐■_■)  {DAISY.begins.lines[0]}", f"  ❁ Daisy     (•ᴗ•)ﾉ  {DAISY.ends.lines[0]}"
+
+
+@pytest.mark.parametrize("target, said", [((), [OFF, COUNT, COUNTED]), (("10.9.8.20",), [COUNT, COUNTED]), (("10.9.9.20",), [])],
+                         ids=["the network", "a device", "refused"])
+def test_who_speaks_during_a_scan_in_the_lab(home, lan, monkeypatch, target, said):
+    stage = Stage()
+    monkeypatch.setattr(command, "choose", lambda plain: stage.lab)
+    r = CliRunner().invoke(app, ["scan", *target])
+    assert (r.exit_code == 0) is bool(said) and bool(stage.lines) is bool(said), r.output
+    assert [line for line in stage.lines if line in (OFF, COUNT, COUNTED)] == said
+    if said:            # the last word before the card
+        frame = next(i for i, line in enumerate(stage.lines) if "SPECIMEN" in line)
+        assert stage.lines[frame - 2:frame] == [COUNTED, ""]
+
+
 @pytest.mark.parametrize("times", [1, 2])
 def test_ctrl_c_in_the_lab(home, lan, ctrl_c, monkeypatch, times):
     """Nothing is left of the moving lines, and what was found until then is there."""
@@ -186,8 +204,9 @@ def test_ctrl_c_in_the_lab(home, lan, ctrl_c, monkeypatch, times):
     r = CliRunner().invoke(app, ["scan"])
     assert r.exit_code == 130 if times == 1 else r.exit_code != 0
     assert stage.screen.cursor and "┬───┬" in stage.text and "┬───┬" not in "\n".join(stage.lines)
-    assert stage.lines[:4] == ["", "  寻   Xún    (^▽^)   ✓ [1] 3 devices", "  测   Cè     (•ᴗ•)ﾉ  ✓ [2] 10.9.8.1: 2 open ports",
-                               "  测   Cè     (•ᴗ•)ﾉ  ✓ [3] 10.9.8.4: 0 open ports"]
+    assert stage.lines[:6] == ["", OFF, "  ❋ Dandelion (^▽^)   ✓ [1] 3 devices", COUNT, "  ❁ Daisy     (•ᴗ•)ﾉ  ✓ [2] 10.9.8.1: 2 open ports",
+                               "  ❁ Daisy     (•ᴗ•)ﾉ  ✓ [3] 10.9.8.4: 0 open ports"]
+    assert COUNTED not in stage.lines
     assert "interrupted" in home("runs").output
 
 

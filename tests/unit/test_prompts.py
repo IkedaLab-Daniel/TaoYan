@@ -2,7 +2,7 @@ import pytest
 
 from fakes import FakeClock
 from taoyan.agents.facts import facts
-from taoyan.agents.xun.prompts import LIMITS_LIMIT, PLAN_LIMIT, SUMMARY_LIMIT, fits, plan_prompt, summary_prompt
+from taoyan.agents.recon.prompts import LIMITS_LIMIT, PLAN_LIMIT, SUMMARY_LIMIT, fits, plan_prompt, summary_prompt
 from taoyan.scope.budget import Budget
 from taoyan.scope.site import Site
 from taoyan.tools.results import (
@@ -177,7 +177,7 @@ def test_the_summary_is_in_english():
     assert "short points in plain English" in summary_prompt(make_run(URL))[0]
 
 
-def test_xun_finishes_when_the_question_is_answered_and_answers_first():
+def test_a_recon_finishes_when_the_question_is_answered_and_answers_first():
     run = make_run(URL)
     system = plan_prompt(run, ["finish"], goal=GOAL)[0]
     assert "choose finish as soon as the results answer it" in system and "a recon in general, go on" in system

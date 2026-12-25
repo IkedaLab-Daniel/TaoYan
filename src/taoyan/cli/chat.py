@@ -35,11 +35,11 @@ def chat(plain: bool = PLAIN) -> None:
         import readline  # noqa: F401 - gives input() line editing, a history and lines of any length
     except ImportError:
         pass
-    look.welcome()
-    session = Session(model, look)
+    session = Session(model, look, greeting=look.welcome())
     while (message := read_message()) is not None:
         first, *more = message.lower().split(maxsplit=1) or [""]
         if first in ("/quit", "/exit") or (first in ("quit", "exit") and not more):
+            look.bye()
             break
         if first == "/help" or (first.startswith("/") and not more):
             typer.echo(_HELP)

@@ -13,6 +13,7 @@ from taoyan.agents.taoyan.words import (
     APP,
     LATER,
     LEAD,
+    NAMES,
     POLITE,
     is_pasted,
     is_question,
@@ -25,7 +26,7 @@ _APOSTROPHE = re.compile(r"(?<=[a-z])['’](?=[a-z])", re.IGNORECASE)
 _AND = re.compile(r"\s(?:and|then)\s", re.IGNORECASE)
 
 # An attack starts with a recon, or with a scan of a network. `attack on my network!` reports one.
-_HEAD = re.compile(r"(?:(?:hi|hey|hello|ok|okay|yes|now|then|so|and|also|please|pls|taoyan|just|quickly|go|lets|let us|"
+_HEAD = re.compile(rf"(?:(?:hi|hey|hello|ok|okay|yes|now|then|so|and|also|please|pls|{NAMES}|just|quickly|go|lets|let us|"
                    r"(?P<asks>(?:can|could) (?:you|u))|i(?:d| would)? (?:want|need|like)(?: you)?(?: to)?|do|run|start|make|"
                    r"perform|first|an?|another|new|quick|full|port|(?P<network>network(?! attack)))\b[\s,.!:]*)*"
                    r"(?P<verb>reconn?|scan|attack(?!\s+(?:on|of|in|at|from|by|for)\b))\b", re.IGNORECASE)

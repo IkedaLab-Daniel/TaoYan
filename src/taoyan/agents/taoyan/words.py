@@ -97,10 +97,34 @@ _CAUTION = re.compile(
 
 _LONGEST, _LINES = 1000, 10     # of what somebody types
 
+# Who can be called by name: the agents that are awake in `cli/crew.py`.
+NAMES = "taoyan|dandelion|daisy"
+# What can only be said to somebody, so that a name before it needs no comma. `Daisy is my server` and `Daisy opened /x` are
+# about Daisy.
+_TO_THEM = (r"(?:(?:please|pls|plz|yes|no|not|never|don['’]?t|ok|okay|thanks|just|only|now|i|you|u|we|let['’]?s|"
+            r"what|whats|which|who|where|when|why|how|(?:can|could|will|would|did|are|have) (?:you|u)|"
+            r"(?:is|are|does|has) (?:it|there|this|that)|"
+            r"scan|reconn?|start|run|do|go|look|open|visit|load|check|test|try|find|search|see|tell|show|list|give|make|use|be|"
+            r"leave|keep|stay|stop|wait|skip|ignore|avoid|exclude|forget|attack|inspect|review|compare|explain|repeat)\b|"
+            r"(?:is|are|does|has) /)")
+_CALLED = re.compile(rf"\s*(?:(?:hi|hey|hello|ok|okay)[\s,!]+)?(?:{NAMES})(?:\s*[,;!?]|\s*[:.–—-](?=\s)|(?=\s+{_TO_THEM}))\s*",
+                     re.IGNORECASE)
+_CALLED_LAST = re.compile(r"(?:,|\b(yes|yep|no|nope|not|never|ok|okay|sure|please|pls|plz|thanks|now|again|too|it|them|this|that|there|"
+                          rf"here|alone|else)(?=\s))\s*(?:{NAMES})(?=[\s.!?]*$)", re.IGNORECASE)
+_LAST_WORDS = 60                # characters
+
 
 def is_pasted(message: str) -> bool:
     """Such a text is mostly not by the owner, so no rule reads an order or a wish in it."""
     return len(message) > _LONGEST or message.strip().count("\n") >= _LINES
+
+
+def unaddressed(message: str) -> str:
+    """`Daisy, scan my network` without the name. It says who should do something, and nothing about what."""
+    called = _CALLED.match(message)
+    rest = message[called.end():] if called else message
+    rest = rest[:-_LAST_WORDS] + _CALLED_LAST.sub(r"\1", rest[-_LAST_WORDS:])
+    return rest if re.search(r"[\w/]", rest) else message
 
 
 def joined(message: str) -> str:

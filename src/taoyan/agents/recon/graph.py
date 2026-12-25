@@ -1,4 +1,4 @@
-"""Xún, the recon agent.
+"""The recon agent.
 
     baseline -> plan -> act -> plan -> ... -> summarize
                   \\-> fixed -> summarize
@@ -15,8 +15,8 @@ from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel
 
 from taoyan.agents.fixed import ends_run, run_fixed, unvisited, visited
-from taoyan.agents.xun.prompts import fits, plan_prompt, summary_prompt
-from taoyan.agents.xun.state import NextStep, XunOutcome, XunState
+from taoyan.agents.recon.prompts import fits, plan_prompt, summary_prompt
+from taoyan.agents.recon.state import NextStep, ReconOutcome, ReconState
 from taoyan.llm.provider import InvalidAnswer, ModelUnavailable
 from taoyan.scope.models import Check
 from taoyan.tools.results import CheckResult, Summary
@@ -48,20 +48,20 @@ def _label(step: NextStep) -> str:
     return f"{step.action} {step.path}" if step.action == "page" else step.action
 
 
-def run_xun(core: Core, run: Run, model: Planner, on_result: Callable[[CheckResult], None],
-            goal: str | None = None, pages: Sequence[str] = (), limits: Sequence[str] = (), only: bool = False) -> XunOutcome:
+def run_recon(core: Core, run: Run, model: Planner, on_result: Callable[[CheckResult], None],
+              goal: str | None = None, pages: Sequence[str] = (), limits: Sequence[str] = (), only: bool = False) -> ReconOutcome:
     """Do the recon, for the owner's `goal` if there is one. `pages` are those that the owner asked for: they are opened
     first, without asking the model, and with `only` no others. `limits` say in the owner's words what they do not want.
     Nobody but the model can heed those, so without it linked pages stay closed. The caller finishes the run with what
     this returns."""
     waiting, notes = list(pages), []
 
-    def do(check: Check, params: dict | None = None) -> XunState:
+    def do(check: Check, params: dict | None = None) -> ReconState:
         result = core.run_check(run, check, params)
         on_result(result)
         return {"stopped": result.detail} if ends_run(result) else {}
 
-    def baseline(state: XunState) -> XunState:
+    def baseline(state: ReconState) -> ReconState:
         return run.applies(Check.dns_lookup) and do(Check.dns_lookup) or do(Check.url_recon)
 
     def asked_for() -> NextStep | None:
@@ -76,7 +76,7 @@ def run_xun(core: Core, run: Run, model: Planner, on_result: Callable[[CheckResu
             notes.append(f"{path} was not opened: {why or 'a limit was reached'}")
         return None
 
-    def plan(state: XunState) -> XunState:
+    def plan(state: ReconState) -> ReconState:
         if (step := asked_for()) is not None:
             return {"step": step}
         steps = {} if only else {_label(s): s for s in offered(run)}
@@ -100,11 +100,11 @@ def run_xun(core: Core, run: Run, model: Planner, on_result: Callable[[CheckResu
             return {"fallback": "the model twice chose a step that was not on the list"}
         return {"step": None, "corrected": True}
 
-    def act(state: XunState) -> XunState:
+    def act(state: ReconState) -> ReconState:
         step = state["step"]
         return do(Check.url_recon, {"path": step.path}) if step.action == "page" else do(Check(step.action))
 
-    def fixed(state: XunState) -> XunState:
+    def fixed(state: ReconState) -> ReconState:
         return {} if run_fixed(core, run, on_result, pages=not limits) else {"stopped": run.results[-1].detail}
 
     def summary() -> Summary:
@@ -116,8 +116,8 @@ def run_xun(core: Core, run: Run, model: Planner, on_result: Callable[[CheckResu
                 raise
         return model.ask(*summary_prompt(run, goal), Summary, SUMMARY_OUTPUT)
 
-    def summarize(state: XunState) -> XunState:
-        end: XunState = {"limit": run.budget.reached()}
+    def summarize(state: ReconState) -> ReconState:
+        end: ReconState = {"limit": run.budget.reached()}
         if not state.get("model_down"):
             try:
                 end["summary"] = summary()
@@ -125,17 +125,17 @@ def run_xun(core: Core, run: Run, model: Planner, on_result: Callable[[CheckResu
                 end["summary_problem"] = str(e)
         return end
 
-    def after_plan(state: XunState) -> str:
+    def after_plan(state: ReconState) -> str:
         if state.get("fallback"):
             return "fixed"
         if state["step"] is None:
             return "plan"
         return "summarize" if state["step"].action == "finish" else "act"
 
-    def unless_stopped(following: str) -> Callable[[XunState], str]:
+    def unless_stopped(following: str) -> Callable[[ReconState], str]:
         return lambda state: END if state.get("stopped") else following
 
-    graph = StateGraph(XunState)
+    graph = StateGraph(ReconState)
     for node in (baseline, plan, act, fixed, summarize):
         graph.add_node(node.__name__, node)
     graph.add_edge(START, "baseline")
@@ -158,4 +158,4 @@ def run_xun(core: Core, run: Run, model: Planner, on_result: Callable[[CheckResu
             notes.append("linked pages stayed closed, because only a model can tell which ones you mean")
     if end.get("summary_problem"):
         notes.append(f"no AI summary: {end['summary_problem']}")
-    return XunOutcome(end.get("summary"), "; ".join(notes) or None, not end.get("stopped"))
+    return ReconOutcome(end.get("summary"), "; ".join(notes) or None, not end.get("stopped"))
