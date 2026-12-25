@@ -3,6 +3,7 @@
 Status: approved by the owner, 2026-12-23, together with listing the links that were found
 Needs: local/lab targets (`2026-12-23-local-targets-and-mcp-design.md`, Part A)
 Comes before: rendering pages with Playwright (its own design), then the MCP server (Part B of that document)
+Changed by: `2026-12-25-chat-loop-design.md`. A clear order needs no model, and one message can take several steps.
 
 `(Owner)` marks what the owner decided. `(Call)` marks a choice made while designing, which the owner can
 still change.
@@ -196,7 +197,7 @@ Found by the final review, minor, and not fixed yet:
 
 - While another command runs, or with a damaged audit log, a message is answered as if there were no earlier runs.
 - The end of a message over 1,500 characters does not reach the model, and the chat does not say so.
-- A message that starts with `/`, such as a path, shows the help.
+- A message that is only a path, such as `/login`, shows the help.
 - Ctrl-C while a message is answered says that results were saved, also when there was no recon.
 - `localhost 8000`, `localhost: 8000` and `[localhost:8000]` are not understood as targets.
 - "Now port 9000 on it" can look at the earlier port again, if the model answers only `localhost`.

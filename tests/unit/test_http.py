@@ -589,3 +589,29 @@ def test_unclosed_quote_keeps_no_field_value(site, html):
     site.default = Page(200, html, HTML)
     data = site.recon().data.model_dump_json()
     assert "s3cret" not in data and ("/save" in data or "msg" in data)
+
+
+# --- Django's error page ---
+
+DEBUG_500 = """<!DOCTYPE html><html><head><meta name="robots" content="NONE,NOARCHIVE"><title>TypeError at /1</title></head>
+<body><table><tr><th scope="row">Django Version:</th><td>5.2</td></tr></table>
+<form action="https://dpaste.com/" name="pasteform" method="post"><input type="hidden" name="content" value="s3cret">
+<input type="submit" value="Share this traceback on a public website"></form></body></html>"""
+DEBUG_404 = """<title>Page not found at /x</title><p>You're seeing this error because you have <code>DEBUG = True</code> in
+your Django settings file.</p>"""
+
+
+@pytest.mark.parametrize("status, body, debug", [
+    (500, DEBUG_500, "Django"), (404, DEBUG_404.replace("\n", " "), "Django"), (404, DEBUG_404, "Django"),
+    (500, "<title>Server Error (500)</title>", None), (200, "<p>Django Version: 5, in your Django settings file</p>", None)])
+def test_djangos_error_page_is_recognised(site, status, body, debug):
+    """Its form shares the error. It is not a form of the site."""
+    site.pages["/"] = Page(status, body + "<form action=/own><input name=q></form>", HTML)
+    r = site.recon()
+    assert r.data.pages[0].debug == debug and [f.path for f in r.data.pages[0].forms] == ["/own"]
+    assert "s3cret" not in r.model_dump_json()
+
+
+def test_only_the_form_of_that_page_is_left_out(site):
+    site.pages["/"] = Page(200, '<form action="https://dpaste.com/" method=post></form>', HTML)
+    assert [f.action.value for f in site.recon().data.pages[0].forms] == ["https://dpaste.com/"]

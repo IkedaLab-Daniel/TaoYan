@@ -11,6 +11,7 @@ from taoyan.tools.results import plain
 
 _SHOWN = 2000               # characters of a pasted line that are shown
 _HELP = """Ask in your own words, for example:
+  Recon localhost:8000, is /login CSRF protected?
   Recon test, look at localhost:8000. I hid a form there, see if you can find it.
   Does it set any cookies?
   What did the last run of a.example.com show?
@@ -36,12 +37,14 @@ def chat(plain: bool = PLAIN) -> None:
     look.welcome()
     session = Session(model, look)
     while (message := read_message()) is not None:
-        word = message.strip().lower()
-        if word in ("/quit", "/exit", "quit", "exit"):
+        first, *more = message.lower().split(maxsplit=1) or [""]
+        if first in ("/quit", "/exit") or (first in ("quit", "exit") and not more):
             break
-        if word.startswith("/"):
+        if first == "/help" or (first.startswith("/") and not more):
             typer.echo(_HELP)
-        elif word:
+        elif first in ("/recon", "/reconn", "/scan"):       # typed like a command
+            session.answer(message.strip()[1:])
+        elif first:             # also `/login: is it safe?`
             session.answer(message)
 
 

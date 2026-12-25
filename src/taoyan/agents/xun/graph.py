@@ -8,13 +8,13 @@ the scope check and the limits hold whatever the model says.
 """
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Protocol
 
 from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel
 
-from taoyan.agents.fixed import ends_run, run_fixed, unvisited
+from taoyan.agents.fixed import ends_run, run_fixed, unvisited, visited
 from taoyan.agents.xun.prompts import plan_prompt, summary_prompt
 from taoyan.agents.xun.state import NextStep, XunOutcome, XunState
 from taoyan.llm.provider import InvalidAnswer, ModelUnavailable
@@ -49,8 +49,10 @@ def _label(step: NextStep) -> str:
 
 
 def run_xun(core: Core, run: Run, model: Planner, on_result: Callable[[CheckResult], None],
-            goal: str | None = None) -> XunOutcome:
-    """Do the recon, for the owner's `goal` if there is one. The caller finishes the run with what this returns."""
+            goal: str | None = None, pages: Sequence[str] = ()) -> XunOutcome:
+    """Do the recon, for the owner's `goal` if there is one. `pages` are those that the owner asked for: they are opened
+    first, without asking the model. The caller finishes the run with what this returns."""
+    waiting, notes = list(pages), []
 
     def do(check: Check, params: dict | None = None) -> XunState:
         result = core.run_check(run, check, params)
@@ -60,7 +62,21 @@ def run_xun(core: Core, run: Run, model: Planner, on_result: Callable[[CheckResu
     def baseline(state: XunState) -> XunState:
         return run.applies(Check.dns_lookup) and do(Check.dns_lookup) or do(Check.url_recon)
 
+    def asked_for() -> NextStep | None:
+        """The next page that the owner asked for and that can be opened."""
+        while waiting:
+            path = waiting.pop(0)
+            if path in visited(run):
+                continue
+            why = core.allow_page(run, path)
+            if why is None and run.budget.has_check() and run.budget.has_request():
+                return NextStep(action="page", path=path)
+            notes.append(f"{path} was not opened: {why or 'a limit was reached'}")
+        return None
+
     def plan(state: XunState) -> XunState:
+        if (step := asked_for()) is not None:
+            return {"step": step}
         steps = {_label(s): s for s in offered(run)}
         finish = NextStep(action="finish")
         if not steps or model.calls_left <= 1:      # the last call is kept for the summary
@@ -117,7 +133,6 @@ def run_xun(core: Core, run: Run, model: Planner, on_result: Callable[[CheckResu
     graph.add_edge("summarize", END)
     end = graph.compile().invoke({}, {"recursion_limit": _MAX_STEPS})
 
-    notes = []
     if end.get("stopped"):
         notes.append(f"stopped early: {end['stopped']}")
     if end.get("limit"):

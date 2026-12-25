@@ -113,7 +113,11 @@ class PageFact(_Strict):
     technologies: list[UntrustedText] = []
     forms: list[FormFact] = []
     browser: BrowserFact | None = None          # None if it has no scripts
+    debug: Literal["Django"] | None = None      # whose error page for developers this is
     truncated: bool = False
+
+    def debug_note(self) -> str | None:
+        return self.debug and f"{self.debug}'s error page: DEBUG is on, so an error shows code and settings to every visitor"
 
 
 class UrlData(_Strict):

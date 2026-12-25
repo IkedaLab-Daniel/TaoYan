@@ -164,3 +164,17 @@ def test_short_results_leave_their_room_to_long_ones():
     text = facts(results, 6000)
     assert len(text) <= 6000 and "8019 web" in text and all(f"[{n}]" in text for n in range(1, 61))
     assert text.index("[1]") < text.index("[2]") < text.index("[60]")
+
+
+def test_djangos_error_page_is_a_fact():
+    page = PageFact(url="http://localhost:8000/1", status=500, title=clean("TypeError at /1"), debug="Django")
+    text = facts(make_run(UrlData(base="http://localhost:8000", pages=[page])).results, 1000)
+    assert "Django's error page: DEBUG is on, so an error shows code and settings to every visitor" in text
+
+
+def test_xun_finishes_when_the_question_is_answered_and_answers_first():
+    run = make_run(URL)
+    system = plan_prompt(run, ["finish"], goal=GOAL)[0]
+    assert "choose finish as soon as the results answer it" in system and "a recon in general, go on" in system
+    assert "as soon as" not in plan_prompt(run, ["finish"])[0]
+    assert "begins with the answer itself" in summary_prompt(run, GOAL)[0] and "answer itself" not in summary_prompt(run)[0]

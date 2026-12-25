@@ -70,6 +70,8 @@ def _url_facts(d: UrlData, links: int) -> Iterator[str]:
         if p.redirect_to:
             followed = not (p.redirect_refused or p.redirect_disallowed)
             yield f"redirects to {p.redirect_to.value}" + ("" if followed else " (not followed)")
+        if p.debug:
+            yield p.debug_note()
         if p.technologies:
             yield f"technology {_joined(p.technologies)}"
         if p.missing_security_headers:

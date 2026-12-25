@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from html import unescape
 from html.parser import HTMLParser
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import unquote, urljoin, urlsplit
 
 from taoyan.scope.budget import Budget
 from taoyan.scope.hostname import HostnameError, parse_hostname, registered_domain
@@ -44,6 +44,8 @@ _LOC = re.compile(r"<loc>\s*(?:<!\[CDATA\[\s*)?([^<\s\]]{1,2000})\s*(?:\]\]>\s*)
 _CONTACT = re.compile(r"^[ \t]*contact[ \t]*:[ \t]*\S", re.IGNORECASE | re.MULTILINE)
 _MAX_PATHS, _MAX_PATH_LENGTH, _MAX_RULES, _MAX_COOKIES, _MAX_NAMES = 50, 200, 100, 30, 100
 _MAX_FILE_HOPS = 3
+_DJANGO = re.compile(r"Django Version:|in\s+your\s+Django\s+settings\s+file")       # on its error page if DEBUG is on
+_DJANGO_SHARES_AT = "https://dpaste.com/"
 _TAG = re.compile(r"<[a-zA-Z/!?]")
 _MAX_FORMS, _MAX_FIELDS = 10, 30
 _INPUT_TYPES = frozenset("""button checkbox color date datetime-local email file hidden image month number password
@@ -88,6 +90,19 @@ def url_recon(client: SiteClient, run_id: str, site: Site, path: str | None, bud
             hint += f". If it is running: macOS may also keep local devices from TaoYan: {ALLOW_IT}"
         return ToolOutcome("failed", f"the site did not answer: {data.pages[0].error}{hint}", data)
     return ToolOutcome("ok", "", data, visit.known_paths(), visit.candidates())
+
+
+def why_closed(data: UrlData, site: Site, path: str) -> str | None:
+    """Why a page of the site that the owner typed may not be opened, or None. `data` is the run's first result."""
+    if not any(p.status for p in data.pages):
+        return "the site did not answer"
+    if (path.startswith("//") or not path.startswith("/") or _path_on_site(data.base + path, site) != path
+            or any(unquote(name) in (".", "..") for name in path.split("/"))):      # the site may take these for another path
+        return "it is not a page of this site"
+    if data.closed:
+        return "robots.txt could not be read"
+    rules = Rules([d.value for d in data.robots_disallowed], [a.value for a in data.robots_allowed])
+    return None if rules.allow(data.base + path) else "robots.txt disallows it"
 
 
 class _Visit:
@@ -244,10 +259,13 @@ class _Visit:
             return
         if self._certificate is None and self._site.covers(f.url):
             self._certificate = f.certificate
-        html = _Html()
+        html, debug = _Html(), None
         if _is_html(f):
-            html.read(_text(f))
+            html.read(text := _text(f))
             self._add_links(f.url, html.links)
+            if f.status >= 400 and _DJANGO.search(text):
+                debug = "Django"
+                html.forms = [form for form in html.forms if form.action != _DJANGO_SHARES_AT]
         location = f.header("location") if f.status in REDIRECTS else None
         target = _join(f.url, location) if location else ""
         opens = html.scripts and f.status in range(200, 300) and not f.truncated and self._site.covers(f.url)
@@ -258,7 +276,7 @@ class _Visit:
             headers={name: clean(value) for name in _KEPT_HEADERS if (value := f.header(name)) is not None},
             missing_security_headers=_missing_headers(f), cookies=_cookies(f),
             title=clean(html.title) if html.title else None, forms=[self._form(f.url, form) for form in html.forms],
-            technologies=_technologies(f, html), truncated=f.truncated))
+            technologies=_technologies(f, html), truncated=f.truncated, debug=debug))
         if opens:
             self._with_scripts.append((self.pages[-1], f))
 

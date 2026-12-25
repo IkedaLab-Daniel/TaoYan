@@ -14,14 +14,17 @@ GOAL_LIMIT = 300
 _PLAN = ("You plan harmless recon of a website for its owner. Choose the one next step that would teach the owner "
          "most about what the site exposes. Prefer pages that look like logins, admin areas, APIs or forms. "
          "Choose only from the list of possible steps. Choose finish when the rest would add little. " + DATA_RULE)
-_PLAN_GOAL = " Prefer the steps that are most likely to show what the owner asked for."
+_PLAN_GOAL = (" Prefer the steps that are most likely to show what the owner asked for. If that is a question about "
+              "something certain, choose finish as soon as the results answer it. If it is a recon in general, go on as "
+              "long as a step can show something new.")
 _SUMMARY = ("You summarize recon of a website for its owner, a developer. Write at most 10 short points in plain "
             "language, most important first: what is exposed, what protection is missing and what looks fine. Every "
             "point names the numbers of the results that support it. State only what the results show. Do not "
             "guess at vulnerabilities, and do not call something a risk without saying why. " + DATA_RULE)
-_SUMMARY_GOAL = (" The first point answers what the owner asked for, or says that the results do not show it. This "
-                 "recon only looks at pages and tests nothing, so never say that something is or is not vulnerable. A form with a hidden "
-                 "field such as csrfmiddlewaretoken carries a CSRF token; whether the site checks it was not tested.")
+_SUMMARY_GOAL = (" The first point answers what the owner asked, and begins with the answer itself, or says that the "
+                 "results do not show it. This recon only looks at pages and tests nothing, so never say that something is "
+                 "or is not vulnerable. A form with a hidden field such as csrfmiddlewaretoken carries a CSRF token; "
+                 "whether the site checks it was not tested.")
 _CORRECTION = "Your last choice was not on the list. Choose exactly one step from the list below.\n"
 
 

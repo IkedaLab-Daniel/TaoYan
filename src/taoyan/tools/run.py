@@ -23,7 +23,7 @@ from taoyan.store.db import Store
 from taoyan.tools.browser import open_page
 from taoyan.tools.dns import DnsResolver, dns_lookup
 from taoyan.tools.exchange import Connector
-from taoyan.tools.http import OpenPage, url_recon
+from taoyan.tools.http import OpenPage, url_recon, why_closed
 from taoyan.tools.lookup_client import LookupClient
 from taoyan.tools.neighbours import SystemNetwork
 from taoyan.tools.results import (
@@ -222,6 +222,16 @@ class Core:
         run.known_paths.update(sorted(outcome.known_paths - run.known_paths)[:room])
         return self._save(run, check, params if decision.allowed else {}, outcome)
 
+    def allow_page(self, run: Run, path: str) -> str | None:
+        """Let this run open a page that the owner typed, as if the site linked to it. Or say why it stays closed."""
+        first = _first_look(run)
+        why = "the site did not answer" if first is None else why_closed(first.data, run.site, path)
+        if why is None and first.status != "ok":        # it ended before that
+            why = "robots.txt could not be read"
+        if why is None:
+            run.known_paths.add(path)
+        return why
+
     def finish_run(self, run: Run, summary: Summary | None = None, *,
                    status: Literal["completed", "interrupted", "failed"] = "completed",
                    note: str | None = None) -> Summary | None:
@@ -314,8 +324,8 @@ class Core:
             return ToolOutcome("failed", "the check stopped because of an unexpected problem")
 
     def _url_recon(self, run: Run, params: dict) -> ToolOutcome:
-        earlier = next((r.data for r in run.results if isinstance(r.data, UrlData)), None)
-        return url_recon(self._site, run.id, run.site, params.get("path"), run.budget, earlier,
+        first = _first_look(run)
+        return url_recon(self._site, run.id, run.site, params.get("path"), run.budget, first and first.data,
                          self._browser, run.files)
 
     def _save(self, run: Run, check: object, params: dict, outcome: ToolOutcome) -> CheckResult:
@@ -330,6 +340,11 @@ class Core:
                              reason=outcome.reason)
         run.results.append(result)
         return result
+
+
+def _first_look(run: Run) -> CheckResult | None:
+    """It shows which scheme works and what robots.txt says."""
+    return next((r for r in run.results if isinstance(r.data, UrlData)), None)
 
 
 def _supported(summary: Summary | None, numbers: set[int]) -> Summary | None:

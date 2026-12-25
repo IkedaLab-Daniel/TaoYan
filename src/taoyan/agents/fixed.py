@@ -18,10 +18,14 @@ def ends_run(result: CheckResult) -> bool:
     return result.reason in _ENDS_RUN
 
 
+def visited(run: Run) -> set[str]:
+    """The paths that this run opened."""
+    return {urlsplit(p.url).path for r in run.results if isinstance(r.data, UrlData) for p in r.data.pages}
+
+
 def unvisited(run: Run) -> list[str]:
     """The linked pages that this run has not opened yet, those with the shortest paths first."""
-    visited = {urlsplit(p.url).path for r in run.results if isinstance(r.data, UrlData) for p in r.data.pages}
-    return sorted(run.known_paths - visited, key=lambda p: (p.count("/"), len(p), p))
+    return sorted(run.known_paths - visited(run), key=lambda p: (p.count("/"), len(p), p))
 
 
 def run_baseline(core: Core, run: Run, on_result: Callable[[CheckResult], None]) -> bool:

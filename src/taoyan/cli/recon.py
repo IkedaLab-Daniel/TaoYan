@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -46,9 +47,9 @@ class Performed:
 
 
 def perform(core: Core, name: str, model: Model | None, look: Look, problem: str | None = None,
-            goal: str | None = None) -> Performed:
+            goal: str | None = None, pages: Sequence[str] = ()) -> Performed:
     """One recon from its start to its saved end, with its progress on the screen. Raises Denied if the
-    scope check does not allow it. `problem` is why there is no model."""
+    scope check does not allow it. `problem` is why there is no model. `pages` are those that the owner asked for."""
     notes = [f"ran without AI: {problem}"] if problem else []
     summary = None
     run = core.start_run(name, PLANNER if model else NO_MODEL)
@@ -64,7 +65,7 @@ def perform(core: Core, name: str, model: Model | None, look: Look, problem: str
         from taoyan.agents.xun.graph import run_xun
         allowed = model.calls_left
         with look.recon(run, planned=True) as on_result:
-            outcome = run_xun(core, run, model, on_result, goal)
+            outcome = run_xun(core, run, model, on_result, goal, pages)
         summary, complete = outcome.summary, outcome.complete
         notes += [outcome.note] if outcome.note else []
         look.asked(allowed - model.calls_left, allowed)
