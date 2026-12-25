@@ -258,7 +258,9 @@ def test_a_remark_that_can_be_shown(remark):
     ("Port 22? Really?", "a number"), ("Only ٣ doors?", "a number"), ("Is ½ of it broken?", "a number"), ("Look at /admin yourself.", "a page"),
     ("哼。", "the owner does not write like that"), ("Ну и ну.", "the owner does not write like that"),
     ("As I said: nothing.", "said before"), ("as i said, NOTHING!", "said before"), ("SSH is open!", "in the answer"),
-    ("\u202e\x1b", "nothing is left of it")])
+    ("You again?", "said as the greeting"), ("Nothing else!", "said as an answer"), ("\u202e\x1b", "nothing is left of it"),
+    ("None", "there is none"), ("null", "there is none"), ("(empty)", "there is none"), ("No remark.", "there is none"),
+    ("-", "there is none"), ("...", "there is none")])
 def test_a_remark_that_is_not_shown(remark, why):
     talk = Chat(TALK, remarks={4: "As I said: nothing."})
     assert remark_of(InCharacter(action="reply", text="SSH is open. The rest is closed.", remark=remark), talk) == "", why

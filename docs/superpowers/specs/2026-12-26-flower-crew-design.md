@@ -165,7 +165,8 @@ The program shows a remark only below a reply, and only if it
 - is one line of at most 90 characters,
 - has no digit and no `/`, so that it cannot look like a finding,
 - is written in letters that you use, as for an answer,
-- was not made before in this chat, and is not already part of the answer, (Plan)
+- is more than signs or a word such as "none", (Plan)
+- repeats nothing that she said before in this chat, such as her greeting, and is not already part of the answer, (Plan)
 - does not stand below a question to you. (Plan)
 
 Otherwise the answer stands alone. Nothing is asked again because of a remark. There is none either if a step for the same

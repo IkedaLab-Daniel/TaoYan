@@ -96,6 +96,15 @@ def test_remarks_are_shown_but_not_judged(run):
             assert lines[i + 1] == "     remark that is not shown: Port 22? Really?"
 
 
+def test_a_remark_that_repeats_the_greeting_is_not_shown(run):
+    """The chat would not show it either."""
+    def answer(case):
+        greeting = TAOYAN.begins.lines[measure.CASES.index(case) % len(TAOYAN.begins.lines)]
+        return InCharacter(**move_for(case).model_dump(), remark=greeting)
+    r = run(Made(answer))
+    assert r.output.count("remark that is not shown: ") == len(ASKED) and "     remark: " not in r.output
+
+
 def test_without_rules_the_model_decides_everything(run):
     model = Made()
     r = run(model, "--no-rules", "--effort", "high")

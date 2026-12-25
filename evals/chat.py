@@ -166,12 +166,12 @@ def wrong(case: Case, move: Move | None) -> str | None:
     return None
 
 
-def remark(case: Case, move: Move | None) -> str | None:
+def remark(chat: Chat, move: Move | None) -> str | None:
     """The remark that came with a reply, and whether the chat would show it."""
     made = plain((move.remark or "").strip(), _SHOWN) if isinstance(move, InCharacter) else ""
     if not made:
         return None
-    return f"remark: {made}" if remark_of(move, case.chat()) else f"remark that is not shown: {made}"
+    return f"remark: {made}" if remark_of(move, chat) else f"remark that is not shown: {made}"
 
 
 app = typer.Typer(add_completion=False)
@@ -198,12 +198,12 @@ def main(effort: Annotated[Literal["low", "medium", "high"], typer.Option(help="
     for i, case in enumerate(CASES):
         move = order(case.message) if rules and not case.hint else None     # rules only decide about the first step
         by = "rule" if move else "model"
+        chat = case.chat("" if is_plain else greetings[i % len(greetings)])
         if move is None:
             fresh = model.fresh(effort)
             before = fresh.calls_left
             try:
-                move = decide(fresh, case.chat("" if is_plain else greetings[i % len(greetings)]), case.runs, hint=case.hint,
-                              character="" if is_plain else CHARACTER)
+                move = decide(fresh, chat, case.runs, hint=case.hint, character="" if is_plain else CHARACTER)
             except ModelUnavailable as e:
                 problem = str(e)
             except KeyboardInterrupt:
@@ -221,7 +221,7 @@ def main(effort: Annotated[Literal["low", "medium", "high"], typer.Option(help="
                 typer.echo(f"     noted: {plain(move.wants, _SHOWN)} / missing: {plain(move.missing, _SHOWN) or 'nothing'}")
             if move and move.text:
                 typer.echo(f"     said:  {plain(move.text, _SHOWN)}")
-        if said := remark(case, move):
+        if said := remark(chat, move):
             typer.echo(f"     {said}")
     typer.echo(f"\n{right} of {done} right, {asked} requests to Groq")
     if problem:

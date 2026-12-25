@@ -57,6 +57,7 @@ _UNREADABLE = ("The owner cannot read your last answer, because it was not in th
 _OTHER_LETTERS = re.compile(r"[^\W\d_A-Za-z\u00aa\u00b5\u00ba\u00c0-\u024f\u1e00-\u1eff]{2,}")
 _OR_ONE_SIGN = re.compile(_OTHER_LETTERS.pattern + r"|[\u3400-\u9fff]")     # a Chinese one is a word by itself
 _QUESTION = re.compile(r"[?？؟](?!\w)")                                      # and not a part of /search?q=
+_NO_REMARK = re.compile(r" (?:none|null|empty|no remark)? ")                # by `_words`: only signs, or a word for nothing
 _ONLY_REPLY = "Choose reply now. Answer the owner's last message from what is known, and say what is still open.\n"
 AFTER_STEP = ("The results above come from a step for the owner's last message. If they answer it, choose reply and answer "
               "it. If not, choose the step that is still missing.\n")
@@ -153,16 +154,16 @@ def _tidy(text: str) -> str:
 
 
 def remark_of(move: Move, chat: Chat) -> str:
-    """The remark that is shown below a reply. It is empty if it could be taken for a finding, cannot be read, repeats
-    something, or would stand between a question and the owner's answer."""
+    """The remark that is shown below a reply. It is empty if it could be taken for a finding, cannot be read, says nothing
+    or something again, or would stand between a question and the owner's answer."""
     remark = (move.remark or "").strip() if isinstance(move, InCharacter) and move.action == "reply" else ""
     if len(remark.splitlines()) != 1 or _QUESTION.search(move.text or ""):
         return ""
     remark = plain(remark).strip()
-    said = [_words(r) for r in chat.remarks.values()]
-    if (not remark or len(remark) > _LONGEST_REMARK or "/" in remark or any(c.isnumeric() for c in remark)
-            or _is_unreadable(remark, chat, "", _OR_ONE_SIGN) or _words(remark) in said
-            or _words(remark) in _words(move.text or "")):
+    said = [*chat.remarks.values(), *(text for who, text in chat.messages if who == "taoyan")]
+    if (_NO_REMARK.fullmatch(_words(remark)) or len(remark) > _LONGEST_REMARK or "/" in remark
+            or any(c.isnumeric() for c in remark) or _is_unreadable(remark, chat, "", _OR_ONE_SIGN)
+            or _words(remark) in map(_words, said) or _words(remark) in _words(move.text or "")):
         return ""
     return remark
 

@@ -11,6 +11,7 @@ import pytest
 from rich.cells import cell_len
 from rich.color import Color
 
+from taoyan.agents.taoyan.wishes import wishes
 from taoyan.agents.taoyan.words import NAMES
 from taoyan.cli.crew import CHARACTER, CREW, DAISY, DANDELION, TAOYAN, Says
 from taoyan.cli.lab import Lab, flask
@@ -86,6 +87,16 @@ def test_everyone_who_is_awake_has_something_to_say():
     for says in (who_says for who in (TAOYAN, DANDELION, DAISY) for who_says in (who.begins, who.ends)):
         assert len(set(says.lines)) == len(says.lines) == 5
     assert len({line for _, _, line in FIXED}) == 30
+
+
+@pytest.mark.parametrize("line", TAOYAN.begins.lines)
+@pytest.mark.parametrize("message", ["yes", "no", "ok do it", "/login", "is /login safe?", "leave /reset-db alone",
+                                     "/reset-db wipes everything", "don't break it"])
+def test_a_greeting_changes_no_answer(line, message):
+    """The rules read what TaoYan said before a message, such as `Shall I open /admin?` before a yes."""
+    def read(said):
+        return wishes([message], "localhost:8000", (), (), [said])
+    assert read(line) == read("")
 
 
 def test_who_is_awake_can_be_called_by_name():
