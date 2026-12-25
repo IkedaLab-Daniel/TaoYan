@@ -1,7 +1,7 @@
 # TaoYan
 
-A personal, authorization-aware security-testing project. The first part is Xún, a recon agent that maps
-websites, lab machines and networks you have registered as your own and never contacts anything else.
+A personal, authorization-aware security-testing project. The first part is Dandelion, a recon agent that maps websites,
+lab machines and networks you have registered as your own and never contacts anything else.
 
 Use it only on sites, machines and networks you own.
 
@@ -74,20 +74,20 @@ day allows only a few recons.
 At a terminal, `chat`, `recon`, `scan` and `show` look like a small laboratory. The chat begins like this:
 
 ```text
-    ∧,,,∧     ┬─┬
-   ( ^ω^ )    │°│      讨厌  T A O Y A N   L A B
+    ∧,,,∧✿    ┬─┬
+   ( ^ω^ )    │°│      T A O Y A N   L A B
    /  v  \づ ╱ o ╲     Recon for sites, machines and networks you own.
    |__:__|  ╱▄▄▄▄▄╲
 
-   寻 Xún   (･ω･) awake     隙 Xì    (-_-) zzz     潜 Qián  (-_-) zzz
-   测 Cè    (･ω･) awake     破 Pò    (-_-) zzz     述 Shù   (-_-) zzz
+   ❋ Dandelion (･ω･) awake   ✾ Violet     (-_-) zzz   ✻ Spider Lily   (-_-) zzz
+   ❁ Daisy     (･ω･) awake   ❃ Snapdragon (-_-) zzz   ❀ Forget-me-not (-_-) zzz
 
    Messages and results go to Groq.
    /help shows what you can ask, /quit ends the chat.
 ```
 
-TaoYan talks with you. Xún does the recons and finds the devices in a network. Cè measures their ports, while a flask
-fills with the ports that were really tried. The other agents are asleep until they are built.
+TaoYan talks with you. Dandelion does the recons and finds the devices in a network. Daisy looks at their ports, while a
+flask fills with those that were really tried. The other agents are asleep until they are built.
 
 - `--plain` shows plain lines instead, for example to copy them. A file, a pipe, a job in the background and a window
   narrower than 60 columns get plain lines without it.

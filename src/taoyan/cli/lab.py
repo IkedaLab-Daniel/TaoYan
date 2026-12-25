@@ -19,7 +19,7 @@ from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
-from taoyan.cli.crew import ASLEEP, CE, CREW, TAOYAN, XUN, Member
+from taoyan.cli.crew import ASLEEP, CREW, DAISY, DANDELION, TAOYAN, Member
 from taoyan.cli.devices import count, devices_of, missing, ports
 from taoyan.cli.keyboard import in_front, unseen
 from taoyan.cli.look import Look, Report, checked, scanned, starting
@@ -31,9 +31,10 @@ _PER_SECOND = 8             # how often moving lines are drawn
 _LOCKED = 0.5               # seconds at most that Ctrl-Z waits for a drawing to be complete
 _WAKES = 0.15               # seconds between two that wake up
 _SIDE = 2                   # cells left of everything
-_BESIDE = 22                # cells for a name and a face
+_NAME = 9                   # cells for a name before a face
+_BESIDE = 22                # cells for both, with the flower
 _NARROW = 20                # with fewer cells beside them, a text starts below them
-_THREE = 76                 # cells for three agents beside each other
+_THREE = 79                 # cells for three agents beside each other
 _LONGEST_BAR = 30
 _NARROWEST = 40             # cells inside a card
 _LISTED = 30                # so many open ports of a device in a network get a line each
@@ -45,8 +46,8 @@ _COMMAND = re.compile(r"(?<=: )(?=(?:taoyan|\.venv/bin/\w+) )")
 _MARKS = {"✓": "green", "-": "yellow", "✗": "red"}
 _BEGINS = {Check.dns_lookup: "Looking up its DNS records", Check.url_recon: "Opening the home page",
            Check.osint_recon: "Looking up its registration", Check.subdomain_enum: "Looking for names below it"}
-# The scientist, with room for the eyes, and a flask.
-_SCENE = ((" ∧,,,∧     ", "┬─┬"), ("( {eyes[0]}ω{eyes[1]} )    ", "│°│"), ("/  v  \\づ ", "╱ o ╲"),
+# The scientist, with room for the eyes and the flower at the ear, and a flask.
+_SCENE = ((" ∧,,,∧{flower}    ", "┬─┬"), ("( {eyes[0]}ω{eyes[1]} )    ", "│°│"), ("/  v  \\づ ", "╱ o ╲"),
           ("|__:__|  ", "╱▄▄▄▄▄╲"))
 # The flask of a scan: what is around the inside of each row, and how wide that is.
 _FLASK = (("   │", 3, "│   "), ("   │", 3, "│   "), ("  ╱", 5, "╲  "), (" ╱", 7, "╲ "),
@@ -96,14 +97,14 @@ class Lab(Look):
         def ended(result: CheckResult) -> None:
             if planned:
                 self._doing = "Thinking"
-            self.tell(XUN, result, checked(result))
+            self.tell(DANDELION, result, checked(result))
         run.on_check = begins
         self._console.print()
-        with self._working(XUN):
+        with self._working(DANDELION):
             yield ended
 
     def asked(self, used: int, allowed: int) -> None:
-        self._print(XUN, XUN.calm, [f"requests to Groq: {used} of {allowed}"])
+        self._print(DANDELION, DANDELION.calm, [f"requests to Groq: {used} of {allowed}"])
 
     @contextmanager
     def scan(self) -> Iterator[Watcher]:
@@ -162,8 +163,7 @@ class Lab(Look):
 
     def _line(self, who: Member, face: str, lines: Sequence[str], width: int) -> RenderableType:
         """Name, face and text. Further lines start below the text, so that they cannot look like someone else's."""
-        sign = who.sign + " " * (4 - cell_len(who.sign))
-        name = Text.assemble(" " * _SIDE, (f"{sign} {who.name:<6} ", f"bold {who.color}"), (face, who.color))
+        name = Text.assemble(" " * _SIDE, (f"{who.flower} {who.name:<{_NAME}} ", f"bold {who.color}"), (face, who.color))
         if width < _BESIDE + _NARROW:
             return Group(name, *(row for line in lines for row in rows(self._console, line, width)))
         width -= _BESIDE
@@ -175,15 +175,17 @@ class Lab(Look):
 
     def _boot(self, awake: Sequence[Member]) -> RenderableType:
         eyes = "^^" if TAOYAN in awake else "--"
-        scene = Text("\n").join(Text.assemble((left.format(eyes=eyes), TAOYAN.color), (right, XUN.color))
-                                for left, right in _SCENE)
+        scene = Text("\n").join(Text.assemble((left.format(eyes=eyes, flower=TAOYAN.flower), TAOYAN.color),
+                                              (right, DANDELION.color)) for left, right in _SCENE)
         top = Table.grid(padding=(0, 4, 0, 0))
-        top.add_row(scene, Text.assemble("\n", (f"{TAOYAN.sign}  T A O Y A N   L A B", f"bold {TAOYAN.color}"),
+        top.add_row(scene, Text.assemble("\n", ("T A O Y A N   L A B", f"bold {TAOYAN.color}"),
                                          "\nRecon for sites, machines and networks you own."))
-        crew = Table.grid(padding=(0, 5, 0, 0))
+        crew = Table.grid(padding=(0, 3, 0, 0))
         below = 2 if self._console.width >= _THREE else 3
-        for i in range(below):
-            crew.add_row(*(_badge(who, who in awake) for who in CREW[i::below]))
+        columns = [CREW[i:i + below] for i in range(0, len(CREW), below)]
+        for beside in zip(*columns):
+            crew.add_row(*(_badge(who, who in awake, max(len(other.name) for other in column))
+                           for who, column in zip(beside, columns)))
         return Padding(Group(Text(), top, Text(), crew), (0, 0, 0, _SIDE + 1))
 
 
@@ -252,12 +254,12 @@ class Experiment(Watcher):
 
     def __init__(self, lab: Lab) -> None:
         self._lab = lab
-        self._who, self._doing = CE, ""
+        self._who, self._doing = DAISY, ""
         self._done, self._total, self._open, self._what = 0, 0, 0, ""
         self._left: list[str] = []          # the devices of a network that were not looked at yet
 
     def started(self, name: str) -> None:
-        self._who, self._doing = XUN if "/" in name else CE, starting(name)
+        self._who, self._doing = DANDELION if "/" in name else DAISY, starting(name)
 
     def progress(self, done: int, total: int, found: int) -> None:
         self._done, self._total, self._open = done, total, found
@@ -268,7 +270,7 @@ class Experiment(Watcher):
         d = result.data
         self._lab.tell(self._who, result, scanned(result))
         if isinstance(d, NetworkData):
-            self._who, self._left = CE, [x.address for x in d.devices]
+            self._who, self._left = DAISY, [x.address for x in d.devices]
             self._total, self._what = len(d.devices), " device" if len(d.devices) == 1 else " devices"
         elif self._left:                    # also a device that could not be looked at
             self._left.pop(0)
@@ -365,7 +367,7 @@ def _card(report: Report) -> Card:
         left = f"{len(d.ports) + d.more:,} open of {d.tried:,}"
     found = [_network(devices)] if network is not None else [line for _, _, d in devices for line in _device(d)]
     return Card(name, [report.head, found, *([note] for note in missing(report.devices)), *report.blocks], left,
-                f"filed: {report.id[:8]}", (CE if devices else XUN).color)
+                f"filed: {report.id[:8]}", (DAISY if devices else DANDELION).color)
 
 
 def _device(d: DeviceData) -> list[str | RenderableType]:
@@ -405,8 +407,8 @@ def _columns(between: int, number: int) -> Table:
     return grid
 
 
-def _badge(who: Member, awake: bool) -> Text:
-    name = f"{who.sign} {who.name:<5} "
+def _badge(who: Member, awake: bool, wide: int) -> Text:
+    name = f"{who.flower} {who.name:<{wide}} "
     if awake:
         return Text.assemble((name, f"bold {who.color}"), (who.calm, who.color), " awake")
     return Text(name + ASLEEP, "dim")

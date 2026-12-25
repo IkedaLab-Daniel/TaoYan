@@ -186,8 +186,8 @@ def test_ctrl_c_in_the_lab(home, lan, ctrl_c, monkeypatch, times):
     r = CliRunner().invoke(app, ["scan"])
     assert r.exit_code == 130 if times == 1 else r.exit_code != 0
     assert stage.screen.cursor and "┬───┬" in stage.text and "┬───┬" not in "\n".join(stage.lines)
-    assert stage.lines[:4] == ["", "  寻   Xún    (^▽^)   ✓ [1] 3 devices", "  测   Cè     (•ᴗ•)ﾉ  ✓ [2] 10.9.8.1: 2 open ports",
-                               "  测   Cè     (•ᴗ•)ﾉ  ✓ [3] 10.9.8.4: 0 open ports"]
+    assert stage.lines[:4] == ["", "  ❋ Dandelion (^▽^)   ✓ [1] 3 devices", "  ❁ Daisy     (•ᴗ•)ﾉ  ✓ [2] 10.9.8.1: 2 open ports",
+                               "  ❁ Daisy     (•ᴗ•)ﾉ  ✓ [3] 10.9.8.4: 0 open ports"]
     assert "interrupted" in home("runs").output
 
 

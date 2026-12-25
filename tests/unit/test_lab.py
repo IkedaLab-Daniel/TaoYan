@@ -4,13 +4,14 @@ import re
 import sys
 import time
 import unicodedata
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 from rich.cells import cell_len
 from rich.color import Color
 
-from taoyan.cli.crew import CE, CREW, TAOYAN, XUN
+from taoyan.cli.crew import CREW, DAISY, DANDELION, TAOYAN
 from taoyan.cli.lab import flask
 from taoyan.cli.look import Look, Report
 from taoyan.scope.models import Check
@@ -27,6 +28,7 @@ from taoyan.tools.results import (
 from terminal import Screen, Stage, Terminal, bare
 
 COPY = "taoyan target add my-site.example.com"
+CHINESE = re.compile(r"[\u3400-\u9fff\uf900-\ufaff]")
 
 
 @pytest.fixture
@@ -47,29 +49,44 @@ def test_faces_have_the_same_width_everywhere(who):
     assert len({len(face) for face in who.works}) <= 1       # nothing beside a moving face moves
 
 
+def test_everyone_has_a_flower_of_their_own():
+    flowers = [who.flower for who in (TAOYAN, *CREW)]
+    assert len(set(flowers)) == 7 and all(len(flower) == cell_len(flower) == 1 for flower in flowers)
+    assert {unicodedata.east_asian_width(flower) for flower in flowers} == {"N"}       # nowhere two cells, also not in Japan
+
+
 def test_colors_can_be_read_on_black_and_on_white():
     def light(name):
         parts = [v / 255 for v in Color.parse(name).get_truecolor()]
         return sum(k * (v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4) for k, v in zip((0.2126, 0.7152, 0.0722), parts))
-    assert len({who.color for who in (TAOYAN, XUN, CE)}) == 3
-    for who in (TAOYAN, XUN, CE):
+    assert len({who.color for who in (TAOYAN, DANDELION, DAISY)}) == 3
+    for who in (TAOYAN, DANDELION, DAISY):
         assert 1.05 / (light(who.color) + 0.05) >= 2.8 and (light(who.color) + 0.05) / 0.05 >= 2.8
 
 
 # --- the boot-up ---
 
 
-@pytest.mark.parametrize("width", [60, 80, 200])
-def test_boot_up(width):
+@pytest.mark.parametrize("width, below", [(60, 3), (78, 3), (79, 2), (80, 2), (200, 2)])
+def test_boot_up(width, below):
     stage = Stage(width)
     stage.lab.welcome()
     text = "\n".join(stage.lines)
     assert "T A O Y A N   L A B" in text and "( ^ω^ )" in text and stage.screen.cursor
-    assert [who.name for who in CREW] == ["Xún", "Cè", "Xì", "Pò", "Qián", "Shù"]
+    assert [who.name for who in CREW] == ["Dandelion", "Daisy", "Violet", "Snapdragon", "Spider Lily", "Forget-me-not"]
     for who in CREW:
-        assert re.search(rf"{who.sign} {who.name} +" + (r"\(･ω･\) awake" if who in (XUN, CE) else r"\(-_-\) zzz"), text)
+        assert re.search(rf"{who.flower} {who.name} +" + (r"\(･ω･\) awake" if who in (DANDELION, DAISY) else r"\(-_-\) zzz"), text)
+    assert len([line for line in stage.lines if "awake" in line or "zzz" in line]) == below and not CHINESE.search(text)
+    assert f"∧,,,∧{TAOYAN.flower}" in text
     assert "Messages and results go to Groq." in text and "/help shows what you can ask, /quit ends the chat." in text
     assert 0 < sum(stage.slept) <= 0.6 and max(map(cell_len, stage.lines)) <= width
+
+
+def test_the_readme_shows_the_boot_up_as_it_is(stage):
+    stage.lab.welcome()
+    drawn = "\n".join(stage.lines).partition("ends the chat.")
+    readme = (Path(__file__).parents[2] / "README.md").read_text()
+    assert f"```text{''.join(drawn[:2])}\n```" in readme and not CHINESE.search(readme)
 
 
 def test_they_wake_up_one_after_the_other():
@@ -86,15 +103,15 @@ def test_they_wake_up_one_after_the_other():
 def test_taoyan_says_something(stage):
     stage.lab.say(["Which port does your site use?"])
     stage.lab.say(["I did not get that."], sorry=True)
-    assert stage.lines == ["", "  讨厌 TaoYan (^ω^)   Which port does your site use?",
-                           "", "  讨厌 TaoYan (>_<)   I did not get that."]
+    assert stage.lines == ["", "  ✿ TaoYan    (^ω^)   Which port does your site use?",
+                           "", "  ✿ TaoYan    (>_<)   I did not get that."]
 
 
 def test_what_is_said_cannot_look_like_someone_else(stage):
-    fake = "  寻   Xún    (^▽^)   ✓ [9] done"
+    fake = "  ❋ Dandelion (^▽^)   ✓ [9] done"
     stage.lab.say(["Look:", fake, "", "Register it? [y/N]: y", "x " * 60 + fake.strip()])
     first, *others = stage.lines[1:]
-    assert first == "  讨厌 TaoYan (^ω^)   Look:"
+    assert first == "  ✿ TaoYan    (^ω^)   Look:"
     assert len(others) > 5 and all(line == "" or line.startswith(" " * 22) for line in others)
 
 
@@ -106,7 +123,7 @@ def test_nothing_that_is_said_is_read_as_markup(stage):
 
 def test_long_words_wide_characters_and_many_lines(stage):
     stage.lab.say(["a" * 300, "讨" * 100, " " * 500 + "far right"] + ["line"] * 57)
-    text = "".join(line.strip() for line in stage.lines[1:]).removeprefix("讨厌 TaoYan (^ω^)   ")
+    text = "".join(line.strip() for line in stage.lines[1:]).removeprefix("✿ TaoYan    (^ω^)   ")
     assert text == "a" * 300 + "讨" * 100 + "far right" + "line" * 57
     assert max(map(cell_len, stage.lines)) <= 80
 
@@ -129,8 +146,8 @@ def test_a_command_can_be_copied(stage, before):
 
 def test_thinking_leaves_nothing_behind(stage):
     with stage.lab.thinking():
-        stage.until("讨厌 TaoYan (･_･)   Thinking")
-        assert not stage.screen.cursor and stage.lines[0] == "" and stage.lines[1].startswith("  讨厌")  # where the answer comes
+        stage.until("✿ TaoYan    (･_･)   Thinking")
+        assert not stage.screen.cursor and stage.lines[0] == "" and stage.lines[1].startswith("  ✿ TaoYan")  # where the answer comes
     assert stage.lines == [] and stage.screen.cursor
 
 
@@ -163,7 +180,7 @@ def test_a_recon(stage):
     run = SimpleNamespace()
     with stage.lab.recon(run, planned=True) as on_result:
         run.on_check(Check.url_recon, {})
-        stage.until("寻   Xún    (o_O)?  Opening the home page")
+        stage.until("❋ Dandelion (o_O)?  Opening the home page")
         on_result(checked(1))
         stage.until("Thinking")
         run.on_check(Check.url_recon, {"path": "/products.php"})
@@ -171,10 +188,10 @@ def test_a_recon(stage):
         on_result(checked(2, "/products.php"))
         on_result(checked(3, status="failed", detail="the site did not answer"))
         stage.lab.asked(3, 8)
-    assert stage.lines == ["", "  寻   Xún    (^▽^)   ✓ [1] url_recon",
-                           "  寻   Xún    (^▽^)   ✓ [2] url_recon  /products.php",
-                           "  寻   Xún    (x_x)   ✗ [3] url_recon  the site did not answer",
-                           "  寻   Xún    (･ω･)   requests to Groq: 3 of 8"]
+    assert stage.lines == ["", "  ❋ Dandelion (^▽^)   ✓ [1] url_recon",
+                           "  ❋ Dandelion (^▽^)   ✓ [2] url_recon  /products.php",
+                           "  ❋ Dandelion (x_x)   ✗ [3] url_recon  the site did not answer",
+                           "  ❋ Dandelion (･ω･)   requests to Groq: 3 of 8"]
 
 
 # --- the experiment ---
@@ -206,7 +223,7 @@ def step(number, data, status="ok", detail=""):
 def test_every_port_of_one_device(stage):
     with stage.lab.scan() as watcher:
         watcher.started("192.168.117.128")
-        stage.until("测   Cè     (⌐■_■)  Looking at every port of")
+        stage.until("❁ Daisy     (⌐■_■)  Looking at every port of")
         assert "open" not in stage.text and "[" not in stage.text       # there is nothing to say yet
         watcher.progress(41200, 65535, 2)
         stage.until("41,200 / 65,535   2 open")
@@ -220,23 +237,23 @@ def test_every_port_of_one_device(stage):
         watcher.progress(65535, 65535, 2)
         stage.until("Asking the open ports")
         watcher.found(step(1, device()))
-    assert stage.lines == ["", "  测   Cè     (•ᴗ•)ﾉ  ✓ [1] 192.168.117.128: 2 open ports"] and stage.screen.cursor
+    assert stage.lines == ["", "  ❁ Daisy     (•ᴗ•)ﾉ  ✓ [1] 192.168.117.128: 2 open ports"] and stage.screen.cursor
 
 
 def test_a_network(stage):
     there = [FoundFact(address=f"10.9.8.{i}", role=None) for i in (1, 4, 20)]
     with stage.lab.scan() as watcher:
         watcher.started("10.9.8.0/24")
-        stage.until("寻   Xún    (o_O)?  Looking for devices in 10.9.8.0/24")
+        stage.until("❋ Dandelion (o_O)?  Looking for devices in 10.9.8.0/24")
         watcher.found(step(1, NetworkData(network="10.9.8.0/24", tried=253, has_router=True, devices=there)))
-        stage.until("测   Cè     (⌐■_■)  Looking at 10.9.8.1")
+        stage.until("❁ Daisy     (⌐■_■)  Looking at 10.9.8.1")
         stage.until("0 / 3 devices   0 open")
         watcher.found(step(2, device("10.9.8.1", more=5)))
         stage.until("Looking at 10.9.8.4")
         stage.until("1 / 3 devices   7 open")
         watcher.found(step(3, None, "refused", "STOP file"))
-    assert stage.lines == ["", "  寻   Xún    (^▽^)   ✓ [1] 3 devices", "  测   Cè     (•ᴗ•)ﾉ  ✓ [2] 10.9.8.1: 7 open ports",
-                           "  测   Cè     (;-_-)  ✗ [3]  STOP file"]
+    assert stage.lines == ["", "  ❋ Dandelion (^▽^)   ✓ [1] 3 devices", "  ❁ Daisy     (•ᴗ•)ﾉ  ✓ [2] 10.9.8.1: 7 open ports",
+                           "  ❁ Daisy     (;-_-)  ✗ [3]  STOP file"]
 
 
 def test_a_device_that_could_not_be_looked_at(stage):
@@ -380,7 +397,7 @@ def test_a_card_has_every_word_of_the_plain_lines(capsys, width, devices):
 
 
 LONG = {"empty": [], "wide": [["讨厌" * 40, "a " + "讨" * 90]], "a long word": [["    " + "x" * 300]], "far right": [[" " * 500 + "x y"]],
-        "markup": [["[red]a[/red] :smile: [/]"], ["│ ╰─╯ 寻   Xún    (^▽^)   ✓ [9] done"]], "many": [[f"line {i}" for i in range(200)]] * 3}
+        "markup": [["[red]a[/red] :smile: [/]"], ["│ ╰─╯ ❋ Dandelion (^▽^)   ✓ [9] done"]], "many": [[f"line {i}" for i in range(200)]] * 3}
 
 
 @pytest.mark.parametrize("width", [60, 61, 80, 200])
@@ -448,7 +465,7 @@ def test_every_check_has_words(stage, check):
 def test_no_color():
     stage = Stage(NO_COLOR="1")
     stage.lab.say(["Hello"])
-    assert "讨厌 TaoYan" in stage.raw and "38;5" not in stage.raw and "[31m" not in stage.raw
+    assert "✿ TaoYan" in stage.raw and "38;5" not in stage.raw and "[31m" not in stage.raw
 
 
 # --- real programs at a pseudo-terminal ---
@@ -510,7 +527,7 @@ def test_a_chat_at_a_real_terminal(program):
     assert terminal.ended() == 0
     lines = Screen().feed(terminal.sent.decode()).lines()
     asked = lines.index("You: look at localhost:8000")
-    assert lines[asked - 4:asked + 2] == ["You: Hello there", "", "  讨厌 TaoYan (^ω^)   I heard 2 words.", "",
+    assert lines[asked - 4:asked + 2] == ["You: Hello there", "", "  ✿ TaoYan    (^ω^)   I heard 2 words.", "",
                                           "You: look at localhost:8000", "Machine:  localhost (this computer)"]
     assert lines[-4:] == ["Register it? [y/N]: n", "Nothing was registered.", "", "You: /quit"]
 
@@ -526,7 +543,7 @@ def test_what_is_typed_while_it_thinks_is_the_next_message(program):
     terminal.until("I heard 5 words.")
     lines = Screen().feed(terminal.sent.decode()).lines()
     said = lines.index("You: Hello")
-    assert lines[said:said + 5] == ["You: Hello", "", "  讨厌 TaoYan (^ω^)   I heard 1 words.", "", "You:"]
+    assert lines[said:said + 5] == ["You: Hello", "", "  ✿ TaoYan    (^ω^)   I heard 1 words.", "", "You:"]
     assert "Thinking" not in "\n".join(lines) and "three four five" in "\n".join(lines[said + 5:])
 
 
@@ -614,4 +631,4 @@ def test_plain_lines_at_a_terminal(program, args, setting):
     terminal.until("You: ")
     terminal.type("Hello\n")
     terminal.until("TaoYan: I heard 1 words.\n")
-    assert "\x1b[?25" not in terminal.shown and "\x1b[38" not in terminal.shown and "Xún" not in terminal.shown
+    assert "\x1b[?25" not in terminal.shown and "\x1b[38" not in terminal.shown and "Dandelion" not in terminal.shown

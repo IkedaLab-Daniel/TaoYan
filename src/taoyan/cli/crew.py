@@ -1,5 +1,5 @@
-"""Who works in the lab. For now they are general anime characters. Their personalities and their pixel art come in
-later phases, and belong here."""
+"""Who works in the lab. Each agent has the name of a flower that reminds of its job. Their pixel art comes in a later phase,
+and belongs here."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -8,7 +8,7 @@ from dataclasses import dataclass
 @dataclass(frozen=True)
 class Member:
     """One agent. Every character of a face is one cell wide in every terminal, so nothing beside it moves."""
-    sign: str
+    flower: str
     name: str
     color: str = "default"
     calm: str = "(･ω･)"
@@ -21,8 +21,9 @@ class Member:
         return bool(self.works)
 
 
-TAOYAN = Member("讨厌", "TaoYan", "color(169)", glad="(^ω^)", works=("(･_･)", "(･~･)"))
-XUN = Member("寻", "Xún", "color(32)", trouble="(x_x)", works=("(o_O)?", "(O_o)?"))
-CE = Member("测", "Cè", "color(35)", glad="(•ᴗ•)ﾉ", trouble="(;-_-)", works=("(⌐■_■)", "(⌐■o■)"))
-CREW = (XUN, CE, Member("隙", "Xì"), Member("破", "Pò"), Member("潜", "Qián"), Member("述", "Shù"))
+TAOYAN = Member("✿", "TaoYan", "color(169)", glad="(^ω^)", works=("(･_･)", "(･~･)"))        # the Black Rose
+DANDELION = Member("❋", "Dandelion", "color(136)", trouble="(x_x)", works=("(o_O)?", "(O_o)?"))
+DAISY = Member("❁", "Daisy", "color(35)", glad="(•ᴗ•)ﾉ", trouble="(;-_-)", works=("(⌐■_■)", "(⌐■o■)"))
+CREW = (DANDELION, DAISY, Member("✾", "Violet"), Member("❃", "Snapdragon"), Member("✻", "Spider Lily"),
+        Member("❀", "Forget-me-not"))
 ASLEEP = "(-_-) zzz"
