@@ -99,6 +99,8 @@ def why_closed(data: UrlData, site: Site, path: str) -> str | None:
     if (path.startswith("//") or not path.startswith("/") or _path_on_site(data.base + path, site) != path
             or any(unquote(name) in (".", "..") for name in path.split("/"))):      # the site may take these for another path
         return "it is not a page of this site"
+    if site.left_alone.covers(data.base + path):
+        return "you asked to leave it alone"
     if data.closed:
         return "robots.txt could not be read"
     rules = Rules([d.value for d in data.robots_disallowed], [a.value for a in data.robots_allowed])
@@ -200,7 +202,7 @@ class _Visit:
         got = self._client.follow(self._run_id, self._base + path, self._budget, _MAX_FILE_HOPS, site=self._site)
         last = got[-1]
         if last.refused is not None:
-            if len(got) == 1 or last.refused.reason in _ENDS_CHECK:
+            if last.refused.reason in _ENDS_CHECK or (len(got) == 1 and last.refused.reason is not Reason.left_alone):
                 raise _Refused(last)
             self._note_blocked(last)
         elif last.status == 200 and not _is_html(last) and last.body.strip():
@@ -318,7 +320,8 @@ class _Visit:
         """The pages that may be visited next: none of a public site if its robots.txt could not be read."""
         if self._is_closed():
             return frozenset()
-        return frozenset([p for p in self._links if self._rules.allow(self._base + p)][:_MAX_PATHS])
+        return frozenset([p for p in self._links if self._rules.allow(self._base + p)
+                          and not self._site.left_alone.covers(self._base + p)][:_MAX_PATHS])
 
     def candidates(self) -> tuple[tuple[str, str], ...]:
         """Other names in the certificate that belong to the same registered domain."""

@@ -5,7 +5,7 @@ import ssl
 import time
 from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from pathlib import Path
 from typing import Literal
@@ -14,6 +14,7 @@ from uuid import uuid4
 from taoyan.audit.log import AuditLog
 from taoyan.scope.budget import Budget
 from taoyan.scope.gate import Gate
+from taoyan.scope.left_alone import LeftAlone
 from taoyan.scope.models import Check, Decision, Denied, Reason, Target
 from taoyan.scope.network import NetworkError, NewNetwork, Surroundings
 from taoyan.scope.registry import Registry, RegistryError
@@ -186,14 +187,14 @@ class Core:
 
     # --- runs: all that a planner needs, whether it is Groq, Claude or a fixed list ---
 
-    def start_run(self, hostname: str, planner: str) -> Run:
+    def start_run(self, hostname: str, planner: str, left_alone: LeftAlone = LeftAlone()) -> Run:
         """Open a run for a registered target, or raise Denied. A machine of the owner's own can have a
-        port: `localhost:8000`."""
+        port: `localhost:8000`. Whatever leads to a page that is `left_alone`, this run does not ask for it."""
         run_id = uuid4().hex
         decision = self._gate.authorize_run(run_id, hostname)
         if not decision.allowed:
             raise Denied(decision.reason, decision.detail, decision.hostname)
-        site = parse_site(hostname)
+        site = replace(parse_site(hostname), left_alone=left_alone)
         self.store.create_run(run_id, self.registry.entries(site.name)[0].id, str(site), planner, self.now())
         return Run(run_id, site, planner, Budget(self._clock.monotonic))
 

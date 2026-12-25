@@ -5,6 +5,7 @@ import pytest
 
 from conftest import read_audit
 from fakes import NET, NOW, OTHER_ROUTER, FakeNetwork, link
+from taoyan.scope.left_alone import LeftAlone
 from taoyan.scope.models import Check, Denied, Reason
 from taoyan.tools import run as run_module
 from taoyan.tools.results import PageFact, Summary, SummaryPoint, ToolOutcome, UrlData, clean
@@ -327,10 +328,10 @@ def test_a_network_is_in_the_log_before_it_counts(opened, monkeypatch):
 
 # --- pages that the owner typed ---
 
-def allowing(core, robots=(), unread=(), base=f"https://{HOST}", links=()):
+def allowing(core, robots=(), unread=(), base=f"https://{HOST}", links=(), left_alone=LeftAlone()):
     data = UrlData(base=base, pages=[PageFact(url=base + "/", status=200)], robots_disallowed=[clean(r) for r in robots], unread_files=list(unread))
     replace_tool(core, Check.url_recon, lambda run, params: ToolOutcome("ok", "", data, frozenset(links)))
-    run = core.start_run(HOST, "none")
+    run = core.start_run(HOST, "none", left_alone)
     core.run_check(run, "url_recon")
     return run
 
@@ -352,6 +353,18 @@ def test_a_page_that_the_owner_typed_can_be_opened(core):
 def test_a_page_that_stays_closed(core, path, state, why):
     run = allowing(core, **state)
     assert why in core.allow_page(run, path) and run.known_paths == set()
+
+
+def test_a_typed_page_that_is_left_alone(core):
+    run = allowing(core, left_alone=LeftAlone(("/admin",), ("/admin/login",)))
+    assert "you asked to leave it alone" in core.allow_page(run, "/admin/users") and run.known_paths == set()
+    assert core.allow_page(run, "/admin/login") is None and run.known_paths == {"/admin/login"}
+
+
+def test_only_the_run_that_it_was_said_for_leaves_a_page_alone(core):
+    first, second = core.start_run(HOST, "none", LeftAlone(("/reset",))), core.start_run(HOST, "none")
+    assert first.site.left_alone.covers("/reset") and not second.site.left_alone.covers("/reset")
+    assert str(first.site) == HOST and first.site == second.site
 
 
 def test_names_with_dots_are_pages(core):
