@@ -109,7 +109,7 @@ def shop(tmp_path, clock, resolver, lab_server):
             go.run = core.start_run(f"localhost:{app.port}", "none")
             go.complete = run_fixed(core, go.run, lambda r: None)
             return [path for _, _, path, _ in app.seen if not path.endswith((".txt", ".xml"))]
-        go.pages, go.core, go.root = app.pages, core, tmp_path
+        go.pages, go.core, go.root, go.port = app.pages, core, tmp_path, app.port
         yield go
 
 
@@ -171,3 +171,10 @@ def test_baseline_opens_no_linked_pages(core):
     run.known_paths.add("/about")
     assert run_baseline(core, run, lambda r: None) is True
     assert core.used == list(FIXED_ORDER)
+
+
+def test_linked_pages_can_stay_closed(shop):
+    shop.pages["/"] = links("/a", "/b")
+    run = shop.core.start_run(f"localhost:{shop.port}", "none")
+    assert run_fixed(shop.core, run, lambda r: None, pages=False) is True
+    assert [r.check for r in run.results] == ["url_recon"] and run.known_paths == {"/a", "/b"}

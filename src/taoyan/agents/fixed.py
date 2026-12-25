@@ -41,12 +41,12 @@ def run_baseline(core: Core, run: Run, on_result: Callable[[CheckResult], None])
     return True
 
 
-def run_fixed(core: Core, run: Run, on_result: Callable[[CheckResult], None]) -> bool:
-    """The baseline, and then up to five linked pages. False if the run was stopped."""
+def run_fixed(core: Core, run: Run, on_result: Callable[[CheckResult], None], pages: bool = True) -> bool:
+    """The baseline, and then up to five linked pages, unless these are to stay closed. False if the run was stopped."""
     if not run_baseline(core, run, on_result):
         return False
     tried: set[str] = set()
-    while len(tried) < MAX_PAGES and run.budget.has_check() and run.budget.has_request():
+    while pages and len(tried) < MAX_PAGES and run.budget.has_check() and run.budget.has_request():
         path = next((p for p in unvisited(run) if p not in tried), None)
         if path is None:
             break

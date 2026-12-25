@@ -15,7 +15,7 @@ from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel
 
 from taoyan.agents.fixed import ends_run, run_fixed, unvisited, visited
-from taoyan.agents.xun.prompts import plan_prompt, summary_prompt
+from taoyan.agents.xun.prompts import fits, plan_prompt, summary_prompt
 from taoyan.agents.xun.state import NextStep, XunOutcome, XunState
 from taoyan.llm.provider import InvalidAnswer, ModelUnavailable
 from taoyan.scope.models import Check
@@ -49,9 +49,11 @@ def _label(step: NextStep) -> str:
 
 
 def run_xun(core: Core, run: Run, model: Planner, on_result: Callable[[CheckResult], None],
-            goal: str | None = None, pages: Sequence[str] = ()) -> XunOutcome:
+            goal: str | None = None, pages: Sequence[str] = (), limits: Sequence[str] = (), only: bool = False) -> XunOutcome:
     """Do the recon, for the owner's `goal` if there is one. `pages` are those that the owner asked for: they are opened
-    first, without asking the model. The caller finishes the run with what this returns."""
+    first, without asking the model, and with `only` no others. `limits` say in the owner's words what they do not want.
+    Nobody but the model can heed those, so without it linked pages stay closed. The caller finishes the run with what
+    this returns."""
     waiting, notes = list(pages), []
 
     def do(check: Check, params: dict | None = None) -> XunState:
@@ -77,12 +79,14 @@ def run_xun(core: Core, run: Run, model: Planner, on_result: Callable[[CheckResu
     def plan(state: XunState) -> XunState:
         if (step := asked_for()) is not None:
             return {"step": step}
-        steps = {_label(s): s for s in offered(run)}
+        steps = {} if only else {_label(s): s for s in offered(run)}
         finish = NextStep(action="finish")
         if not steps or model.calls_left <= 1:      # the last call is kept for the summary
             return {"step": finish}
+        if not fits(limits):
+            return {"fallback": "what you do not want is too long for the model"}
         try:
-            choice = model.ask(*plan_prompt(run, [*steps, "finish"], state.get("corrected", False), goal),
+            choice = model.ask(*plan_prompt(run, [*steps, "finish"], state.get("corrected", False), goal, limits),
                                NextStep, PLAN_OUTPUT)
         except ModelUnavailable as e:
             return {"fallback": str(e), "model_down": True}
@@ -101,7 +105,7 @@ def run_xun(core: Core, run: Run, model: Planner, on_result: Callable[[CheckResu
         return do(Check.url_recon, {"path": step.path}) if step.action == "page" else do(Check(step.action))
 
     def fixed(state: XunState) -> XunState:
-        return {} if run_fixed(core, run, on_result) else {"stopped": run.results[-1].detail}
+        return {} if run_fixed(core, run, on_result, pages=not limits) else {"stopped": run.results[-1].detail}
 
     def summarize(state: XunState) -> XunState:
         end: XunState = {"limit": run.budget.reached()}
@@ -139,6 +143,8 @@ def run_xun(core: Core, run: Run, model: Planner, on_result: Callable[[CheckResu
         notes.append(f"reached {end['limit']}")
     if end.get("fallback"):
         notes.append(f"ran in the fixed order: {end['fallback']}")
+        if limits and unvisited(run):
+            notes.append("linked pages stayed closed, because only a model can tell which ones you mean")
     if end.get("summary_problem"):
         notes.append(f"no AI summary: {end['summary_problem']}")
     return XunOutcome(end.get("summary"), "; ".join(notes) or None, not end.get("stopped"))
