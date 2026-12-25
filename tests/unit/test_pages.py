@@ -397,6 +397,7 @@ What does X do? Do not open it to find out.
 refrain from opening X
 please refrain from visiting X
 don't even think about opening X
+don't dig into X
 X is not part of this test
 X isn't part of the recon
 """.strip().splitlines()
@@ -426,6 +427,8 @@ def test_pages_that_the_owner_leaves_alone(message, left):
 
 
 @pytest.mark.parametrize("message, asked, left", [
+    ("don't open /reset-db, any problems with /login?", "/login", "/reset-db"),
+    ("skip /reset-db. /login safe?", "/login", "/reset-db"),
     ("check /login but leave /x alone", "/login", "/x"), ("check /login, leave /x alone", "/login", "/x"), ("leave /x alone, check /login", "/login", "/x"),
     ("leave /x alone and check /login", "/login", "/x"), ("leave /x alone, but check /login", "/login", "/x"), ("skip /x, check /login", "/login", "/x"),
     ("skip /x and check /login", "/login", "/x"), ("don't open /x, but check /login", "/login", "/x"), ("don't open /x. Check /login.", "/login", "/x"),
@@ -444,7 +447,7 @@ def test_one_message_with_both(message, asked, left):
     assert meant("recon localhost:8000. " + message) == (asked.split(), left.split(), [])
 
 
-@pytest.mark.parametrize("message", ["/x wipes all, don't open it. Also /login", "/x wipes all, don't open it, or /login", "/x - hands off. And /login.", "/x - do not touch, /login", "the admin page is /x, hands off, /login", "/x, skip, /login", "/x, off limits, /login please"])
+@pytest.mark.parametrize("message", ["don't open /x, /login safe?", "skip /a, /x, /login protected?", "/x wipes all, /login safe?", "/x wipes all, don't open it. Also /login", "/x wipes all, don't open it, or /login", "/x - hands off. And /login.", "/x - do not touch, /login", "the admin page is /x, hands off, /login", "/x, skip, /login", "/x, off limits, /login please"])
 def test_words_between_two_pages_can_mean_both(message):
     asked, left, unclear = meant("recon localhost:8000. " + message)
     assert asked == [] and "/x" in left + unclear and "/login" in left + unclear

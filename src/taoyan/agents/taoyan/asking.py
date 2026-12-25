@@ -71,11 +71,11 @@ _TELLS = re.compile(
     r"(?:protected|secured?))|(?:looks|seems) (?:weird|strange|odd))|"
     rf"{_FORM}?{_PAGE} (?:(?:now )?{_HAS}|(?:may|might|could|must|should) have|shows|g[ai]ves?|returns|throws|is missing)(?: me| us)? {_THING})"
     r"(?: now)?$")
-# Too short to begin like a question, so only with a question mark: `any problems with /x?`, `/x safe?`. Not `/x ok?`
-_IN_SHORT = re.compile(
+# These do not begin like a question, so they are one only with a question mark.
+_ANY = re.compile(
     LEAD + rf"(?:(?:(?:(?:do|can) (?:you|u) )?(?:see|notice|find|spot) )?(?:any|some)thing (?:else )?(?:{_ODD}|interesting|unusual|"
-           rf"suspicious|exposed|missing)|{_THING}|(?:any |your )?(?:thoughts|opinions?)) (?:with|on|at|in|about) {_FORM}?{_PAGE}$|"
-    rf"{LEAD}{_FORM}?{_PAGE} (?!(?:ok|okay|fine)$){_STATE}$")
+           rf"suspicious|exposed|missing)|{_THING}|(?:any |your )?(?:thoughts|opinions?)) (?:with|on|at|in|about) {_FORM}?{_PAGE}$")
+_SAFE = re.compile(rf"{LEAD}{_FORM}?{_PAGE} (?!(?:ok|okay|fine)$){_STATE}$")
 # `I fixed /x, recon again` wants to know how /x is now.
 _CHANGES = "fixed changed updated added deployed renamed patched repaired improved secured put made built wrote created moved installed".split()
 _CHANGED = re.compile(LEAD + rf"(?:(?:i|ive) (?:(?:just|have|ve|already|also|recently|now) )*(?:{'|'.join(_CHANGES)})|{'|'.join(_CHANGES[:10])})\b")
@@ -112,8 +112,15 @@ _REOPENS = re.compile(rf"(?:^{LEAD}|\b(?:and|then) )(?:{OPEN}|check(?: out)?|rec
 
 
 def is_about_a_site(part: Part) -> bool:
-    return _asks_in_short(part) or is_question(part) and (
-        not _ABOUT_US.match(part.text) or _WHAT_WE_SEE.match(part.text) is not None)
+    """Whether it is a question about a site, and about nothing that stands before it."""
+    if part.asks and _ANY.match(part.text):
+        return True
+    return is_question(part) and (not _ABOUT_US.match(part.text) or _WHAT_WE_SEE.match(part.text) is not None)
+
+
+def may_go_on(part: Part) -> bool:
+    """Whether its page can belong to those before it, as in `skip /w, /x safe?`"""
+    return _SAFE.match(part.text) is not None
 
 
 def only_pages(part: Part) -> bool:
@@ -124,7 +131,7 @@ def only_pages(part: Part) -> bool:
 def is_understood(part: Part) -> bool:
     """Whether it is an order, a question, a hint, only names or only polite."""
     return any(p.match(part.text) for p in (_ORDER, _HINT, _TELLS, _WHY, _CHANGED, _IS_CHANGED, _AGAIN)) or is_about_a_site(part) or (
-        _only_names(part) or POLITE.fullmatch(part.text) is not None)
+        _asks_in_short(part) or _only_names(part) or POLITE.fullmatch(part.text) is not None)
 
 
 def is_order(part: Part) -> bool:
@@ -185,7 +192,7 @@ def opens_it(part: Part) -> bool:
 
 
 def _asks_in_short(part: Part) -> bool:
-    return part.asks and _IN_SHORT.match(part.text) is not None
+    return part.asks and (_ANY.match(part.text) or _SAFE.match(part.text)) is not None
 
 
 def _words(part: Part, start: int, end: int | None = None) -> list[str]:

@@ -27,7 +27,7 @@ OPEN = (r"(?:open|visit|request|load|call|fetch|click(?: on)?|go (?:to|on|into|n
         r"(?:send|make) (?:(?:a|an|any) )?requests? (?:to|for))")
 _DOING = (r"(?:open|touch|visit|request|load|call|hitt|check|scann|test|crawl|access|fetch|us|enter|follow|attack|prob|runn|"
           r"trigger|execut|includ|click|look|go)ing(?: (?:on|at|to|into|near))?")
-DO = (rf"(?:{OPEN}|touch|hit|check|scan|test|crawl|access|trigger|execute|look (?:at|into)|(?:mess|play|bother) with|"
+DO = (rf"(?:{OPEN}|touch|hit|check|scan|test|crawl|access|trigger|execute|(?:look|dig) (?:at|into)|(?:mess|play|bother) with|"
       rf"(?:bother|think (?:of|about)) {_DOING}|"
       r"use|try|enter|follow|attack|probe|run|include|recon|read|press|do anything (?:with|on|at|to|in))")
 _DONE = (r"(?:opened|touched|visited|requested|loaded|called|hit|checked|scanned|tested|crawled|accessed|fetched|used|followed|"

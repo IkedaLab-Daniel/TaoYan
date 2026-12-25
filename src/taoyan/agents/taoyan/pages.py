@@ -15,6 +15,7 @@ from taoyan.agents.taoyan.asking import (
     is_about_a_site,
     is_order,
     is_understood,
+    may_go_on,
     only_mentions,
     only_pages,
     opens_it,
@@ -226,7 +227,7 @@ class _Reader:
         self._limited = lists[0] and self._limited and (not self._complete or goes_on(parts[0]))
         for k, (part, here) in enumerate(zip(parts, excluded)):
             still = self._limited and not _starts_anew(part, either[k])
-            limited = still or limits(part) or here.maybe or stopped
+            limited = still or limits(part) or here.maybe or stopped or (k > 0 and bool(excluded[k - 1].pages) and may_go_on(part))
             self._limited = still or (limits(part) and (here.goes_on or not here.pages))
             if not lists[k]:
                 self._understood = understood[k] or here.complete
