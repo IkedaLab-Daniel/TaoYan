@@ -82,17 +82,17 @@ and configure it as an authorized assessment target without modifying the agent 
 
 ## The Cast & The Lore
 
-The six phase-agents are fragments of TaoYan — aspects she split herself into so no single piece carries the whole weight.
+The six phase-agents are fragments of TaoYan — aspects she split herself into so no single piece carries the whole weight. Each has the name of a flower that reminds you of its job, and a personality that comes from that flower.
 
-| Agent | Name | 汉字 | Meaning |
-|---|---|---|---|
-| Recon | Xún | 寻 | To seek / search |
-| Scan & Enumeration | Cè | 测 | To measure / survey |
-| Vulnerability Assessment | Xì | 隙 | Crack / gap / opening |
-| Exploitation | Pò | 破 | To break through |
-| Post-Exploitation | Qián | 潜 | To submerge / lurk |
-| Reporting | Shù | 述 | To narrate / recount |
-| Orchestrator | TaoYan | 讨厌 | The whole, reassembled |
+| Agent | Name | Flower | Why this flower | Personality |
+|---|---|---|---|---|
+| Recon | Dandelion | ❋ | Its seeds fly everywhere | Cheerful, curious, never sits still |
+| Scan & Enumeration | Daisy | ❁ | You pluck its petals one by one | Patient, counts everything |
+| Vulnerability Assessment | Violet | ✾ | Small and shy, sees what others overlook | Quiet, careful, checks twice |
+| Exploitation | Snapdragon | ❃ | Snap, and a dragon | Hot-headed, but waits for your yes |
+| Post-Exploitation | Spider Lily | ✻ | Japan's flower of the afterlife | Calm, a little eerie |
+| Reporting | Forget-me-not | ❀ | It is in the name | Gentle, remembers everything |
+| Orchestrator | TaoYan, the Black Rose | ✿ | Thorns outside, but in Japan it can mean eternal love | Proud, sharp-tongued, secretly cares |
 
 The betrayed-genius backstory and anime companion persona live in the presentation layer. The core engine remains independently testable, secure, and auditable.
 
@@ -214,7 +214,7 @@ Indexes:
 - Cloud security documentation.
 - Prior authorized engagement findings.
 
-## 1. Recon Agent — Xún (寻)
+## 1. Recon Agent — Dandelion
 
 Goal: Discover and map authorized remote and local targets.
 
@@ -234,7 +234,7 @@ OSINT and passive reconnaissance are supported against registered targets.
 
 Active subdomain discovery and network probing require the relevant scope permissions.
 
-## 2. Scan & Enumeration Agent — Cè (测)
+## 2. Scan & Enumeration Agent — Daisy
 
 Goal: Map reachable services, ports, application surfaces, and APIs.
 
@@ -258,7 +258,7 @@ Support:
 - APIs and backend services.
 - Authorized network infrastructure.
 
-## 3. Vulnerability Assessment Agent — Xì (隙)
+## 3. Vulnerability Assessment Agent — Violet
 
 Goal: Identify and rank weaknesses without exploitation.
 
@@ -277,7 +277,7 @@ MCP tools:
 
 The agent should distinguish confirmed findings from theoretical risks and false positives.
 
-## 4. Exploitation Agent — Pò (破)
+## 4. Exploitation Agent — Snapdragon
 
 Goal: Validate whether identified vulnerabilities are practically exploitable within the authorized engagement.
 
@@ -299,7 +299,7 @@ Rules:
 - Do not extract real user data when synthetic evidence can demonstrate the issue.
 - Maintain an evidence record for every confirmed vulnerability.
 
-## 5. Post-Exploitation Agent — Qián (潜)
+## 5. Post-Exploitation Agent — Spider Lily
 
 Goal: Assess impact after a controlled, authorized compromise.
 
@@ -321,7 +321,7 @@ Rules:
 - No actions outside the authorized engagement.
 - Any elevated or intrusive activity requires explicit approval.
 
-## 6. Reporting Agent — Shù (述)
+## 6. Reporting Agent — Forget-me-not
 
 Goal: Transform findings and evidence into professional security deliverables.
 
@@ -346,7 +346,7 @@ Outputs:
 - Asset inventory.
 - Testing activity log.
 
-## 7. TaoYan Orchestrator — 讨厌
+## 7. TaoYan Orchestrator — the Black Rose
 
 Goal: Reassemble the six fragments into a single agentic security testing experience.
 
@@ -422,12 +422,12 @@ The dashboard is a control interface, not an unrestricted public proxy into the 
 
 1. Build the Scope Validator and authorization-aware target registry.
 2. Build the Execution Worker MCP with remote HTTP and network capabilities.
-3. Build Xún — Recon Agent.
-4. Build Cè — Scanning & Enumeration Agent.
-5. Build Xì — Vulnerability Assessment Agent.
-6. Build Shù — Reporting Agent.
+3. Build Dandelion — Recon Agent.
+4. Build Daisy — Scanning & Enumeration Agent.
+5. Build Violet — Vulnerability Assessment Agent.
+6. Build Forget-me-not — Reporting Agent.
 7. Add cloud security and API assessment capabilities.
-8. Build controlled Pò and Qián agents.
+8. Build the controlled agents Snapdragon and Spider Lily.
 9. Build TaoYan orchestration and agent hand-offs.
 10. Develop the web dashboard and remote worker management.
 

@@ -152,7 +152,8 @@ goodbye with a new face, `(¬_¬)`. (Call)
 - **`--plain`** turns the characters off. (Owner) So does everything that gets plain lines by itself, such as a pipe or a
   narrow window. The lines and the request to Groq are then exactly what they are today.
 - **The greeting belongs to the conversation**, so that `localhost:8000` is understood as the answer to it. (Call)
-- **You can call them by name.** `Daisy, scan my network` starts at once, as it does without the name. (Call)
+- **You can call them by name.** `Daisy, scan my network` starts at once, as it does without the name. (Call) So do `daisy
+  scan my network` and `scan my network, Daisy`, and `no, TaoYan!` is a no. (Plan)
 
 ## TaoYan's remark
 
@@ -167,7 +168,8 @@ The program shows a remark only below a reply, and only if it
 - was not made before in this chat, and is not already part of the answer, (Plan)
 - does not stand below a question to you. (Plan)
 
-Otherwise the answer stands alone. Nothing is asked again because of a remark.
+Otherwise the answer stands alone. Nothing is asked again because of a remark. There is none either if a step for the same
+message was refused, or if you said no to it. (Plan)
 
 She may tease you with a question. In later requests the model sees its last three remarks, each below its answer, so that
 it understands you if you react to one, and does not repeat itself. The rules that read what TaoYan said before your "yes"
@@ -253,8 +255,9 @@ two can be chance. (Call)
 - Earlier remarks go into the conversation, like everything that the model wrote, and never into the fixed part. A website
   can influence what the model writes, and that must not become an instruction.
 - `cli/session.py` hands the character over, checks the remark and shows it.
-- The rules read a message without the name at its beginning, so it means what it means without it. The model sees the name.
-  (Plan)
+- The rules read a message without the name that it begins or ends with, so it means what it means without it, also with
+  `--plain`. Without a comma they do so only where nobody but the agent can be meant: `Daisy is my server` stays as it is. The
+  model sees the name. `did Dandelion open /admin?` asks about Dandelion, and is no wish to open the page. (Plan)
 - The code names an agent by its job: `agents/xun` becomes `agents/recon`. A character can change again, the job stays.
   (Call)
 - The README and the project's plan (`TheTaoYanProject.md`: the table of the cast, the headings and the roadmap) get the new

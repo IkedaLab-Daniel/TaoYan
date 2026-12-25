@@ -126,9 +126,10 @@ def test_boot_up(width, below):
 
 def test_the_readme_shows_the_boot_up_as_it_is(stage):
     stage.lab.welcome()
-    drawn = "\n".join(stage.lines).partition("ends the chat.")
-    readme = (Path(__file__).parents[2] / "README.md").read_text()
-    assert f"```text{''.join(drawn[:2])}\n```" in readme and not CHINESE.search(readme)
+    drawn = "\n".join(stage.lines)
+    readme, plan = ((Path(__file__).parents[2] / name).read_text() for name in ("README.md", "TheTaoYanProject.md"))
+    assert f"```text{drawn}\n```" in readme and not CHINESE.search(readme + plan) and "Xún" not in plan
+    assert all(who.name in plan and who.flower in plan for who in CREW)
 
 
 def test_they_wake_up_one_after_the_other():
