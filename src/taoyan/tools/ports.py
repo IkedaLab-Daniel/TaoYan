@@ -73,7 +73,7 @@ class Connections:
         return found
 
     async def open_ports(self, address: IPAddress, ports: Iterable[int], at_once: int,
-                         on_progress: Callable[[int], None] = lambda done: None) -> Looked:
+                         on_progress: Callable[[Looked], None] = lambda looked: None) -> Looked:
         """Try each port, and read what an open one says first. Sends nothing."""
         looked = Looked()
 
@@ -86,7 +86,7 @@ class Connections:
                 looked.said[port] = said
             elif state is _Port.open:
                 looked.more += 1
-        looked.complete = await self.each(ports, ask, at_once, lambda: on_progress(looked.tried))
+        looked.complete = await self.each(ports, ask, at_once, lambda: on_progress(looked))
         return looked
 
     async def web(self, address: IPAddress, port: int, name: str) -> Fetched | None:

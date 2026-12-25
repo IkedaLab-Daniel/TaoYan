@@ -246,6 +246,18 @@ def test_add_a_network(net):
     assert line.startswith(NET) and "active" in line and "ends 2026-12-30 09:00" in line and "at its router" in line
 
 
+def test_add_a_network_whose_router_is_hidden(net):
+    net.network.here = [link(router_id=None)]
+    r = net("target", "add", NET, answers="y\n")
+    assert r.exit_code == 0, r.output
+    before = r.output.partition("Is every device in it yours? [y/N]")[0]
+    for text in ("until 2026-12-24 00:00", "the router is at 10.9.8.1", "cannot tell it from another network with the same numbers"):
+        assert text in before
+    assert read_audit(net.root)[0]["router"] == "unseen 10.9.8.1"
+    [line] = net("target", "list").output.splitlines()
+    assert "active" in line and "only where the router is at 10.9.8.1" in line
+
+
 @pytest.mark.parametrize("answer", ["n\n", "\n", "", "maybe\ny\n"])
 def test_a_network_needs_a_yes(net, answer):
     assert net("target", "add", NET, answers=answer).exit_code == 1 and names(net) == []
@@ -258,7 +270,7 @@ def test_a_network_needs_a_terminal(net):
 
 @pytest.mark.parametrize("raw, links, code, why", [
     ("192.168.0.0/16", [link()], 2, "256 addresses"), ("8.8.8.0/24", [link()], 2, "private"),
-    ("10.9.7.0/24", [link()], 1, "This computer is in 10.9.8.0/24"), (NET, [link(router_id=None)], 1, "Local Network"), (NET, [], 1, "not connected")])
+    ("10.9.7.0/24", [link()], 1, "This computer is in 10.9.8.0/24"), (NET, [], 1, "not connected")])
 def test_a_network_that_cannot_be_added(net, raw, links, code, why):
     net.network.here = links
     r = net("target", "add", raw, answers="y\n")

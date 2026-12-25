@@ -1,19 +1,13 @@
 """Pasting at a real terminal: a program at a pseudo-terminal, with line editing on as in the chat."""
 import ast
-import os
-import pty
 import re
-import select
-import subprocess
-import sys
-import time
 
 import pytest
 
 from conftest import read_audit
 from taoyan.cli import chat
+from terminal import Terminal
 
-LIMIT = 20          # seconds, only reached when a test fails
 LOG = "".join(f"log line {i:03} from the page that I copied\n" for i in range(200))       # 8,000 characters
 READ = "from taoyan.cli.chat import read_message; print('<message %r>' % read_message()); "
 ASK = ("from taoyan.cli import common, target\n"
@@ -22,51 +16,6 @@ ASK = ("from taoyan.cli import common, target\n"
 
 # These tests are not about time, and a busy computer can stop typing for a moment. So the program waits longer.
 PATIENT = "from taoyan.cli import keyboard; keyboard._QUIET = 1.0\n"
-
-
-class Terminal:
-    def __init__(self, code, root):
-        self._fd, program = pty.openpty()
-        self._child = subprocess.Popen([sys.executable, "-c", "import readline, select, sys; " + code], stdin=program,
-                                       stdout=program, stderr=program, env={**os.environ, "TAOYAN_ROOT": str(root)})
-        os.close(program)
-        os.set_blocking(self._fd, False)
-        self.shown = ""
-
-    def _turn(self, typed=b""):
-        """Read what is shown, and type as much as the program takes. Returns the rest."""
-        readable, writable, _ = select.select([self._fd], [self._fd] if typed else [], [], 0.05)
-        if readable:
-            try:
-                self.shown += os.read(self._fd, 65536).decode(errors="replace").replace("\r", "")
-            except OSError:         # the program has ended
-                return b""
-        try:
-            return typed[os.write(self._fd, typed[:512]):] if writable else typed
-        except BlockingIOError:     # there is no room for that much yet
-            return typed
-
-    def type(self, text):
-        rest, end = text.encode(), time.monotonic() + LIMIT
-        while rest:
-            assert time.monotonic() < end, f"the program does not read:\n{self.shown[-2000:]}"
-            rest = self._turn(rest)
-
-    def wait(self, seconds):
-        end = time.monotonic() + seconds
-        while time.monotonic() < end:
-            self._turn()
-
-    def until(self, text):
-        end = time.monotonic() + LIMIT
-        while text not in self.shown:
-            assert time.monotonic() < end, f"{text!r} did not come:\n{self.shown[-2000:]}"
-            self._turn()
-
-    def close(self):
-        self._child.kill()
-        self._child.wait()
-        os.close(self._fd)
 
 
 @pytest.fixture

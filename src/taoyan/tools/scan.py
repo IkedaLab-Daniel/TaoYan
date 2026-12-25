@@ -23,7 +23,7 @@ _KNOCK = 80                 # the port that is tried to find a device. Any answe
 _AT_ONCE_WEB = 10
 _EVERY = range(1, 65536)
 
-type Progress = Callable[[int, int], None]
+type Progress = Callable[[int, int, int], None]        # ports tried, of how many, and open ones
 
 
 class Scanner:
@@ -54,7 +54,7 @@ class Scanner:
         end = refused or self._gate.stopped(network, network, budget)
         there = sorted(own & set(IPv4Network(network).hosts()) | answered | self._known(network, links))
         routers = {x.router for x in links}
-        data = NetworkData(network=network, tried=tried, has_router=any(routers), devices=[
+        data = NetworkData(network=network, tried=tried, has_router=any(x.router_id for x in links), devices=[
             FoundFact(address=str(ip), role="this computer" if ip in own else "router" if ip in routers else None)
             for ip in there])
         return _outcome(data, end)
@@ -70,7 +70,7 @@ class Scanner:
                 and (at in routers or known not in of_routers)}
 
     def look(self, run_id: str, target: str, name: str, role: Role | None, budget: Budget,
-             on_progress: Progress = lambda done, total: None) -> ToolOutcome:
+             on_progress: Progress = lambda done, total, found: None) -> ToolOutcome:
         """One device: the usual ports if it is one of the network `target`, and every port if it is `target`."""
         alone = name == target
         ports = [*sorted(USUAL), *(p for p in _EVERY if p not in USUAL)] if alone else sorted(USUAL)
@@ -89,9 +89,10 @@ class Scanner:
         at: dict[int, IPAddress] = {}               # where each open port was found
         looks: list[Looked] = []
         for address in addresses:
-            before, total = len(ports) * len(looks), len(ports) * len(addresses)
-            looks.append(await connections.open_ports(address, ports, at_once,
-                                                      lambda done: on_progress(before + done, total)))
+            def tell(now: Looked) -> None:
+                on_progress(len(ports) * len(looks) + now.tried, len(ports) * len(addresses),
+                            len(at.keys() | now.said) + sum(x.more for x in (*looks, now)))
+            looks.append(await connections.open_ports(address, ports, at_once, tell))
             for port in looks[-1].said:
                 at.setdefault(port, address)
         said = {port: next(x.said[port] for x in looks if port in x.said) for port in sorted(at)}

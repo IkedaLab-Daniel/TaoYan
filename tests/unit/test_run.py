@@ -57,6 +57,15 @@ def test_refused_check_runs_nothing(core):
     assert core.store.results(run.id)[0].status == "refused"
 
 
+def test_a_run_hears_which_check_begins(core):
+    run, heard = core.start_run(HOST, "none"), []
+    replace_tool(core, Check.url_recon, lambda run, params: heard.append("asked") or ToolOutcome("ok", "", known_paths=frozenset({"/a"})))
+    run.on_check = lambda check, params: heard.append((check, params))
+    for params in ({}, {"path": "/a"}, {"path": "/never-linked"}):      # the last one is refused, so it does not begin
+        core.run_check(run, "url_recon", params)
+    assert heard == [(Check.url_recon, {}), "asked", (Check.url_recon, {"path": "/a"}), "asked"]
+
+
 @pytest.mark.parametrize("check, params", [("nmap", {}), (None, {}), ("x\x1b" * 500, {}), ("dns_lookup", "x"),
                                            ("dns_lookup", {"a": object()})])
 def test_nonsense_from_a_model_is_refused_and_saved(core, check, params):

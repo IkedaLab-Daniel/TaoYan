@@ -11,6 +11,8 @@ from taoyan.scope.site import Site, as_network, parse_site, site_of
 
 _BETWEEN_WORDS = re.compile(r"[\s,;()<>|\"'`“”‘’]+")
 _SCAN = re.compile(r"\b(scan\w*|nmap|networks?|wi-?fi|wlan|lan|devices?|ports)\b", re.IGNORECASE)
+# What can only be meant as a target, also if it cannot be used: a URL, a name with a port, an IP or a network.
+_TARGET = re.compile(r"://.|^(?:localhost|[\w-]+(?:\.[\w-]+)+):[0-9]|^[0-9]{1,3}(?:\.[0-9]{1,3}){3}(?:/|$)", re.IGNORECASE)
 _PORT = re.compile(r"\bport\s*[:#]?\s*([0-9]{1,5})\b", re.IGNORECASE)
 
 
@@ -79,6 +81,19 @@ def typed_target(proposed: str | None, messages: Sequence[str]) -> Site | None:
             if site.port == wanted.port:
                 return site
     return None
+
+
+def named_last(messages: Sequence[str]) -> list[str]:
+    """The targets in the newest message that names any, as they are written there. Some may be unusable."""
+    for message in reversed(messages):
+        found: dict[str, str] = {}
+        for word in map(_bare, _BETWEEN_WORDS.split(message)):
+            site = _site(word)
+            if site is not None or _TARGET.search(word):
+                found.setdefault(str(site or _host(word)), word)
+        if found:       # `localhost, I mean localhost:8000` names one
+            return [word for name, word in found.items() if not any(other.startswith(f"{name}:") for other in found)]
+    return []
 
 
 def asks_for_scan(message: str) -> bool:

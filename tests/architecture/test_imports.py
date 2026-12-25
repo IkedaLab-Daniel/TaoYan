@@ -11,7 +11,7 @@ AI = {"langgraph", "langchain", "langchain_core", "langchain_groq", "groq", "lan
 NETWORK = {"socket", "ssl", "http", "urllib.request", "asyncio", "httpx", "httpcore", "requests", "dns"}
 # Only these files may import it: it runs in a process of its own, and TaoYan works without the package.
 ONLY_IN = {"playwright": {"tools/browser_process.py"}, "subprocess": {"tools/browser.py", "tools/neighbours.py"},
-           "mcp": {"mcp_server.py"}}
+           "mcp": {"mcp_server.py"}, "rich": {"cli/look.py", "cli/lab.py"}}
 TOOLS_FOR_ALL = {"taoyan.tools.run", "taoyan.tools.results"}
 
 
@@ -83,6 +83,9 @@ def test_core_never_imports_ai():
     ("tools/x.py", "import subprocess"),
     ("tools/x.py", "from mcp.server import MCPServer"),
     ("cli/mcp.py", "import mcp"),
+    ("cli/show.py", "from rich.table import Table"),
+    ("tools/x.py", "import rich"),
+    ("mcp_server.py", "from rich.text import Text"),
     ("mcp_server.py", "from taoyan.llm.settings import load_settings"),
     ("mcp_server.py", "from taoyan.tools.http import url_recon"),
     ("mcp_server.py", "import httpx"),
@@ -103,6 +106,7 @@ def test_checker_catches(path, source):
     ("tools/neighbours.py", "import socket, subprocess"),
     ("mcp_server.py", "from mcp.server import MCPServer\nfrom taoyan.agents.facts import facts"),
     ("cli/mcp.py", "from taoyan.mcp_server import make_server"),
+    ("cli/lab.py", "from rich.live import Live"),
 ])
 def test_checker_allows(path, source):
     assert check_source(path, source) == []

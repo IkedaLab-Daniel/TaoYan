@@ -163,6 +163,10 @@ class _Visit:
         """robots.txt of this site asks visitors like TaoYan not to open this page."""
         return self._site.covers(url) and not self._rules.allow(url)
 
+    def _is_closed(self) -> bool:
+        """As `UrlData.closed`."""
+        return _file_name(_ROBOTS) in self._unread and not self._site.local
+
     def _open(self, url: str, stop_at: Callable[[str], bool] = lambda url: False) -> bool:
         """Visit a page and its redirects. True if the first request was answered."""
         got = self._client.follow(self._run_id, url, self._budget, stop_at=stop_at, site=self._site)
@@ -223,7 +227,7 @@ class _Visit:
     def _fetch_file(self, url: str) -> Fetched | None:
         def leads_away(to: str) -> bool:
             return not self._site.covers(to) or self._is_disallowed(to)
-        if self._is_disallowed(url) or _file_name(_ROBOTS) in self._unread:
+        if self._is_disallowed(url) or self._is_closed():
             return None
         last = self._client.follow(self._run_id, url, self._budget, stop_at=leads_away, site=self._site,
                                    files=True)[-1]
@@ -293,8 +297,8 @@ class _Visit:
                        blocked_redirects=self._blocked, links=[clean(p) for p in self._links[:_MAX_PATHS]])
 
     def known_paths(self) -> frozenset[str]:
-        """The pages that may be visited next: none if robots.txt could not be read."""
-        if _file_name(_ROBOTS) in self._unread:
+        """The pages that may be visited next: none of a public site if its robots.txt could not be read."""
+        if self._is_closed():
             return frozenset()
         return frozenset([p for p in self._links if self._rules.allow(self._base + p)][:_MAX_PATHS])
 

@@ -351,7 +351,7 @@ def test_a_device_in_a_registered_network(net):
 @pytest.mark.parametrize("links, why", [
     ([link(router_id=OTHER_ROUTER)], "another network with the same numbers"),
     ([link(router=None, router_id=None)], "another network with the same numbers"),
-    ([link(router_id=None)], "Local Network"), ([link("10.9.7.0/24", "10.9.7.4", "10.9.7.1")], "not connected"), ([], "not connected")])
+    ([link(router_id=None)], f"until tonight: taoyan target add {NET}"), ([link("10.9.7.0/24", "10.9.7.4", "10.9.7.1")], "not connected"), ([], "not connected")])
 def test_the_same_numbers_somewhere_else(net, links, why):
     net.network.here = links
     reason, detail = reasons(net)
@@ -365,6 +365,21 @@ def test_an_entry_without_a_router_does_not_count_where_there_is_one(g):
     assert reasons(g)[0] is Reason.ok and g.gate.counts(g.registry.find(NET))
     g.network.here = [link(router_id=None)]
     assert reasons(g)[0] is Reason.wrong_network
+
+
+def test_an_entry_of_a_router_that_was_not_seen(g):
+    g.network.here = [link(router_id=None)]
+    g.registry.add_network(g.registry.check_new_network(NET, g.network.links()))
+    for here in (link(router_id=None), link()):             # it may be seen later
+        g.network.here = [here]
+        assert reasons(g)[0] is Reason.ok and g.gate.counts(g.registry.find(NET))
+    for here in (link(router="10.9.8.254", router_id=None), link(router="10.9.8.254"), link(router=None, router_id=None),
+                 link("10.9.7.0/24", "10.9.7.4", "10.9.7.1", None)):
+        g.network.here = [here]
+        assert reasons(g)[0] is Reason.wrong_network
+    g.network.here = [link(router_id=None)]
+    g.clock.elapsed = 86400
+    assert reasons(g)[0] is not Reason.ok
 
 
 def test_a_vpn_with_the_same_numbers(net):

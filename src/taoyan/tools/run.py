@@ -67,6 +67,7 @@ class Run:
     results: list[CheckResult] = field(default_factory=list)
     files: dict[str, Fetched | None] = field(default_factory=dict)      # what pages in the browser got, by URL
     closed: bool = False
+    on_check: Callable[[Check, dict], None] = lambda check, params: None    # hears which check begins, and its params
 
     def applies(self, check: Check) -> bool:
         """The public lookups know nothing about a machine of the owner's own."""
@@ -82,8 +83,8 @@ class Watcher:
     def found(self, result: CheckResult) -> None:
         """A result that was just saved."""
 
-    def progress(self, done: int, total: int) -> None:
-        """Ports of one device, a few times a second."""
+    def progress(self, done: int, total: int, found: int) -> None:
+        """Ports of one device, and how many are open so far. A few times a second."""
 
 
 @dataclass(frozen=True)
@@ -159,7 +160,7 @@ class Core:
         if self.new_network(new.name).link != new.link:
             raise RegistryError("the network of this computer changed meanwhile")
         self.audit.append("target_added", "-", hostname=new.name, statement="", valid_until=new.ends.isoformat(),
-                          router=new.link.router_id)
+                          router=new.link.mark)
         return self.registry.add_network(new)
 
     def remove_target(self, hostname: str) -> Target:
@@ -213,6 +214,7 @@ class Core:
         params = {} if params is None else params
         decision = self._gate.authorize_check(run.id, str(run.site), check, params, run.known_paths, run.budget)
         if decision.allowed:
+            run.on_check(Check(check), params)
             outcome = self._use_tool(run, Check(check), params)
         else:
             outcome = ToolOutcome("refused", decision.detail, reason=decision.reason)

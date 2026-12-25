@@ -10,11 +10,12 @@ from typer.testing import CliRunner
 from conftest import read_audit
 from fakes import NET, OTHER_ROUTER, ROUTER, link
 from lan import Device, Lan, Service
-from taoyan.cli import common, scan as command, target
+from taoyan.cli import common, look, scan as command, target
 from taoyan.cli.devices import device_lines
 from taoyan.cli.main import app
 from taoyan.tools.results import DeviceData, FoundFact, NetworkData, PortFact, clean
 from taoyan.tools.run import open_core
+from terminal import Stage
 from web_server import Page, closed_port
 
 HTML = [("Content-Type", "text/html")]
@@ -85,12 +86,12 @@ def test_one_device_with_every_port(home, lan):
 
 def test_the_progress_of_a_long_scan(monkeypatch, capsys):
     now = [0.0]
-    monkeypatch.setattr(command.time, "monotonic", lambda: now[0])
-    shown = command.Shown()
+    monkeypatch.setattr(look.time, "monotonic", lambda: now[0])
+    shown = look.Shown()
     shown.started("10.9.8.20")
     for i in range(1, 26):
         now[0] = float(i)
-        shown.progress(i * 100, 65535)
+        shown.progress(i * 100, 65535, 0)
     assert capsys.readouterr().out.splitlines()[1:] == ["  1,000 of 65,535 ports", "  2,000 of 65,535 ports"]
 
 
@@ -168,6 +169,26 @@ def test_a_second_ctrl_c_does_not_wait(home, lan, ctrl_c):
     before = signal.getsignal(signal.SIGINT)
     assert CliRunner().invoke(app, ["scan"]).exit_code != 0
     assert pressed == ["once"] and signal.getsignal(signal.SIGINT) is before and "interrupted" in home("runs").output
+
+
+@pytest.mark.parametrize("times", [1, 2])
+def test_ctrl_c_in_the_lab(home, lan, ctrl_c, monkeypatch, times):
+    """Nothing is left of the moving lines, and what was found until then is there."""
+    stage = Stage()
+    monkeypatch.setattr(command, "choose", lambda plain: stage.lab)
+
+    def press(address, port):
+        if address == "10.9.8.20" and port == 22:
+            stage.until("2 / 3 devices   2 open")
+            for _ in range(times):
+                ctrl_c()
+    lan.before = press
+    r = CliRunner().invoke(app, ["scan"])
+    assert r.exit_code == 130 if times == 1 else r.exit_code != 0
+    assert stage.screen.cursor and "┬───┬" in stage.text and "┬───┬" not in "\n".join(stage.lines)
+    assert stage.lines[:4] == ["", "  寻   Xún    (^▽^)   ✓ [1] 3 devices", "  测   Cè     (•ᴗ•)ﾉ  ✓ [2] 10.9.8.1: 2 open ports",
+                               "  测   Cè     (•ᴗ•)ﾉ  ✓ [3] 10.9.8.4: 0 open ports"]
+    assert "interrupted" in home("runs").output
 
 
 def test_ctrl_c_stays_ignored_in_the_background(home, lan, ctrl_c):
