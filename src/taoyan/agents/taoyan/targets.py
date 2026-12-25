@@ -20,6 +20,11 @@ def _bare(word: str) -> str:
     return word.lstrip("*_").rstrip(".:!?*_")
 
 
+def split_words(message: str) -> list[tuple[str, str]]:
+    """Each word as it is written, and without the marks around it."""
+    return [(word, _bare(word)) for word in _BETWEEN_WORDS.split(message)]
+
+
 def _parse(word: str) -> Site:
     """The site in one word: a name, a name with a port, or a URL. HostnameError says why it is none."""
     word = _bare(word)
@@ -87,7 +92,7 @@ def named_last(messages: Sequence[str]) -> list[str]:
     """The targets in the newest message that names any, as they are written there. Some may be unusable."""
     for message in reversed(messages):
         found: dict[str, str] = {}
-        for word in map(_bare, _BETWEEN_WORDS.split(message)):
+        for _, word in split_words(message):
             site = _site(word)
             if site is not None or _TARGET.search(word):
                 found.setdefault(str(site or _host(word)), word)

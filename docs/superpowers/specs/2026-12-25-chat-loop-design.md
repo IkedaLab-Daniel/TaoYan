@@ -73,8 +73,8 @@ the results do not show yet, and then chooses one of the actions of today: reply
 ## The check by the program
 
 The paths in the owner's message, such as `/login`, are the pages that were asked for. If the message names neither a path
-nor a target, as in "yes, do that", those of the message before it count. After words such as "not" or "except", no path
-counts: the program cannot tell which ones are meant. At most three.
+nor a target, as in "yes, do that", those of the message before it count. A path that follows
+"not" or "except" in the same sentence does not count. At most three.
 
 - **In a recon** these pages are opened right after the home page, without asking the model. A page that nothing links to
   is opened too, because the owner typed it. (Call) `robots.txt` counts as for every other page. If a page is not opened,
