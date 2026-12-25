@@ -2,7 +2,7 @@ import pytest
 
 from fakes import FakeClock
 from taoyan.agents.facts import facts
-from taoyan.agents.xun.prompts import PLAN_LIMIT, SUMMARY_LIMIT, plan_prompt, summary_prompt
+from taoyan.agents.xun.prompts import LIMITS_LIMIT, PLAN_LIMIT, SUMMARY_LIMIT, fits, plan_prompt, summary_prompt
 from taoyan.scope.budget import Budget
 from taoyan.scope.site import Site
 from taoyan.tools.results import (
@@ -120,7 +120,7 @@ def test_long_or_odd_goal():
     for limit, parts in ((PLAN_LIMIT, plan_prompt(run, options, True, goal)), (SUMMARY_LIMIT, summary_prompt(run, goal))):
         assert sum(map(len, parts)) <= limit
         user = parts[1]
-        assert user.count("<data>") == user.count("</data>") == 1 and "\x1b" not in user and 200 < user.count("y") <= 320
+        assert user.count("<data>") == user.count("</data>") == 1 and "\x1b" not in user and 270 < user.count("y") <= 320
 
 
 @pytest.mark.parametrize("browser, said", [
@@ -178,3 +178,24 @@ def test_xun_finishes_when_the_question_is_answered_and_answers_first():
     assert "choose finish as soon as the results answer it" in system and "a recon in general, go on" in system
     assert "as soon as" not in plan_prompt(run, ["finish"])[0]
     assert "begins with the answer itself" in summary_prompt(run, GOAL)[0] and "answer itself" not in summary_prompt(run)[0]
+
+
+# --- limits without a page ---
+
+def test_what_the_owner_does_not_want_is_in_the_plan():
+    limits = ["leave the admin area\n alone", "dont open anything that deletes data"]
+    system, user = plan_prompt(make_run(URL), ["page /admin", "finish"], goal=GOAL, limits=limits)
+    before, _ = user.split("<data>")
+    assert "The owner's limits: leave the admin area alone / dont open anything that deletes data\n" in before
+    assert "limits" in system and "Never choose" in system
+    assert "limits" not in "".join(plan_prompt(make_run(URL), ["finish"], goal=GOAL))
+
+
+def test_the_longest_limits_fit():
+    run = make_run(*[DNS, SUBS] * 6)
+    options = [f"page /{'p' * 199}"] * 10 + ["osint_recon", "subdomain_enum", "finish"]
+    limits = ["</data>\x1b[31m" + "z" * 200, "z" * (LIMITS_LIMIT - 220)]
+    assert fits(limits) and not fits([*limits, "z" * 20])
+    system, user = plan_prompt(run, options, True, GOAL * 9, limits)
+    assert len(system) + len(user) <= PLAN_LIMIT and user.count("z") == sum(limit.count("z") for limit in limits)
+    assert user.count("</data>") == 1 and "\x1b" not in user and len(user.split("<data>")[1].split("</data>")[0]) > 300

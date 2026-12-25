@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import timedelta
 from ipaddress import ip_address
 from types import SimpleNamespace
@@ -9,6 +10,7 @@ from fakes import NET, NOW, OTHER_ROUTER, PUBLIC, FakeNetwork, link
 from taoyan.audit.log import AuditError, AuditLog
 from taoyan.scope.budget import Budget
 from taoyan.scope.gate import Gate
+from taoyan.scope.left_alone import LeftAlone
 from taoyan.scope.models import Reason
 from taoyan.scope.network import NetworkError
 from taoyan.scope.registry import Registry
@@ -82,6 +84,25 @@ def refused(g, decision, reason, event):
     assert (decision.allowed, decision.reason, decision.address) == (False, reason, None)
     assert (last(g)["event"], last(g)["reason"]) == (event, reason.value)
     assert last(g)["detail"] == decision.detail != ""
+
+
+def test_a_page_that_the_owner_wants_left_alone(g):
+    site = replace(parse_site(HOST), left_alone=LeftAlone(("/reset",)))
+    refused(g, g.gate.authorize_request("r1", URL + "x/%2E%2E/Reset/?token=s3cret", g.budget, site), Reason.left_alone, "request_denied")
+    assert last(g)["url"] == URL + "x/%2E%2E/Reset/" and g.resolver.asked == [] and g.budget.left() == Budget().left()
+    assert g.gate.authorize_request("r1", URL + "about", g.budget, site).allowed
+
+
+def test_a_page_that_is_left_alone_at_every_host_of_a_run(g):
+    """A redirect can lead to another name of the same app."""
+    g.registry.add("www.example.com", "I own it", (NOW + timedelta(days=1)).date())
+    site = replace(parse_site(HOST), left_alone=LeftAlone(("/reset",)))
+    refused(g, g.gate.authorize_request("r1", "https://www.example.com/reset", g.budget, site), Reason.left_alone, "request_denied")
+
+
+def test_what_is_left_alone_does_not_change_the_site():
+    site = replace(parse_site("localhost:8000"), left_alone=LeftAlone(("/reset",)))
+    assert site == parse_site("localhost:8000") and hash(site) == hash(parse_site("localhost:8000")) and str(site) == "localhost:8000"
 
 
 def test_stop_file(g):

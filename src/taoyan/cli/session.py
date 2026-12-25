@@ -1,22 +1,26 @@
 """One open chat: asks the front model what to do with a message, checks its answer and carries it out."""
 from __future__ import annotations
 
+from collections.abc import Sequence
 from urllib.parse import urlsplit
 
 import typer
 
+from taoyan.agents.fixed import visited
 from taoyan.agents.taoyan.front import AFTER_STEP, EFFORT, Chat, Move, decide, impossible, not_shown
-from taoyan.agents.taoyan.orders import asked_pages, order, orders_scan
+from taoyan.agents.taoyan.orders import order, orders_scan
 from taoyan.agents.taoyan.steps import Impossible, Step, step
 from taoyan.agents.taoyan.targets import asks_for_scan, named_last, typed_target
+from taoyan.agents.taoyan.wishes import Wishes, asked_pages, wishes
 from taoyan.agents.taoyan.words import wanted
-from taoyan.cli.common import fail, opened, recent_runs, refusal
+from taoyan.cli.common import fail, listed, opened, recent_runs, refusal
 from taoyan.cli.look import Look, Report
 from taoyan.cli.recon import PLANNER, Performed, perform
 from taoyan.cli.scan import perform_scan
 from taoyan.cli.show import browser_notes, closed_notes, debug_notes, report_of, summary_lines
 from taoyan.cli.target import is_yes, register_local, register_network
 from taoyan.llm.provider import Model, ModelUnavailable
+from taoyan.scope.left_alone import as_named
 from taoyan.scope.models import Denied
 from taoyan.scope.site import Site, as_network, is_local
 from taoyan.tools.results import UrlData, plain
@@ -33,6 +37,9 @@ class Session:
         self._model = model
         self._look = look
         self._chat = Chat()
+        self._opened: dict[str, set[str]] = {}      # pages, by site
+        # What the owner said about pages: after how many messages, at which site, which page, and whether to open it.
+        self._answers: list[tuple[int, str, str, bool]] = []
 
     def answer(self, message: str) -> None:
         """Do what one message asks for. Whatever goes wrong is said, and the chat can go on."""
@@ -40,7 +47,8 @@ class Session:
         try:
             self._act(message)
         except ModelUnavailable as e:
-            typer.echo(f"No answer: {e}. Try again later. Without a model: taoyan recon NAME --no-ai")
+            typer.echo(f"No answer: {e}. Try again later." + (
+                "" if self._is_limited() else " Without a model: taoyan recon NAME --no-ai"))
         except KeyboardInterrupt:
             typer.echo("\nStopped. What was found so far is saved: taoyan runs")
             self._note("The owner stopped this.")
@@ -109,7 +117,8 @@ class Session:
         return [now]
 
     def _not_opened(self, message: str) -> list[str]:
-        """The pages that the owner asks for in this message and that the results do not show."""
+        """The pages that the owner asks for in this message and that the results do not show, apart from those that stay
+        closed."""
         if not named_last(self._chat.typed()):      # there is nothing to open them at
             return []
         about = self._chat.about
@@ -120,7 +129,8 @@ class Session:
         site = next((str(s) for s in others if s.local), about or next(map(str, others), ""))
         pages = [p for r in self._chat.results if isinstance(r.data, UrlData) for p in r.data.pages] if site == about else []
         opened = {urlsplit(p.url).path.rstrip("/") for p in pages}
-        return [path for path in asked_pages([message], site) if path.rstrip("/") not in opened]
+        missing = [path for path in asked_pages([message], site) if path.rstrip("/") not in opened]
+        return [path for path in missing if path in self._wishes(site).asked]
 
     def _more(self, message: str, done: list[Step]) -> bool:
         """Whether the message asks for a scan too, or names another target that nothing was done with."""
@@ -137,15 +147,37 @@ class Session:
                     raise Impossible(f"{site.name} is not registered. If it is yours, register it in another terminal: "
                                      f"taoyan target add {site.name}")
                 register_local(core, site.name)
+            found = self._decided(str(site))
             try:
-                done = perform(core, site.typed, self._model.fresh(), self._look, goal=self._goal(message),
-                               pages=asked_pages(self._chat.typed(), str(site)))
+                done = perform(core, site.typed, self._model.fresh(), self._look, goal=self._goal(message), pages=found.asked,
+                               left_alone=found.left_alone, limits=found.limits, only=found.only)
             except Denied as e:
                 fail(refusal(e))
             self._look.report(_report(core, done), f"Saved. To see everything: taoyan show {done.run.id[:8]}")
+        self._opened.setdefault(str(site), set()).update(visited(done.run))
         self._chat.about, self._chat.results = str(site), done.run.results
         points = " ".join(p.text for p in done.summary.points) if done.summary else "There is no summary."
-        self._note(f"The recon of {site} is done. {points}")
+        closed = f" Left alone, as the owner asked: {_named(found.left_alone.paths)}." if found.left_alone.paths else ""
+        self._note(f"The recon of {site} is done.{closed} {points}")
+
+    def _wishes(self, site: str | None) -> Wishes:
+        """What the owner wants at this site. When asked about a page, their no counts at every site, and a yes only there."""
+        return wishes(self._chat.typed(), site, self._opened.get(site, ()) if site else (),
+                      [(number, path, yes) for number, at, path, yes in self._answers if at == site or not yes], self._chat.replies())
+
+    def _decided(self, site: str) -> Wishes:
+        """The same, after the owner was asked about the pages that their words leave open."""
+        found = self._wishes(site)
+        if not found.unclear:
+            return found
+        yes = is_yes(f"Not sure about {_named(found.unclear)}. Open {'it' if len(found.unclear) == 1 else 'them'} too?")
+        self._answers += [(len(self._chat.typed()), site, path, yes) for path in found.unclear]
+        return self._wishes(site)
+
+    def _is_limited(self) -> bool:
+        """Whether the owner limited anything in this chat. A recon without a model does not know about that."""
+        found = self._wishes(None)
+        return bool(found.left_alone.paths or found.unclear or found.limits or found.only)
 
     def _scan(self, target: str, asked: bool) -> set[str]:
         """Scan a device that the owner typed, or without one their network. Neither the model nor a website can start it:
@@ -212,6 +244,10 @@ class Session:
 
     def _note(self, text: str) -> None:
         self._chat.messages.append(("taoyan", text))
+
+
+def _named(paths: Sequence[str]) -> str:
+    return listed([as_named(path) for path in paths])
 
 
 def _report(core: Core, done: Performed) -> Report:

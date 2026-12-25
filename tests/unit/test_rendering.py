@@ -6,6 +6,7 @@ import pytest
 
 from conftest import read_audit
 from fakes import NOW
+from taoyan.scope.left_alone import LeftAlone
 from taoyan.scope.models import Reason
 from taoyan.tools.browser import Asked, BrowserError, Given, NotInstalled
 from taoyan.tools.results import NO_CHROME, NO_PLAYWRIGHT, load_data
@@ -56,6 +57,18 @@ def lab(tmp_path, clock, resolver, lab_server):
 
 def lines(page):
     return [form.line() for form in page.forms]
+
+
+def test_a_script_cannot_reach_a_page_that_is_left_alone(lab):
+    lab.pages.update({"/reset": Page(200, "{}", JSON), "/go": redirect("/reset")})
+    browser = Browser(("script", f"{lab.at}/app.js"), ("fetch", f"{lab.at}/reset"), ("xhr", f"{lab.at}/x/../Reset/?now=1"),
+                      ("fetch", f"{lab.at}/go"), ("script", f"{lab.at}/reset/now.js"), ("document!", f"{lab.at}/reset"))
+    recon = lab.start(browser)
+    lab.run = lab.core.start_run(f"localhost:{lab.port}", "none", LeftAlone(("/reset",)))
+    page = recon().data.pages[0]
+    assert (page.browser.files, page.browser.missing, page.browser.problem) == (1, 4, None) and lines(page)
+    assert lab.paths() == ["/", "/app.js", "/go"] and lab.run.known_paths == {"/about"}
+    assert [e["reason"] for e in read_audit(lab.root) if e["event"] == "request_denied"] == ["left_alone"] * 4
 
 
 def test_form_that_a_script_builds(lab):

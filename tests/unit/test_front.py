@@ -112,3 +112,9 @@ def test_the_model_thinks_before_it_chooses():
     assert list(Move.model_fields)[:3] == ["wants", "missing", "action"] and Move(action="reply").wants == ""
     system = front_prompt(chat(), [])[0]
     assert "do not ask whether you should" in system and "begins with the answer" in system
+
+
+def test_the_model_knows_that_closed_pages_need_no_talk():
+    system, _ = front_prompt(Chat([("owner", "recon localhost:8000 but leave /reset-db alone")]), [])
+    assert "Pages that the owner wants left alone stay closed: the program sees to that, so choose recon as usual." in system
+    assert "for example: open /admin" in system

@@ -55,7 +55,8 @@ The model decides as before about everything else, such as:
 
 - a message with no target or several, or a report or question: "recon localhost:8000 gave me an error, what now?", "scan
   my network: is that legal?"
-- an order with a limit: "but leave /reset-db alone", "when I say go"
+- an order with a limit: "when I say go", "but not now". (Until `2026-12-25-closed-pages-design.md` also "but leave
+  /reset-db alone".)
 - what could mean both: a machine without a port can be meant for a recon or a scan, and "scan" with a port or a URL can
   mean a recon. (Call)
 
@@ -97,7 +98,8 @@ that", or in the answer to "Which site do you mean?", those of the message befor
 - The words before and after the path have to be known too. So words that nobody thought of, in any language, do not ask
   for a page, and neither do "open /reset-db later" and "open /reset-db and you are fired".
 - A question about opening a page is no order to open it: "is it ok to open /reset-db?", "tell me how to open /reset-db".
-- A path that is only mentioned is left to the models: "the reset page is at /reset-db".
+- A path that is only mentioned is left to the models: "the reset page is at /reset-db". (Since
+  `2026-12-25-closed-pages-design.md` the owner is asked.)
 - `/Users/me/shop` and `/var/www/html` are on this computer, so they are no pages. In a URL they are.
 - A path in the URL of another site belongs to that site.
 
@@ -167,6 +169,6 @@ As before: a failing test first, no internet, no Groq. The ones that matter most
 ## Known gaps
 
 - A page that the owner excludes is not opened because of the message, but Xún can still choose it if the site links to
-  it, and without a model up to five linked pages are opened in order. As before this change. Worth a change of its own.
+  it, and without a model up to five linked pages are opened in order. Closed by `2026-12-25-closed-pages-design.md`.
 - The rules know English. In other languages the model decides about every message.
 - A later decision can choose any target that the owner typed in this chat, also an earlier one.

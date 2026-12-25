@@ -279,3 +279,55 @@ def test_a_stop_while_asked_pages_are_opened(xun):
     xun.run = xun.core.start_run(HOST, "groq")
     out = run_xun(xun.core, xun.run, Script(step("finish")), Stopping().append, None, ["/about", "/news"])
     assert not out.complete and "/about" not in [p for _, _, p, _ in xun.web.seen]
+
+
+# --- what the owner does not want ---
+
+def limited(xun, model, *pages, **wishes):
+    xun.shown.clear()
+    xun.run = xun.core.start_run(HOST, "groq")
+    return run_xun(xun.core, xun.run, model, xun.shown.append, "is it safe?", pages, **wishes)
+
+
+def opened(xun):
+    """Besides the home page."""
+    return [path for _, _, path, _ in xun.web.seen if path != "/" and not path.endswith((".txt", ".xml"))]
+
+
+def test_no_other_pages_than_those_asked_for(xun):
+    """Then there is nothing to choose, so the model only writes the summary."""
+    model = Script(step("page", "/news"))
+    out = limited(xun, model, "/about", only=True)
+    assert opened(xun) == ["/about"] and model.planned == []
+    assert (out.summary, out.note) == (SUMMARY, "no other pages were opened, as you asked")
+    assert limited(xun, Script(step("page", "/news")), only=True).complete and opened(xun) == ["/about"]
+
+
+def test_the_model_knows_the_limits(xun):
+    model = Script(step("page", "/about"), step("finish"))
+    limited(xun, model, limits=["leave the admin area alone"])
+    assert len(model.planned) == 2 and all("leave the admin area alone" in user for _, _, user, _ in model.planned)
+    assert opened(xun) == ["/about"]
+
+
+@pytest.mark.parametrize("answers", [[ModelUnavailable("Groq could not be reached")], [step("page", "/nope")],
+                                     [step("page", "/about"), ModelUnavailable("Groq could not be reached")]])
+def test_nobody_opens_a_linked_page_when_the_model_cannot_heed_the_limits(xun, answers):
+    """The fixed order cannot read."""
+    out = limited(xun, Script(*answers), limits=["leave the news alone"])
+    assert opened(xun) == ["/about"][:len(answers) - 1] and out.complete
+    assert checks(xun)[-2:] == ["osint_recon", "subdomain_enum"]        # these open no page
+    assert "ran in the fixed order: " in out.note and "linked pages stayed closed, because only a model can tell which ones you mean" in out.note
+
+
+def test_limits_that_are_too_long_for_the_model(xun):
+    model = Script(step("page", "/about"))
+    out = limited(xun, model, "/news", limits=["leave the admin area alone " * 100])
+    assert opened(xun) == ["/news"] and model.planned == []
+    assert "ran in the fixed order: what you do not want is too long for the model; linked pages stayed closed" in out.note
+
+
+def test_the_note_about_closed_pages_needs_a_page(xun):
+    xun.web.pages["/"] = Page(200, "<title>Shop</title>", HTML)
+    out = limited(xun, Script(ModelUnavailable("Groq could not be reached")), limits=["leave the news alone"])
+    assert "linked pages" not in out.note

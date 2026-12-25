@@ -46,8 +46,13 @@ Talk to it in your own words, for example:
 - It maps the target you name, lists the forms it found, and answers questions about the results or earlier runs.
 - One clear message is enough. A recon first opens the pages that you ask about, and the answer stands at the top of its
   summary. If an earlier run or a scan does not answer you, TaoYan goes on by itself, for at most four decisions.
-- "Leave /reset-db alone" keeps TaoYan from opening that page because you named it. If the site links to it, a recon can
-  still open it, so do not count on this for a page that does harm when it is opened.
+- "Recon localhost:8000, but leave /reset-db alone": then nothing opens that page for the rest of the chat, no link, no
+  redirect and no script. "Open /reset-db" ends that. For every recon, also outside the chat, use `Disallow` in the
+  `robots.txt` of your app.
+- If you name a page and it is not clear whether you want it opened, as in "/reset-db wipes everything", TaoYan asks once
+  before the recon. Enter means no.
+- "Only look at /login" opens the home page and `/login`. "Leave the admin area alone" has no path that TaoYan could
+  close, so the model decides which pages you mean. To be certain, name the path.
 - It only looks at a target that you typed yourself, with its port, in one message.
 - "Scan my network and find my other MacBook" [scans your network](#scan-your-network). For every port of one
   device, type its address.

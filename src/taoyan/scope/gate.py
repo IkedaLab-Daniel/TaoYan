@@ -81,12 +81,14 @@ class Gate:
 
     def authorize_request(self, run_id: str, url: object, budget: Budget | Files,
                           site: Site | None = None) -> Decision:
-        """Decide one web request of a run that maps `site`. An allow gives the only addresses and the
-        port it may connect to. Without a `site`, no machine of the owner's own is allowed."""
+        """Decide one web request of a run that maps `site`, without the pages that are left alone. An allow gives the only
+        addresses and the port it may connect to. Without a `site`, no machine of the owner's own is allowed."""
         def checks() -> Decision:
             self._check_stop()
             there = _site_of(url)
             _check_place(there, url, site)
+            if site is not None and site.left_alone.covers(url):
+                raise Denied(Reason.left_alone, "you asked to leave this page alone")
             self._check_target(there.name)
             _check_port(there)
             if not budget.has_request():

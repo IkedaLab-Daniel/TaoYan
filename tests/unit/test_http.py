@@ -5,6 +5,7 @@ import pytest
 
 from conftest import read_audit
 from fakes import NOW
+from taoyan.scope.left_alone import LeftAlone
 from taoyan.scope.models import Reason
 from taoyan.tools.run import open_core
 from web_server import Page, closed_port, redirect
@@ -273,6 +274,71 @@ def test_redirect_to_a_disallowed_page_is_not_followed(site):
     assert r.status == "ok" and "/admin/login" not in [p for _, p in paths(site)]
     (page,) = r.data.pages
     assert page.redirect_disallowed and page.redirect_to.value == f"https://{HOST}/admin/login"
+
+
+# --- pages that the owner wants left alone ---
+
+def leave(site, *paths, but=()):
+    site.run = site.core.start_run(HOST, "none", LeftAlone(paths, but))
+
+
+def test_links_to_a_page_that_is_left_alone(site):
+    site.pages.update({"/": Page(200, "".join(f'<a href="{x}">x</a>' for x in (
+        "/reset-db", "/Reset%2DDB/?now=1", "/shop/reset-db", "/x/%2e%2e/reset-db", "/about", "/resets")), HTML), "/about": Page(200, "x", HTML),
+        "/sitemap.xml": Page(200, f"<loc>https://{HOST}/reset-db/confirm</loc><loc>https://{HOST}/post</loc>", [("Content-Type", "application/xml")])})
+    leave(site, "/reset-db")
+    data = site.recon().data
+    assert site.run.known_paths == {"/about", "/resets", "/post"}
+    assert [x.value for x in data.links][:3] == ["/reset-db", "/Reset%2DDB/", "/shop/reset-db"]       # the owner can see that they exist
+    r = site.recon(path="/reset-db")
+    assert (r.status, r.reason) == ("refused", Reason.params_invalid) and not any("reset-db" in p.lower() for _, p in paths(site))
+
+
+def test_links_that_are_left_alone_take_no_room(site):
+    site.pages["/"] = Page(200, "".join(f"<a href=/admin/{i}>x</a>" for i in range(60)) + "<a href=/about>x</a>", HTML)
+    leave(site, "/admin")
+    site.recon()
+    assert site.run.known_paths == {"/about"}
+
+
+def test_a_redirect_to_a_page_that_is_left_alone(site):
+    site.pages.update({"/": Page(200, '<a href="/go">x</a>', HTML), "/go": redirect("/reset-db?now=1")})
+    leave(site, "/reset-db")
+    site.recon()
+    r = site.recon(path="/go")
+    (page,) = r.data.pages
+    assert r.status == "ok" and (page.redirect_refused, page.redirect_disallowed) == (Reason.left_alone, False)
+    assert page.redirect_to.value == f"https://{HOST}/reset-db" and r.data.blocked_redirects == []
+    assert ("https", "/reset-db?now=1") not in paths(site)
+    denied = [e for e in read_audit(site.root) if e["event"] == "request_denied"]
+    assert [(e["reason"], e["url"]) for e in denied] == [("left_alone", f"https://{HOST}/reset-db")]
+
+
+def test_a_home_page_that_leads_to_a_page_that_is_left_alone(site):
+    site.pages.update({"/": redirect("/setup"), "/setup": Page(200, "x", HTML)})
+    leave(site, "/setup")
+    r = site.recon()
+    assert r.status == "ok" and {p.redirect_refused for p in r.data.pages} == {Reason.left_alone}
+    assert not any(p == "/setup" for _, p in paths(site)) and r.data.absent_files == ["robots.txt", "sitemap.xml", "security.txt"]
+
+
+def test_a_page_that_was_asked_for_in_an_area_that_is_left_alone(site):
+    site.pages.update({"/": Page(200, "<a href=/admin/login>x</a><a href=/admin/users>x</a>", HTML),
+                       "/admin/login": redirect("/admin/login/"), "/admin/login/": Page(200, "<a href=/admin/x>x</a>", HTML)})
+    leave(site, "/admin", but=("/admin/login",))
+    site.recon()
+    assert site.run.known_paths == {"/admin/login"}
+    assert [p.status for p in site.recon(path="/admin/login").data.pages] == [301, 200] and site.run.known_paths == {"/admin/login"}
+
+
+@pytest.mark.parametrize("file, unread", [("/robots.txt", "robots.txt"), ("/.well-known", "security.txt")])
+def test_a_well_known_file_that_is_left_alone(site, file, unread):
+    """Without the rules of a public site, none of its linked pages is opened."""
+    site.pages.update({"/": Page(200, LINKS, HTML), "/robots.txt": Page(200, "User-agent: *\nDisallow: /a", TEXT)})
+    leave(site, file)
+    r = site.recon()
+    assert r.status == "ok" and r.data.unread_files == [unread] and not any(p.startswith(file) for _, p in paths(site))
+    assert (site.run.known_paths == set()) == (file == "/robots.txt")
 
 
 def test_well_known_files_that_redirect(site):

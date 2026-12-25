@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 from dataclasses import replace
+from functools import lru_cache
 
 from taoyan.agents.taoyan.words import bare, is_pasted, limits, sentences
 from taoyan.scope.hostname import HostnameError
@@ -45,12 +46,13 @@ def _site(word: str) -> Site | None:
         return None
 
 
-def _host(word: str) -> str:
+def typed_host(word: str) -> str:
     """The name and port in a word, as they are written."""
     return bare(word).lower().rpartition("://")[2].partition("/")[0]
 
 
-def typed_sites(message: str) -> list[Site]:
+@lru_cache(maxsize=8)        # a message is read again for each of its URLs
+def typed_sites(message: str) -> tuple[Site, ...]:
     """Every site in `message`, in order. `localhost port 8000` counts as `localhost:8000` too."""
     ports = [int(p) for p in _PORT.findall(message) if 1 <= int(p) <= 65535]
     found: dict[Site, None] = {}
@@ -61,7 +63,7 @@ def typed_sites(message: str) -> list[Site]:
         if site.local and site.port is None:
             found.update(dict.fromkeys(replace(site, port=port) for port in ports))
         found[site] = None
-    return list(found)
+    return tuple(found)
 
 
 def typed_target(proposed: str | None, messages: Sequence[str]) -> Site | None:
@@ -91,7 +93,7 @@ def named_last(messages: Sequence[str]) -> list[str]:
         for word in map(bare, _BETWEEN_WORDS.split(message)):
             site = _site(word)
             if site is not None or _TARGET.search(word):
-                found.setdefault(str(site or _host(word)), word)
+                found.setdefault(str(site or typed_host(word)), word)
         if found:       # `localhost, I mean localhost:8000` names one
             return [word for name, word in found.items() if not any(other.startswith(f"{name}:") for other in found)]
     return []
@@ -137,11 +139,19 @@ def _network(word: str) -> str | None:
 
 def why_not(proposed: str | None, messages: Sequence[str]) -> str | None:
     """Why the target that the model means cannot be used although the owner typed it. None if they did not."""
-    wanted = _host(proposed or "")
+    wanted = typed_host(proposed or "")
     for word in (w for message in reversed(messages) for w in _BETWEEN_WORDS.split(message)):
-        if wanted and wanted in (_host(word), _host(word).rpartition(":")[0]):
+        if wanted and wanted in (typed_host(word), typed_host(word).rpartition(":")[0]):
             try:
                 _parse(word)
             except HostnameError as e:
                 return str(e)
     return None
+
+
+def is_network(word: str, usable: bool = True) -> bool:
+    """With `usable=False` also one that cannot be scanned, such as `10.0.0.0/8`."""
+    try:
+        return as_network(word) is not None
+    except HostnameError:
+        return not usable
