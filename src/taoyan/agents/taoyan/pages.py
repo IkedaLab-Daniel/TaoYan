@@ -129,7 +129,7 @@ class Read:
     limits: list[str] = field(default_factory=list)     # sentences that limit something else
     only: Only = Only.no
     refuses: bool = False                               # what was said before
-    it: list[str] = field(default_factory=list)         # what `open it` can mean, apart from the site
+    it: list[str] = field(default_factory=list)         # what `open it` can mean, apart from the site, or a `yes`
     rest: str | None = None                             # the message without the wishes above, if it says any of them
 
     def note(self, path: str, said: Said) -> None:
@@ -270,6 +270,8 @@ class _Reader:
         if (answer := self._answer()) is not None:
             for path in self._offered.pages:
                 found.pages.setdefault(page_key(path), (answer, path))
+        elif self._offered.asks and self._words <= _AGREED:
+            found.it = list(self._offered.pages)
         if self._pasted:        # it is mostly not by the owner, so it only closes pages
             found.pages = {key: page for key, page in found.pages.items() if page[0] >= Said.limited}
             found.limits, found.only = [], Only.no

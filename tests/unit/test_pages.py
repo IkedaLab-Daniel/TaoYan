@@ -732,6 +732,17 @@ def test_no_to_a_page_that_was_opened_already():
     assert talked("is /login safe?", ">Shall I open /login again?", "no", opened=["/login"]) == ([], [], [])
 
 
+def test_a_question_that_was_answered_raises_no_doubt_later():
+    leave = "leave /reset-db alone"
+    assert meant(leave, "what is on /reset-db?") == ([], [], ["/reset-db"])
+    assert meant(leave, "what is on /reset-db?", "recon localhost:8000 again") == ([], ["/reset-db"], [])
+    assert meant(leave, "open it", "no", "recon localhost:8000 again") == ([], ["/reset-db"], [])
+    assert meant("/reset-db wipes everything", "ok", "recon localhost:8000") == ([], [], ["/reset-db"])     # this was never answered
+    said = [leave, "what is on /reset-db?", ">I left /reset-db alone. Shall I open it?"]
+    assert talked(*said, "yes please") == talked(*said, "yes, open it") == ([], [], ["/reset-db"])
+    assert talked(*said, "no") == talked(*said, "yes, recon the rest") == ([], ["/reset-db"], [])
+
+
 def test_it_is_what_was_named_last():
     leave = "leave /reset-db alone"
     assert talked(leave, ">The site links to /about.", "open it") == ([], ["/reset-db"], [])

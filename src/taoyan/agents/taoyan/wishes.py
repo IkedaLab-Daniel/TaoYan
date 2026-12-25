@@ -32,6 +32,7 @@ def wishes(messages: Sequence[str], site: str | None, opened: Collection[str] = 
     left: dict[str, str] = {}           # by `page_key`, as the next two
     wanted: dict[str, str] = {}
     unclear: dict[str, str] = {}
+    again: dict[str, str] = {}          # left alone before, and what the newest message is about
     known, found, last = set(map(page_key, opened)), [], []
 
     def put(where: dict[str, str], path: str) -> None:
@@ -53,7 +54,7 @@ def wishes(messages: Sequence[str], site: str | None, opened: Collection[str] = 
         for said, path in here.pages.values():
             if said is Said.left:
                 put(left, path)
-        now = LeftAlone(tuple(left.values()))
+        now, again = LeftAlone(tuple(left.values())), {}
         for key, (said, path) in here.pages.items():
             if said is Said.ordered:
                 put(wanted, path)
@@ -61,19 +62,20 @@ def wishes(messages: Sequence[str], site: str | None, opened: Collection[str] = 
                 if not _covers(before, path):
                     put(unclear, path)
             elif said is not Said.left:
-                if _covers(now, path):          # a question alone does not open it again
-                    put(unclear, path)
+                if _covers(now, path):          # a question alone does not open it
+                    again[key] = path
                 elif said is Said.asked:
                     put(wanted, path)
                 elif key not in wanted:
                     put(unclear, path)
-        for path in here.it:
-            if _covers(now, path):
-                put(unclear, path)
+        again |= {page_key(path): path for path in here.it if _covers(now, path)}
         for number, path, yes in answers:
             if number == i:
                 put(wanted if yes else left, path)
+                again.pop(page_key(path), None)
         last = [path for _, path in here.pages.values()] or last
+    for path in again.values():
+        put(unclear, path)
     asked, only = _newest(messages, found)
     asked += [path for number, path, yes in answers if yes and number == len(messages) and ANY not in path]
     return Wishes([path for path in dict.fromkeys(asked) if page_key(path) in wanted][:_PAGES],
