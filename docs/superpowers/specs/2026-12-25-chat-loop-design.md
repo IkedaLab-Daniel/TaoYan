@@ -63,10 +63,13 @@ For one message, the model decides up to four times. (Owner) Each time it first 
 the results do not show yet, and then chooses one of the actions of today: reply, recon, scan or open an earlier run.
 
 - After an earlier run was opened, and after a scan, it decides again.
-- A recon ends the turn, because the summary of Xún is the answer. Only if the same message names another target that
-  nothing was done with, the model decides again. (Call)
+- A recon ends the turn, because the summary of Xún is the answer. Only if the same message also asks for a scan, or names
+  another target that nothing was done with, the model decides again. (Call)
 - The same step is not done twice for one message. The fourth decision can only be a reply.
-- When an earlier run is opened, the screen says so.
+- If a later step is not possible, for example because the owner did not type that address, the model is told why and
+  replies.
+- When an earlier run is opened, the screen says so. After that, the word "scan" in the message is no order for another
+  scan: "what did the last scan find?" The owner is asked first.
 - Nothing else changes: the model cannot choose a target that the owner did not type, answer a question for the owner,
   or start a scan that the message did not ask for.
 
@@ -80,7 +83,8 @@ nor a target, as in "yes, do that", those of the message before it count. A path
   is opened too, because the owner typed it. (Call) `robots.txt` counts as for every other page. If a page is not opened,
   the run has a note with the reason.
 - **Before a reply**, the program looks whether the results show the pages of the message. If not, it sends the model back
-  once, with the names of the missing pages.
+  once, with the names of the missing pages. If no better answer comes, for example because Groq fails, the first one is
+  shown.
 - Xún finishes as soon as the results answer the question, instead of opening every other page too.
 
 ## The answer first
@@ -102,9 +106,9 @@ several can wait for the next minute. The screen says so, as before. A clear ord
 
 ## Measuring
 
-`evals/chat.py` has 20 messages as the owner types them, each with the right first step, and for questions about results
-also words that the answer must have or must not have. It asks Groq and prints what was right. It contacts no site and
-opens no data of TaoYan. The owner starts it, because it uses their key and about 60,000 tokens of the 200,000 a day.
+`evals/chat.py` has 20 messages as the owner types them, each with the right step, and for questions about results also
+words of which the answer must have one. It asks Groq and prints what was right. It contacts no site and
+opens no data of TaoYan. The owner starts it, because it uses their key and up to 50,000 tokens of the 200,000 a day.
 Options: the reasoning effort, and to leave out the rules. `TAOYAN_LLM_MODEL` tries another model.
 
 ## Where it goes in the code
@@ -112,6 +116,7 @@ Options: the reasoning effort, and to leave out the rules. `TAOYAN_LLM_MODEL` tr
 | Part | Change |
 |---|---|
 | `agents/taoyan/orders.py` (new) | which message is a clear order, and which pages it asks for |
+| `agents/taoyan/steps.py` (new) | what a choice of the model does, or why it is not possible, for the chat and the measurement |
 | `agents/taoyan/front.py` | two fields before the choice, what the model is told in later steps |
 | `cli/session.py` | the loop and the check before a reply |
 | `agents/xun/` | the pages that were asked for come first; finish when the question is answered |

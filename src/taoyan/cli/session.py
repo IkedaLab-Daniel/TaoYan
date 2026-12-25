@@ -1,14 +1,14 @@
 """One open chat: asks the front model what to do with a message, checks its answer and carries it out."""
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
 import typer
 
 from taoyan.agents.taoyan.front import AFTER_STEP, EFFORT, Chat, Move, decide, impossible, not_shown
 from taoyan.agents.taoyan.orders import asked_pages, order
-from taoyan.agents.taoyan.targets import asks_for_scan, named_last, scan_target, typed_target, why_no_scan, why_not
+from taoyan.agents.taoyan.steps import Impossible, Step, step
+from taoyan.agents.taoyan.targets import asks_for_scan, named_last, typed_target
 from taoyan.cli.common import fail, opened, recent_runs, refusal
 from taoyan.cli.look import Look, Report
 from taoyan.cli.recon import PLANNER, Performed, perform
@@ -23,26 +23,9 @@ from taoyan.tools.results import UrlData, plain
 from taoyan.tools.run import Core
 
 _RUNS = 5
-_CHOICES = 4
 _DECISIONS = 4              # of the model for one message
 _GOAL, _GOAL_MESSAGES = 300, 3
 _MAX_LINES, _MAX_LINE = 60, 2000
-
-
-class _Impossible(Exception):
-    """A step that cannot be done. The text is for the owner."""
-
-    def __init__(self, text: str, sorry: bool = True) -> None:
-        super().__init__(text)
-        self.sorry = sorry
-
-
-@dataclass(frozen=True)
-class _Step:
-    """What a move does. Two that are equal do the same."""
-    action: str
-    name: str                   # of the run, the site or the device. Empty for the network that this computer is in
-    site: Site | None = field(default=None, compare=False)
 
 
 class Session:
@@ -88,50 +71,25 @@ class Session:
                 move, hint, kept, sent_back = None, not_shown(pages), move, True
                 continue
             try:
-                step = self._step(move, rows)
-            except _Impossible as e:
+                now = step(move, self._chat, [r.id for r in rows])
+            except Impossible as e:
                 if not done:
                     self._say(str(e), e.sorry)
                     return
                 move, hint, left = None, impossible(str(e)), 1
                 continue
-            if step in done:            # it goes round in circles
+            if now in done:             # it goes round in circles
                 move, hint, left = None, "", 1
                 continue
-            done.append(step)
-            if step.action == "open_run":
-                self._open(next(r for r in rows if r.id == step.name))
-            elif step.action == "scan":
+            done.append(now)
+            if now.action == "open_run":
+                self._open(next(r for r in rows if r.id == now.name))
+            elif now.action == "scan":
                 # In a question about an earlier scan the word is no order for another.
-                self._scan(step.name, asks_for_scan(message) and all(s.action != "open_run" for s in done))
-            elif not self._recon(step.site, message) or not self._more(message, done):
+                self._scan(now.name, asks_for_scan(message) and all(s.action != "open_run" for s in done))
+            elif not self._recon(now.site, message) or not self._more(message, done):
                 return                  # the summary is the answer
             move, hint = None, AFTER_STEP if left > 1 else ""
-
-    def _step(self, move: Move, rows: list[RunRow]) -> _Step:
-        """What `move` does, or why that is not possible."""
-        typed = self._chat.typed()
-        if move.action == "open_run":
-            return _Step("open_run", rows[move.run - 1].id)
-        if move.action == "scan":
-            if reason := why_no_scan(move.target, typed):
-                raise _Impossible(f"I cannot scan that: {reason}. Give me the address of one device, such as "
-                                  "192.168.254.20, or ask for your whole network.")
-            target = scan_target(move.target, typed)
-            if target is None:
-                raise _Impossible("I only scan a device whose address you typed yourself, such as 192.168.254.20.")
-            return _Step("scan", target)
-        # Without a target, the one that the owner named last is meant, never an older one in its place.
-        wanted, *others = [move.target] if move.target else named_last(typed) or [self._chat.about]
-        if others:
-            raise _Impossible(f"Which one do you mean: {' or '.join([wanted, *others][:_CHOICES])}?", sorry=False)
-        site = typed_target(wanted, typed)
-        if site is not None:
-            return _Step("recon", str(site), site)
-        if reason := why_not(wanted, typed):
-            raise _Impossible(f"I cannot look at that target: {reason}.")
-        raise _Impossible("I only look at a target that you typed yourself, with its port. Type it in one message, such as "
-                          "localhost:8000.")
 
     def _not_opened(self, message: str) -> list[str]:
         """The pages that the owner asks for in this message and that the results do not show."""
@@ -143,11 +101,11 @@ class Session:
             urlsplit(page.url).path for r in self._chat.results if isinstance(r.data, UrlData) for page in r.data.pages}
         return [path for path in asked_pages([message]) if path not in opened]
 
-    def _more(self, message: str, done: list[_Step]) -> bool:
+    def _more(self, message: str, done: list[Step]) -> bool:
         """Whether the message asks for a scan too, or names another target that nothing was done with."""
-        if asks_for_scan(message) and all(step.action != "scan" for step in done):
+        if asks_for_scan(message) and all(s.action != "scan" for s in done):
             return True
-        seen = {step.name for step in done} | {step.site.name for step in done if step.site}
+        seen = {s.name for s in done} | {s.site.name for s in done if s.site}
         sites = [typed_target(word, [message]) for word in named_last([message])]
         return any(site is not None and str(site) not in seen for site in sites)
 
