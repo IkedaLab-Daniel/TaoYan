@@ -5,10 +5,12 @@ import pytest
 from evals import chat as measure
 from typer.testing import CliRunner
 
-from taoyan.agents.taoyan.front import Move, front_prompt
+from taoyan.agents.taoyan.front import InCharacter, Move, front_prompt
 from taoyan.agents.taoyan.orders import order
+from taoyan.cli.crew import CHARACTER, TAOYAN
 from taoyan.llm.provider import ModelUnavailable
 
+CORRECTED = "Your last answer was incomplete or not in the right form. Answer again.\n"
 ALL = len(measure.CASES)
 ASKED = [c for c in measure.CASES if c.hint or order(c.message) is None]        # those that no rule decides
 
@@ -27,7 +29,7 @@ class Made:
     """Answers each message with what `answer` makes of its case."""
 
     def __init__(self, answer=move_for):
-        self.answer, self.asked, self.efforts, self.calls_left = answer, [], set(), 8
+        self.answer, self.asked, self.efforts, self.calls_left, self.forms = answer, [], set(), 8, set()
 
     def fresh(self, effort):
         self.efforts.add(effort)
@@ -35,7 +37,11 @@ class Made:
         return self
 
     def ask(self, system, user, schema, max_output, strict):
-        case = next(c for c in measure.CASES if user.startswith(front_prompt(c.chat(), c.runs, hint=c.hint)[1]))
+        """As the chat asks: in the lab with a greeting before everything, and with the character."""
+        self.forms.add(schema)
+        character = "" if schema is Move else CHARACTER
+        case = next(c for i, c in enumerate(measure.CASES) if (system, user.removesuffix(CORRECTED)) == front_prompt(
+            c.chat("" if schema is Move else TAOYAN.begins.lines[i % len(TAOYAN.begins.lines)]), c.runs, hint=c.hint, character=character))
         self.calls_left -= 1
         self.asked.append(case)
         answer = self.answer(case)
@@ -63,8 +69,31 @@ def test_a_model_that_is_always_right(run):
     model = Made()
     r = run(model)
     assert r.exit_code == 0 and "✗" not in r.output and f"{ALL} of {ALL} right, {len(ASKED)} requests to Groq" in r.output, r.output
-    assert model.asked == ASKED and 0 < len(ASKED) < ALL and model.efforts == {"medium"}
-    assert "some/model" in r.output and "effort medium" in r.output
+    assert model.asked == ASKED and 0 < len(ASKED) < ALL and model.efforts == {"medium"} and model.forms == {InCharacter}
+    assert "some/model" in r.output and "effort medium" in r.output and "in character" in r.output
+
+
+def test_plain_asks_as_the_plain_chat_does(run):
+    model = Made()
+    r = run(model, "--plain")
+    assert f"{ALL} of {ALL} right" in r.output and model.asked == ASKED and model.forms == {Move}
+    assert "in character" not in r.output and "remark" not in r.output
+
+
+def test_remarks_are_shown_but_not_judged(run):
+    remarks = {"hello": "You are loud.", "recon my site": "Port 22? Really?", "what is on the home page": " "}
+
+    def answer(case):
+        move = move_for(case)
+        return InCharacter(**move.model_dump(), remark=remarks.get(case.message))
+    r = run(Made(answer))
+    lines = r.output.splitlines()
+    assert f"{ALL} of {ALL} right" in r.output and r.output.count("remark") == 3
+    for i, line in enumerate(lines):
+        if line.endswith("  hello"):
+            assert lines[i + 1] == "     remark: You are loud."
+        if line.endswith("  recon my site"):
+            assert lines[i + 1] == "     remark that is not shown: Port 22? Really?"
 
 
 def test_without_rules_the_model_decides_everything(run):
