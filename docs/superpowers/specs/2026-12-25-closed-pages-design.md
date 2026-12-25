@@ -69,6 +69,9 @@ For a page that is named but neither clearly asked for nor clearly excluded, suc
 - "Only look at /login", or "nothing else" with a page, mean that the recon opens the home page and the pages that were asked
   for, and no others. This counts for that recon, not for the whole chat. "Recon localhost:8000, nothing else" is a recon as
   always. (Call)
+- A caution such as "don't break anything" or "don't submit the form" is about what is done on a page, not about which pages
+  are opened. TaoYan does none of that anyway, and Xún gets the words. So a page that is asked for is opened without a
+  question, unless its name sounds as if it does something, such as `/delete-user`. (Call)
 - In a pasted text, clear exclusions count, and pages near words that sound like a limit are asked about. All other paths in
   it, such as those of a log, mean nothing.
 - `reset.php` without a slash counts as `/reset.php`.
@@ -137,7 +140,7 @@ As before: a failing test first, no internet, no Groq. The ones that matter most
   run with a model, in the fixed order, and when Groq fails halfway.
 - Every spelling above, and those that must stay open.
 - Each way to exclude a page in the tests of the chat's rules leads to "left alone" or to the question, never to nothing.
-- A list of clear messages leads to no question.
+- A list of clear messages leads to no question, also with a caution in them.
 - No, Enter and Ctrl-C at the question. A later order opens the page, a later question does not.
 
 ## Known gaps

@@ -43,7 +43,9 @@ _HARMLESS = re.compile(
     r"\b(?:not|isnt|arent) linked\b|\b(?:is|are|be|looks?|seems?) not (?:(?:yet|really|well|properly|csrf|xss) )*(?:protected|secured?|"
     r"vulnerable|safe)\b|\bwhy (?:cant|couldnt) (?:i|we|(?:some|any)(?:one|body)) (?:open|see|reach|access|load|get to)\b|"
     r"\bno (?:idea|rush|hurry|problem|worries|matter|others?)\b|\bnothing (?:else|more|links?)\b|"
-    r"\bi (?:do not|dont|did not|didnt|can ?not|cant|could not|couldnt) (?:see|find|get|understand|know|remember|think so)\b|"
+    r"\bi (?:do not|dont|did not|didnt|can ?not|cant|could not|couldnt) (?:see|find|get|understand|know|remember|think so|have|mind)\b|"
+    r"\b(?:no need to|do not|dont) (?:worry|hurry|rush|overthink|take (?:too|so|very) long|(?:explain|write|say) (?:too |so |very )?much)\b|"
+    r"\bno (?:jargon|fluff|markdown|emojis?|(?:long|big) (?:answers?|texts?|explanations?|stories))\b|"
     r"\bwhat (?:[\w/-]+ ){0,6}?sends?\b|\b(?:has|have|had|shows?|gets?|sends?|sets?) no \w+|"
     r"\bwithout (?:(?:a|an|any|the|my|being|valid|proper) )*(?:passwords?|log(?:ged |ging |-)?in|accounts?|auth\w*|credentials|"
     r"sessions?|tokens?|cookies?|permissions?|signing in)\b|"
@@ -77,6 +79,21 @@ _NO_PAGE = re.compile(r"\b(?:no|not|nto|never|nor|neither|dont) (?:the |my )?(?:
 _STOP = re.compile(rf"^{LEAD}{_NO}|{_NO}$|(?<!\bi )(?<!\bwe )(?<!\bthey )(?<!\byou )\b(?:do not|dont)\b|"
                    r"\b(?:must|should|may|need)(?: not|nt)\b|\bnever\b")
 
+
+# What is not to be done on a page that is opened, such as `don't break anything`. TaoYan does none of it.
+_ON_WHAT = (r"(?: (?:anything|something|things?|stuff|it|them|in|out|to|on|into|with|of|the|my|any|an?|real|new|other|existing|test|app|"
+            r"site|website|server|machine|computer|laptop|data|db|databases?|tables?|records?|rows?|users?|accounts?|forms?|fields?|"
+            r"passwords?|credentials|e?mails?|messages?|requests?|files?|settings?|content|code|there|here|please|pls|ok|okay|thanks|"
+            r"too|either|at all))*")
+_CAUTION = re.compile(
+    LEAD + r"(?:(?:(?:i|you) )?(?:do not|dont|never|must not|mustnt|should not|shouldnt|no need)"
+           r"(?: (?:need|have|want|you|try|ever|even|actually|really|please|to))* "
+           r"(?:break|damage|harm|hurt|change|modify|edit|alter|delete|remove|erase|destroy|overwrite|corrupt|mess up|attack|hack|exploit|"
+           r"brute[ -]?force|flood|overload|hammer|spam|submit|send|post|fill|log ?in|sign ?in|guess|upload|create|write|save|store|"
+           rf"(?:touch|use|press|run|trigger|execute|test|try|hit|probe) anything){_ON_WHAT}|"
+           r"without (?:break|damag|harm|hurt|chang|modify|edit|alter|delet|remov|eras|destroy|overwrit|corrupt|mess|attack|hack|exploit|"
+           rf"brute[ -]?forc|flood|overload|hammer|spamm|submitt|send|post|fill|guess|upload|creat|writ|sav|stor)ing(?: up)?{_ON_WHAT}|"
+           rf"no (?:brute[ -]?forc(?:e|ing)|attacks?|hacking|exploits?|fuzzing|flooding|d?dos|spam|injections?|payloads?){_ON_WHAT})")
 
 _LONGEST, _LINES = 1000, 10     # of what somebody types
 
@@ -156,6 +173,11 @@ def limits(part: Part) -> bool:
     if is_question(part):
         return False
     return (_ANY_NO if "/" in part.plain else _STOP).search(text) is not None
+
+
+def is_caution(part: Part) -> bool:
+    """Whether it only limits what is done on a page, and not which pages are opened."""
+    return _CAUTION.fullmatch(part.text) is not None
 
 
 def wanted(message: str) -> str:

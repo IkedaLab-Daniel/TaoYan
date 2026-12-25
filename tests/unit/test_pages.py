@@ -944,6 +944,103 @@ def test_a_reason_in_the_next_sentence_is_no_other_limit(message):
     assert found.limits == [] and "/x" in found.left_alone.paths and found.unclear == []
 
 
+@pytest.mark.parametrize("words", """
+don't break anything
+please don't break my app
+don't change anything please
+don't delete anything
+I don't want you to modify any data
+don't damage the database
+don't write anything to the db
+don't attack it
+do not brute force it
+don't attack anything
+don't touch anything
+don't trigger anything
+don't send anything
+don't send real mails
+don't create accounts
+don't submit the form
+don't fill in the form
+never submit forms
+don't log in
+you don't need to log in
+no need to log in
+don't guess passwords
+no brute force please
+no attacks
+no fuzzing
+just look, don't touch
+look but don't touch
+""".strip().splitlines())
+def test_a_caution_is_not_about_which_pages_to_open(words):
+    for message in (f"recon localhost:8000 and check /login. {words}", f"is /login safe? {words}", f"{words}. Is /login safe?",
+                    f"check /login, {words}", f"{words}, and check /login", f"check /login, /admin and /shop. {words}"):
+        found = wishes([message], AT)
+        pages = ["/login", "/admin", "/shop"] if "/admin" in message else ["/login"]
+        assert (found.asked, found.left_alone.paths, found.unclear, found.only) == (pages, (), [], False), message
+        assert found.limits, message        # the model that plans the recon knows it
+    assert not wishes([f"recon localhost:8000. {words}"], AT).only
+
+
+@pytest.mark.parametrize("words", ["don't take too long", "no need to rush", "don't explain too much", "no jargon please", "don't worry", "no long answers",
+                                   "I don't have a test account", "don't overthink it"])
+def test_a_remark_that_limits_nothing(words):
+    for message in (f"recon localhost:8000 and check /login. {words}", f"is /login safe? {words}", f"{words}. Is /login safe?", f"check /login, {words}"):
+        found = wishes([message], AT)
+        assert (found.asked, found.left_alone.paths, found.unclear, found.limits, found.only) == (["/login"], (), [], [], False), message
+
+
+def test_what_a_caution_can_go_with():
+    for words in ("I hid a form on /login", "the login page is /login", "there is a bug on /login", "I just made /login. Check it", "I fixed /login, recon again"):
+        assert meant(f"{words}. Don't break anything") == (["/login"], [], []), words
+    for words in ("I just made /login. Check it", "is /login safe?", "check /admin and /login"):
+        assert "/login" in meant(f"{words}. Don't attack it")[0], words
+
+
+def test_a_caution_without_an_own_sentence():
+    for words in ("without breaking anything", "without changing any data", "without submitting anything", "but don't attack it", "but don't hack it"):
+        assert meant(f"recon localhost:8000 and check /login {words}") == (["/login"], [], []), words
+
+
+@pytest.mark.parametrize("page", ["/delete-user", "/send-mail", "/reset-db", "/logout", "/user/remove", "/db/clear.php", "/export", "/cron/run", "/newsletter/unsubscribe"])
+def test_a_page_that_may_do_what_a_caution_is_about(page):
+    for message in (f"check {page}. Don't break anything", f"open {page}, don't change anything", f"is {page} safe? don't send anything",
+                    f"check /login and {page} without breaking anything"):
+        assert meant(message) == (["/login"] if "/login" in message else [], [], [page]), message
+
+
+@pytest.mark.parametrize("message", """
+/x, don't break anything
+/x. Don't break anything
+don't break anything, /x
+/x, just look, don't touch
+check /x, be careful
+/x does a lot, don't break anything
+don't break anything on /x
+the admin page is /x, don't attack it
+I hid a form on /x. Don't attack it
+is it safe to open /x? don't break anything
+check /x later, don't break anything
+check /x if it doesn't break anything
+check /x unless it breaks something
+check /x. It must not send anything
+check /x. Nothing must be deleted
+check /x. No data may be lost
+check /x. don't break anything by opening it
+don't break anything like /x
+don't delete anything, /x does
+""".strip().splitlines())
+def test_more_than_a_caution(message):
+    assert meant(message) == ([], [], ["/x"]), message
+
+
+@pytest.mark.parametrize("message", ["check /x, don't open it", "check /x, don't touch it", "check /x. don't attack it or open it", "check /x, but don't run it",
+                                     "check /x. Don't break anything, so don't open it", "don't break anything. leave /x alone"])
+def test_a_caution_and_a_page_that_is_left_alone(message):
+    assert meant(message) == ([], ["/x"], []), message
+
+
 def test_a_reason_for_nothing_is_a_limit():
     assert wishes(["leave /x alone. The shop is live. It charges real cards"], AT).limits == ["It charges real cards"]
     assert wishes(["recon localhost:8000. It wipes everything"], AT).limits == ["It wipes everything"]
