@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from html import unescape
 from html.parser import HTMLParser
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import unquote, urljoin, urlsplit
 
 from taoyan.scope.budget import Budget
 from taoyan.scope.hostname import HostnameError, parse_hostname, registered_domain
@@ -96,7 +96,8 @@ def why_closed(data: UrlData, site: Site, path: str) -> str | None:
     """Why a page of the site that the owner typed may not be opened, or None. `data` is the run's first result."""
     if not any(p.status for p in data.pages):
         return "the site did not answer"
-    if path.startswith("//") or not path.startswith("/") or _path_on_site(data.base + path, site) != path:
+    if (path.startswith("//") or not path.startswith("/") or _path_on_site(data.base + path, site) != path
+            or any(unquote(name) in (".", "..") for name in path.split("/"))):      # the site may take these for another path
         return "it is not a page of this site"
     if data.closed:
         return "robots.txt could not be read"

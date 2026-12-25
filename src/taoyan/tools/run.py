@@ -224,8 +224,10 @@ class Core:
 
     def allow_page(self, run: Run, path: str) -> str | None:
         """Let this run open a page that the owner typed, as if the site linked to it. Or say why it stays closed."""
-        first = _home(run)
-        why = "the site did not answer" if first is None else why_closed(first, run.site, path)
+        first = _first_look(run)
+        why = "the site did not answer" if first is None else why_closed(first.data, run.site, path)
+        if why is None and first.status != "ok":        # it ended before that
+            why = "robots.txt could not be read"
         if why is None:
             run.known_paths.add(path)
         return why
@@ -322,7 +324,8 @@ class Core:
             return ToolOutcome("failed", "the check stopped because of an unexpected problem")
 
     def _url_recon(self, run: Run, params: dict) -> ToolOutcome:
-        return url_recon(self._site, run.id, run.site, params.get("path"), run.budget, _home(run),
+        first = _first_look(run)
+        return url_recon(self._site, run.id, run.site, params.get("path"), run.budget, first and first.data,
                          self._browser, run.files)
 
     def _save(self, run: Run, check: object, params: dict, outcome: ToolOutcome) -> CheckResult:
@@ -339,9 +342,9 @@ class Core:
         return result
 
 
-def _home(run: Run) -> UrlData | None:
-    """The first look at the site: which scheme works and what robots.txt says."""
-    return next((r.data for r in run.results if isinstance(r.data, UrlData)), None)
+def _first_look(run: Run) -> CheckResult | None:
+    """It shows which scheme works and what robots.txt says."""
+    return next((r for r in run.results if isinstance(r.data, UrlData)), None)
 
 
 def _supported(summary: Summary | None, numbers: set[int]) -> Summary | None:

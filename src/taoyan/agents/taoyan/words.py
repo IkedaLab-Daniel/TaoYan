@@ -1,0 +1,139 @@
+"""How the owner's messages are read: their sentences, the parts of these, and words that say what is not wanted. Such a
+word makes a rule more careful, never bolder: what stands near it is left to the front model."""
+from __future__ import annotations
+
+import re
+from collections.abc import Sequence
+from dataclasses import dataclass
+
+_GAP = re.compile(r"([\s,;()<>|\"'`“”‘’]+)")
+_MARKS = ".:!?*_"
+_SHORT = re.compile(r"(?<=[a-z])['’](?=(?:t|s|m|d|re|ve|ll)\b)", re.IGNORECASE)     # `don't`, `it's`
+_DASHES = frozenset({"-", "–", "—", "--", "→"})
+_ABBREVIATIONS = frozenset({"e.g", "i.e", "etc", "incl", "vs", "cf", "resp"})       # their dot ends no sentence
+_WITH_SLASH = frozenset({"w/o", "and/or"})
+# A new part begins before these, also without a comma.
+_NEW_PART = re.compile(r"(?<!\s)\s+(?=(?:but|except|excluding|without|because|since|whose|where|and\s+(?:please\s+)?(?:do\s+not|"
+                       r"dont|never|skip|avoid|leave|stay|keep|ignore|exclude|omit))\b)", re.IGNORECASE)
+
+# What can stand before the first word that matters.
+LEAD = (r"(?:(?:and|but|so|then|also|please|pls|now|just|only|ok|okay|well|hi|hey|hello|yes|btw|first|again|"
+        r"(?:can|could) (?:you|u)) )*")
+_QUESTION = re.compile(LEAD + r"(?:(?:is|are|do|does|did|was|were|has|have|can|could|will|would)(?! not\b)|"
+                              r"(?:is|are|does|did|was|were|has)nt|whats?|which|whos?|wheres|(?:where|when) (?:is|are|do|does|did|"
+                              r"can|was|were)|why|hows?)\b")
+
+_NO = (r"\b(?:no|not|nto|never|none|nothing|neither|nor|cannot|nope|"
+       r"(?:do|does|did|is|are|was|were|ca|wo|should|would|could|must|need|have|has|had|may|might)nt)\b")
+# These say nothing about what is wanted.
+_HARMLESS = re.compile(
+    r"\b(?:or|if|why) not\b|\bnot (?:so |quite |really )?sure\b|\bnot (?:only|just|the (?:rest|others?))\b|"
+    r"\b(?:not|isnt|arent) linked\b|\bno (?:idea|rush|hurry|problem|worries|matter|others?)\b|\bnothing (?:else|more|links?)\b|"
+    r"\bi (?:do not|dont|did not|didnt|can ?not|cant|could not|couldnt) (?:see|find|get|understand|know|remember|think so)\b|"
+    r"\bwhat (?:[\w/-]+ ){0,6}?sends?\b|"
+    r"\bno (?:csrf|xss|tokens?|cookies?|headers?|errors?|passwords?|protection|forms?)(?: \w+)? (?:on|at|in|there|here)\b")
+_LIMIT = re.compile(
+    r"\bwithout\b|\bw/o\b|\bexcept|\bexcep\b|\bbesides\b|\bexclu|\bomit|\bskip|\bavoid|\bignor|\bleav(?:e|es|ing)\b|\balone\b|"
+    r"\bapart\b|\baside\b|\bminus\b|\binstead\b|\b(?:other|rather) than\b|\bopposed to\b|\bsave (?:for|the)\b|\bforget\b|"
+    r"\bnever ?mind\b|\bbefore\b|\buntil\b|\btill\b|\bunless\b|\brefrain|\babstain|\bpass(?:ing)? on\b|\bgo easy\b|"
+    r"\b(?:keep|stay|hold|lay|steer|hands|back)(?:s|ing)?(?: \w+)? (?:off|away|out|clear|from|closed)\b|(?<!right )\baway\b|"
+    r"\boff[ -]?limits?\b|\bcareful(?!ly)|\bdanger|\bbeware\b|\bwarning\b|\bforbid|\bprohibit|\bdisallow|\bden(?:y|ied)\b|"
+    r"\bnot allowed\b|\brisky\b|\bwarn\b|\bsafely\b|\b(?:own|your|my) (?:risk|peril)\b|"
+    r"\b(?:ok|okay|safe|fine|allowed|wise|smart|good|bad|problem|risk) (?:to|if|when)\b|\bhappens? (?:if|when)\b|\bwhat if\b|"
+    r"\bafraid\b|\bscared\b|\bworried\b|\b(?:watch|look) out\b|\bstop|"
+    r"\bbut (?:also )?(?:the |my )?(?:pages? )?/|"
+    # what the page does
+    r"\b(?:delet|wip|eras|remov|destroy|drop|reset|clear|truncat|kill|shut|charg|trigger|send|publish|purchas)"
+    r"(?:e?s|p?p?ing|t?ing)\b|\bempt(?:ies|ying)\b|\bcharged\b|(?<!\bi )\b(?:wiped|erased|destroyed|deleted|dropped|emptied)\b|"
+    r"\b(?:will|would|could|can|may|might|to) (?:delete|wipe|drop|destroy|erase|reset|remove|clear|empty|kill|break|crash|shut)\b")
+# `no scan`, `is it ok to not open it`
+_NO_STEP = re.compile(_NO + r" (?:[\w-]+ ){0,3}?(?:open|touch|visit|request|load|call|hit|go|check|look|scan|test|include|click|"
+                            r"run|crawl|access|fetch|recon|use|try|enter|follow|attack|probe|want|do)(?:n?ed|s)?\b")
+_ANY_NO = re.compile(_NO)
+_NO_PAGE = re.compile(r"\b(?:no|not|nto|never|nor|neither|dont) (?:the |my )?(?:pages? )?/")
+_STOP = re.compile(rf"^{LEAD}{_NO}|{_NO}$|(?<!\bi )(?<!\bwe )(?<!\bthey )(?<!\byou )\b(?:do not|dont)\b|"
+                   r"\b(?:must|should|may|need)(?: not|nt)\b|\bnever\b")
+
+
+_LONGEST, _LINES = 1000, 10     # of what somebody types
+
+
+def is_pasted(message: str) -> bool:
+    """Such a text is mostly not by the owner, so no rule reads an order or a wish in it."""
+    return len(message) > _LONGEST or message.strip().count("\n") >= _LINES
+
+
+def bare(word: str) -> str:
+    """A word without the marks around it."""
+    return word.lstrip("*_").rstrip(_MARKS)
+
+
+@dataclass(frozen=True)
+class Part:
+    """What stands between two commas or the like, without any marks."""
+    words: tuple[str, ...]
+    asks: bool = False          # a question mark follows
+
+    @property
+    def plain(self) -> tuple[str, ...]:
+        """For lists of words: in lower case, and `/` for every path and URL. Those say nothing about the owner's wish."""
+        return tuple("/" if "/" in w and w.lower() not in _WITH_SLASH else w.lower() for w in self.words)
+
+    @property
+    def text(self) -> str:
+        return " ".join(self.plain)
+
+
+def sentences(message: str) -> list[list[Part]]:
+    found: list[list[Part]] = []
+    parts: list[Part] = []
+    words: list[str] = []
+
+    def end_part(asks: bool = False) -> None:
+        if words:
+            parts.append(Part(tuple(words), asks))
+            words.clear()
+
+    def end_sentence(asks: bool = False) -> None:
+        end_part(asks)
+        if parts:
+            found.append(parts.copy())
+            parts.clear()
+
+    pieces = _GAP.split(_NEW_PART.sub(" , ", _SHORT.sub("", message)))
+    for raw, gap in zip(pieces[::2], [*pieces[1::2], ""]):
+        word, marks = bare(raw), raw[len(raw.rstrip(_MARKS)):]
+        if word and word not in _DASHES:
+            words.append(word)
+        if "\n" in gap or (word.lower() not in _ABBREVIATIONS and any(m in marks for m in ".!?")):
+            end_sentence("?" in marks)
+        elif word in _DASHES or ":" in marks or any(c in gap for c in ",;()<>|"):
+            end_part()
+    end_sentence()
+    return found
+
+
+def is_question(part: Part) -> bool:
+    """Whether it begins as one. A question mark alone does not count, and is often left out."""
+    return _QUESTION.match(part.text) is not None
+
+
+def limits(part: Part) -> bool:
+    """Whether the part says what is not wanted: a path in it, or if it has none, something around it. In a question,
+    `no` and `not` are mostly about what is on the page."""
+    text = _HARMLESS.sub(" ", part.text)
+    if _LIMIT.search(text) or _NO_STEP.search(text) or _NO_PAGE.search(text):
+        return True
+    if is_question(part):
+        return False
+    return (_ANY_NO if "/" in part.plain else _STOP).search(text) is not None
+
+
+def wanted(message: str) -> str:
+    """What is left of the message without the parts that say what is not wanted."""
+    return ", ".join(" ".join(part.words) for parts in sentences(message) for part in parts if not limits(part))
+
+
+def limited_as_a_whole(parts: Sequence[Part]) -> bool:
+    """Whether one of the parts limits the others: it names no path of its own."""
+    return any(limits(part) for part in parts if "/" not in part.plain)

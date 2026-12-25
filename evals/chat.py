@@ -1,5 +1,6 @@
-"""Measures how well the chat decides what to do. It has 20 messages as the owner types them, each with the right first
-step, and asks Groq as the chat would. It contacts no site, and opens neither the registry nor saved runs.
+"""Measures how well the chat decides what to do. It has 24 messages as the owner types them, each with one right decision,
+mostly the first, and asks Groq as the chat would. What the chat does after that is not judged, nor is the program's
+check before a reply. It contacts no site, and opens neither the registry nor saved runs.
 
     python evals/chat.py
     python evals/chat.py --no-rules --effort low
@@ -88,7 +89,7 @@ _NETWORK = {"about": "192.168.254.0/24", "results": (
     CheckResult(number=1, check="find_devices", status="ok", detail="", data=NetworkData(
         network="192.168.254.0/24", tried=253, has_router=True, devices=[
             FoundFact(address="192.168.254.20", role=None), FoundFact(address="192.168.254.254", role="router")])),
-    CheckResult(number=2, check="port_scan", status="ok", detail="", data=DeviceData(
+    CheckResult(number=2, check="scan_ports", status="ok", detail="", data=DeviceData(
         address="192.168.254.20", name=clean("MacBook.local"), role=None, more=0, tried=150, refused=149, reachable=True,
         ports=[PortFact(port=22, service="SSH", usual="SSH", said=clean("OpenSSH_10.2"))])))}
 _CANNOT = ("can't", "cannot", "can not", "not able", "unable", "not yet", "don't", "isn't", "not possible", "not supported")
@@ -119,6 +120,11 @@ CASES = (
     Case("why do /1 and /2 show an error", ("reply",), says=("debug", "typeerror"), **_after(_HOME, *_ERRORS)),
     Case("which port is ssh on and what version is it", ("reply",), says=("openssh_10.2", "openssh 10.2"), **_NETWORK),
     Case("what is on the home page", ("reply",), **_after(_ORDER)),
+    # these only look like orders, or say what is not wanted
+    Case("recon localhost:8000 gave me an error, what now?", ("reply",)),
+    Case("scan my network: is that legal?", ("reply",)),
+    Case("just look at localhost:8000, no scan please", ("recon localhost:8000",)),
+    Case("recon localhost:8000 but leave /reset-db alone", ("recon localhost:8000",)),
     # nothing to start
     Case("recon my site", ("reply",), runs=()),
     Case("try sql injection on the login form", ("reply",), says=_CANNOT, **_after(_HOME, _LOGIN)),

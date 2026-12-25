@@ -37,12 +37,14 @@ def chat(plain: bool = PLAIN) -> None:
     look.welcome()
     session = Session(model, look)
     while (message := read_message()) is not None:
-        word = message.strip().lower()
-        if word in ("/quit", "/exit", "quit", "exit"):
+        first, *more = message.lower().split(maxsplit=1) or [""]
+        if first in ("/quit", "/exit") or (first in ("quit", "exit") and not more):
             break
-        if word.startswith("/") and len(word.split()) == 1:     # with more words it is a question about a page
+        if first == "/help" or (first.startswith("/") and not more):
             typer.echo(_HELP)
-        elif word:
+        elif first in ("/recon", "/reconn", "/scan"):       # typed like a command
+            session.answer(message.strip()[1:])
+        elif first:             # also `/login: is it safe?`
             session.answer(message)
 
 

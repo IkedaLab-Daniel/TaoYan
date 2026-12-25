@@ -1,4 +1,6 @@
 """The measurement of the chat's decisions, with a made-up model. With the real one, the owner starts it."""
+from pathlib import Path
+
 import pytest
 from evals import chat as measure
 from typer.testing import CliRunner
@@ -7,6 +9,7 @@ from taoyan.agents.taoyan.front import Move
 from taoyan.agents.taoyan.orders import order
 from taoyan.llm.provider import ModelUnavailable
 
+ALL = len(measure.CASES)
 ASKED = [c for c in measure.CASES if c.hint or order(c.message) is None]        # those that no rule decides
 
 
@@ -57,15 +60,15 @@ def run(tmp_path, monkeypatch):
 def test_a_model_that_is_always_right(run):
     model = Made()
     r = run(model)
-    assert r.exit_code == 0 and "✗" not in r.output and f"20 of 20 right, {len(ASKED)} requests to Groq" in r.output, r.output
-    assert model.asked == ASKED and 0 < len(ASKED) < 20 and model.efforts == {"medium"}
+    assert r.exit_code == 0 and "✗" not in r.output and f"{ALL} of {ALL} right, {len(ASKED)} requests to Groq" in r.output, r.output
+    assert model.asked == ASKED and 0 < len(ASKED) < ALL and model.efforts == {"medium"}
     assert "some/model" in r.output and "effort medium" in r.output
 
 
 def test_without_rules_the_model_decides_everything(run):
     model = Made()
     r = run(model, "--no-rules", "--effort", "high")
-    assert "20 of 20 right, 20 requests" in r.output and model.asked == list(measure.CASES) and model.efforts == {"high"}
+    assert f"{ALL} of {ALL} right, {ALL} requests" in r.output and model.asked == list(measure.CASES) and model.efforts == {"high"}
     assert "without rules" in r.output and " rule " not in r.output
 
 
@@ -76,7 +79,7 @@ def test_whatever_counts_as_right_is_possible(case, right):
 
 def test_what_was_wrong_is_shown(run):
     r = run(Made(lambda case: Move(action="reply", text="Shall\x1b[2J I?", wants="to know it", missing="the page")))
-    assert r.exit_code == 0 and "20 of 20" not in r.output and "\x1b" not in r.output
+    assert r.exit_code == 0 and f"{ALL} of {ALL}" not in r.output and "\x1b" not in r.output
     lines = r.output.splitlines()
     i = next(i for i, line in enumerate(lines) if "✗" in line and "visit /login" in line)
     assert "reply" in lines[i] and "right: recon localhost:8000" in lines[i + 1]
@@ -90,6 +93,17 @@ def test_what_was_wrong_is_shown(run):
 def test_other_wrong_decisions(run, move, shown):
     r = run(Made(lambda case: move or Move(action="reply")))
     assert shown in r.output and r.exit_code == 0
+
+
+def test_messages_that_only_look_like_an_order_are_measured_too():
+    """The rules leave these to the model, so its answer matters most here."""
+    alike = [c for c in ASKED if c.message.startswith(("recon localhost:8000", "scan my network"))]
+    assert {c.right for c in alike} == {("reply",), ("recon localhost:8000",)} and len(alike) >= 3
+    assert any("no scan" in c.message and c.right == ("recon localhost:8000",) for c in ASKED)
+
+
+def test_the_number_of_messages_is_said_right():
+    assert f"{ALL} messages" in measure.__doc__ and f"{ALL} messages" in (Path(__file__).parents[2] / "README.md").read_text()
 
 
 def test_words_are_found_however_they_are_written():

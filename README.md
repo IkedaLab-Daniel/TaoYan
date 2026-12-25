@@ -44,8 +44,10 @@ Talk to it in your own words, for example:
 > Recon test, the php site I built at localhost:8000. I hid a form there, see if you can find it.
 
 - It maps the target you name, lists the forms it found, and answers questions about the results or earlier runs.
-- One clear message is enough. A recon opens the pages that you name first, and the answer stands at the top of its
+- One clear message is enough. A recon first opens the pages that you ask about, and the answer stands at the top of its
   summary. If an earlier run or a scan does not answer you, TaoYan goes on by itself, for at most four decisions.
+- "Leave /reset-db alone" keeps TaoYan from opening that page because you named it. If the site links to it, a recon can
+  still open it, so do not count on this for a page that does harm when it is opened.
 - It only looks at a target that you typed yourself, with its port, in one message.
 - "Scan my network and find my other MacBook" [scans your network](#scan-your-network). For every port of one
   device, type its address.
@@ -56,9 +58,9 @@ Talk to it in your own words, for example:
 - The conversation is not saved. Runs and the audit log are. Ctrl-C stops a recon, and `/quit` ends the chat.
 
 It needs internet and a Groq key. TaoYan starts a clear order, such as "recon localhost:8000" or "scan my network",
-without asking Groq what to do. Any other message takes one request. After a scan, or after it opened an earlier run, one
-more follows, to answer you or to go on. A recon itself takes up to eight, so a free plan's limit per day allows only a
-few recons.
+without asking Groq what to do. Any other message usually takes one request. After a scan, or after it opened an
+earlier run, one more follows, to answer you or to go on. A recon itself takes up to eight, so a free plan's limit per
+day allows only a few recons.
 
 ## The lab
 
@@ -259,7 +261,7 @@ The tests use no internet and no Groq quota.
 
 ## Measure the chat
 
-Does a change to the prompts, or another model, make the chat decide better? This asks Groq what to do with 20 messages
+Does a change to the prompts, or another model, make the chat decide better? This asks Groq what to do with 24 messages
 and shows which decisions were right:
 
 ```sh
@@ -268,6 +270,7 @@ and shows which decisions were right:
 TAOYAN_LLM_MODEL=openai/gpt-oss-20b .venv/bin/python evals/chat.py
 ```
 
-It contacts no site and opens none of your runs. It uses your key and up to 50,000 tokens, and takes a few minutes because
-of Groq's limit per minute. A difference of one or two messages can be chance. Another model has to accept a reasoning
-effort of `low`, `medium` or `high`, as Groq's two gpt-oss models do.
+It judges one decision for each message, not what the chat does after it. It contacts no site and opens none of your
+runs. It uses your key and up to about 50,000 tokens, and takes several minutes because of Groq's limit per minute. A
+difference of one or two messages can be chance. Another model has to accept a reasoning effort of `low`, `medium` or
+`high`, as Groq's two gpt-oss models do.

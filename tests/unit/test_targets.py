@@ -14,6 +14,7 @@ from taoyan.agents.taoyan.targets import asks_for_scan, named_last, scan_target,
     ("a.example.com port 8080", ["a.example.com"]), ("https://a.example.com:8443/", []),
     ("http://localhost/", ["localhost:80"]), ("first b.example.com then a.example.com, b.example.com", ["b.example.com", "a.example.com"]),
     ("scan 192.168.254.0/24 for me", []), ("192.168.64.5/shop", ["192.168.64.5:80"]),
+    ("I changed settings.py, run.sh and README.md", []), ("https://settings.py/ and a.example.md/x", ["settings.py", "a.example.md"]),
     ("Hello", []), ("", []), ("open index.php and 8.8.8.8", []), ("localhost:99999 localhost:x http://[bad ://", []),
 ])
 def test_typed_sites(message, sites):
@@ -62,7 +63,10 @@ def test_why_a_typed_target_cannot_be_used(proposed, message, reason):
     ("Scan my network and find my other MacBook", True), ("find my other MacBook on this Wi-Fi", True), ("what is on my wifi?", True),
     ("which devices are here", True), ("which ports are open on 10.9.8.20?", True), ("SCANNING please", True), ("open ports of my mac", True),
     ("is my printer on?", False), ("look at localhost port 8000", False), ("Hello", False), ("", False), ("yes", False),
-    ("what did you find?", False)])
+    ("what did you find?", False), ("just look at localhost:8000, no scan please", False), ("look at it but do not scan my network", False),
+    ("look at it without a port scan", False), ("before you scan my network, look at it", False), ("dont scan anything", False),
+    ("I don't know which devices are in my network", True), ("is there no printer in my network?", True), ("not the shop, scan my network", True),
+    ("what is this?\n" + "scan the network now\n" * 12, False), ("scan my network. " + "x" * 1000, False)])       # pasted
 def test_asks_for_scan(message, asks):
     assert asks_for_scan(message) is asks
 
@@ -98,7 +102,7 @@ def test_targets_that_need_no_such_answer(proposed, message):
     (["look at localhost:8000", "and /login? It was 12:30, see port:x"], ["localhost:8000"]),
     (["localhost:8000", "what about other.example.com?"], ["other.example.com"]),
     (["localhost:8000", "and myvm.local:8000"], ["myvm.local:8000"]), (["localhost:8000", "try 0.0.0.0:9000"], ["0.0.0.0:9000"]),
-    (["localhost:8000", "try 8.8.8.8 or 192.168.8.0/24"], ["8.8.8.8", "192.168.8.0/24"]),
+    (["localhost:8000", "try 8.8.8.8 or 192.168.254.0/24"], ["8.8.8.8", "192.168.254.0/24"]),
     (["http://localhost:8000/login and localhost:8000/register"], ["http://localhost:8000/login"]),
     (["localhost, I mean localhost:8000"], ["localhost:8000"]), (["on localhost port 8000"], ["localhost"]),
     (["localhost:8000 or localhost:9000"], ["localhost:8000", "localhost:9000"]), (["Hello", "open index.php"], []), ([], []),

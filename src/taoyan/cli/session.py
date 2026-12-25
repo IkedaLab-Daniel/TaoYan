@@ -6,9 +6,10 @@ from urllib.parse import urlsplit
 import typer
 
 from taoyan.agents.taoyan.front import AFTER_STEP, EFFORT, Chat, Move, decide, impossible, not_shown
-from taoyan.agents.taoyan.orders import asked_pages, order
+from taoyan.agents.taoyan.orders import asked_pages, order, orders_scan
 from taoyan.agents.taoyan.steps import Impossible, Step, step
 from taoyan.agents.taoyan.targets import asks_for_scan, named_last, typed_target
+from taoyan.agents.taoyan.words import wanted
 from taoyan.cli.common import fail, opened, recent_runs, refusal
 from taoyan.cli.look import Look, Report
 from taoyan.cli.recon import PLANNER, Performed, perform
@@ -18,7 +19,6 @@ from taoyan.cli.target import is_yes, register_local, register_network
 from taoyan.llm.provider import Model, ModelUnavailable
 from taoyan.scope.models import Denied
 from taoyan.scope.site import Site, as_network, is_local
-from taoyan.store.db import RunRow
 from taoyan.tools.results import UrlData, plain
 from taoyan.tools.run import Core
 
@@ -52,12 +52,13 @@ class Session:
         what it brought, and decides again."""
         rows = recent_runs(_RUNS)
         listed = [f"{r.hostname}, {r.started_at:%Y-%m-%d %H:%M}, {r.status}" for r in rows]
-        move, hint, kept, sent_back = order(message), "", None, False
-        left, done = _DECISIONS, []
+        move, hint, left, done = order(message), "", _DECISIONS, []
+        by_rule = move is not None
+        kept, sent_back = None, False       # a reply that the model was asked to think over: better than none
         while True:
             if move is None:
                 left -= 1
-                move, kept = self._decide(listed, left == 0, hint, kept), None
+                move = self._decide(listed, left == 0, hint, kept)
             if move is None:
                 self._say("That is what I found so far." if done else
                           "I did not get that. Can you say it in other words?", sorry=not done)
@@ -72,51 +73,69 @@ class Session:
                 continue
             try:
                 now = step(move, self._chat, [r.id for r in rows])
+                if now in done:
+                    raise Impossible("this was done already, and the results above show it")
+                done += self._do(now, message, by_rule and not done, bool(done) or kept is not None)
             except Impossible as e:
+                if kept is not None:
+                    self._say(kept.text)
+                    return
                 if not done:
                     self._say(str(e), e.sorry)
                     return
                 move, hint, left = None, impossible(str(e)), 1
                 continue
-            if now in done:             # it goes round in circles
-                move, hint, left = None, "", 1
-                continue
-            done.append(now)
-            if now.action == "open_run":
-                self._open(next(r for r in rows if r.id == now.name))
-            elif now.action == "scan":
-                # In a question about an earlier scan the word is no order for another.
-                self._scan(now.name, asks_for_scan(message) and all(s.action != "open_run" for s in done))
-            elif not self._recon(now.site, message) or not self._more(message, done):
+            if now.action == "recon" and not self._more(message, done):
                 return                  # the summary is the answer
-            move, hint = None, AFTER_STEP if left > 1 else ""
+            move, hint, kept = None, AFTER_STEP if left > 1 else "", None
+
+    def _do(self, now: Step, message: str, by_rule: bool, later: bool) -> list[Step]:
+        """Do one step, and return it with those that would do the same. `later`: something is known that the owner can be
+        told if it is refused, or if they say no."""
+        try:
+            if now.action == "open_run":
+                self._open(now.name)
+            elif now.action == "recon":
+                self._recon(now.site, message)
+            else:
+                # What a site or a device said may have led the model here. Then a word such as `devices` is no order.
+                strict = later or bool(self._chat.results)
+                asked = by_rule or (orders_scan(message, now.name) if strict else asks_for_scan(message))
+                return [Step("scan", name) for name in self._scan(now.name, asked)]
+        except typer.Exit:
+            if not later:
+                raise
+            raise Impossible("it was refused or the owner said no, and the owner saw why") from None
+        return [now]
 
     def _not_opened(self, message: str) -> list[str]:
         """The pages that the owner asks for in this message and that the results do not show."""
         if not named_last(self._chat.typed()):      # there is nothing to open them at
             return []
-        sites = [str(typed_target(word, [message])) for word in named_last([message])]
-        if sites and self._chat.about not in sites:
-            return asked_pages([message])
-        opened = {urlsplit(p.url).path for r in self._chat.results if isinstance(r.data, UrlData) for p in r.data.pages}
-        return [path for path in asked_pages([message], self._chat.about) if path not in opened]
+        about = self._chat.about
+        named = [typed_target(word, [message]) for word in named_last([message])]
+        others = [s for s in named if s is not None and str(s) != about
+                  and (s.port is not None or s.name != about.rpartition(":")[0])]       # `localhost` is `localhost:8000` too
+        # A public site beside the one that is talked about is mostly a source, such as Django's documentation.
+        site = next((str(s) for s in others if s.local), about or next(map(str, others), ""))
+        pages = [p for r in self._chat.results if isinstance(r.data, UrlData) for p in r.data.pages] if site == about else []
+        opened = {urlsplit(p.url).path.rstrip("/") for p in pages}
+        return [path for path in asked_pages([message], site) if path.rstrip("/") not in opened]
 
     def _more(self, message: str, done: list[Step]) -> bool:
         """Whether the message asks for a scan too, or names another target that nothing was done with."""
         if asks_for_scan(message) and all(s.action != "scan" for s in done):
             return True
         seen = {s.name for s in done} | {s.site.name for s in done if s.site}
-        sites = [typed_target(word, [message]) for word in named_last([message])]
+        sites = [typed_target(word, [message]) for word in named_last([wanted(message)])]
         return any(site is not None and str(site) not in seen for site in sites)
 
-    def _recon(self, site: Site, message: str) -> bool:
-        """False if nothing was done, and the owner knows why."""
+    def _recon(self, site: Site, message: str) -> None:
         with opened(create=site.local) as core:
             if not core.registry.entries(site.name):    # with one that does not count here and now, the gate says why
                 if not site.local:
-                    self._say(f"{site.name} is not registered. If it is yours, register it in another terminal: "
-                              f"taoyan target add {site.name}", sorry=True)
-                    return False
+                    raise Impossible(f"{site.name} is not registered. If it is yours, register it in another terminal: "
+                                     f"taoyan target add {site.name}")
                 register_local(core, site.name)
             try:
                 done = perform(core, site.typed, self._model.fresh(), self._look, goal=self._goal(message),
@@ -127,11 +146,10 @@ class Session:
         self._chat.about, self._chat.results = str(site), done.run.results
         points = " ".join(p.text for p in done.summary.points) if done.summary else "There is no summary."
         self._note(f"The recon of {site} is done. {points}")
-        return True
 
-    def _scan(self, target: str, asked: bool) -> None:
+    def _scan(self, target: str, asked: bool) -> set[str]:
         """Scan a device that the owner typed, or without one their network. Neither the model nor a website can start it:
-        the owner asked for it in this message, or says yes to it now."""
+        the owner asked for it in this message, or says yes to it now. Returns every name for what was scanned."""
         with opened(create=True) as core:
             try:
                 name = target or core.here()
@@ -146,6 +164,7 @@ class Session:
                 done, pressed = perform_scan(core, name, PLANNER, self._look)
             except Denied as e:
                 fail(refusal(e))
+            is_here = as_network(name) and self._is_here(core, name)
         self._look.report(Report(done.run.id, name, [], [r.data for r in done.run.results if r.data is not None],
                                  [[f"Note: {done.note}"]] if done.note else [], len(done.run.results)),
                           f"Saved. To see it again: taoyan show {done.run.id[:8]}")
@@ -153,10 +172,19 @@ class Session:
         if pressed:
             raise KeyboardInterrupt
         self._note(f"The scan of {name} is done.")
+        return {name, ""} if is_here else {name}
 
-    def _open(self, row: RunRow) -> None:
+    @staticmethod
+    def _is_here(core: Core, network: str) -> bool:
+        try:
+            return core.here() == network
+        except Denied:          # it is in several, or was just left
+            return False
+
+    def _open(self, run: str) -> None:
         with opened() as core:
-            self._chat.about, self._chat.results = row.hostname, core.saved_results(row.id)
+            row = core.store.run(run)
+            self._chat.about, self._chat.results = row.hostname, core.saved_results(run)
         typer.echo(f"  Opened the run of {row.hostname} from {row.started_at:%Y-%m-%d %H:%M}.")
 
     def _goal(self, message: str) -> str:
@@ -169,11 +197,11 @@ class Session:
         return goal
 
     def _decide(self, runs: list[str], only_reply: bool, hint: str, kept: Move | None) -> Move | None:
-        """The model's decision. `kept` is a reply that it was asked to think over: that is better than none."""
+        """The model's decision. If it gives none, or the owner does not wait for it, `kept`."""
         try:
             with self._look.thinking():
                 return decide(self._model.fresh(EFFORT), self._chat, runs, only_reply, hint) or kept
-        except ModelUnavailable:
+        except (ModelUnavailable, KeyboardInterrupt):
             if kept is None:
                 raise
             return kept

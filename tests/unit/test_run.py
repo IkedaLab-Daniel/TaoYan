@@ -345,10 +345,24 @@ def test_a_page_that_the_owner_typed_can_be_opened(core):
     ("/admin/x", {"robots": ["/admin"]}, "robots.txt disallows it"),
     ("/login", {"unread": ["robots.txt"]}, "robots.txt could not be read"),
     ("//evil.example.net/x", {}, "not a page"), ("/a b", {}, "not a page"), ("/" + "x" * 300, {}, "not a page"), ("/é", {}, "not a page"),
-    ("login", {}, "not a page"), ("/", {}, "not a page"), ("/a\\b", {}, "not a page")])
+    ("login", {}, "not a page"), ("/", {}, "not a page"), ("/a\\b", {}, "not a page"),
+    # the site would take these for `/admin`, and robots.txt would not
+    ("/shop/../admin", {"robots": ["/admin"]}, "not a page"), ("/shop/%2e%2E/admin", {"robots": ["/admin"]}, "not a page"),
+    ("/./admin", {"robots": ["/admin"]}, "not a page"), ("/shop/..", {}, "not a page")])
 def test_a_page_that_stays_closed(core, path, state, why):
     run = allowing(core, **state)
     assert why in core.allow_page(run, path) and run.known_paths == set()
+
+
+def test_names_with_dots_are_pages(core):
+    assert core.allow_page(allowing(core), "/.well-known/x..y/...") is None
+
+
+def test_no_page_if_the_first_check_ended_before_robots_txt(core):
+    """The home page answered, and then the site's name could not be looked up."""
+    run = allowing(core)
+    run.results[0] = run.results[0].model_copy(update={"status": "refused"})
+    assert "robots.txt could not be read" in core.allow_page(run, "/login") and run.known_paths == set()
 
 
 def test_no_page_before_the_home_page(core):

@@ -6,6 +6,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import replace
 
+from taoyan.agents.taoyan.words import bare, is_pasted, limits, sentences
 from taoyan.scope.hostname import HostnameError
 from taoyan.scope.site import Site, as_network, parse_site, site_of
 
@@ -14,20 +15,15 @@ _SCAN = re.compile(r"\b(scan\w*|nmap|networks?|wi-?fi|wlan|lan|devices?|ports)\b
 # What can only be meant as a target, also if it cannot be used: a URL, a name with a port, an IP or a network.
 _TARGET = re.compile(r"://.|^(?:localhost|[\w-]+(?:\.[\w-]+)+):[0-9]|^[0-9]{1,3}(?:\.[0-9]{1,3}){3}(?:/|$)", re.IGNORECASE)
 _PORT = re.compile(r"\bport\s*[:#]?\s*([0-9]{1,5})\b", re.IGNORECASE)
-
-
-def _bare(word: str) -> str:
-    return word.lstrip("*_").rstrip(".:!?*_")
-
-
-def split_words(message: str) -> list[tuple[str, str]]:
-    """Each word as it is written, and without the marks around it."""
-    return [(word, _bare(word)) for word in _BETWEEN_WORDS.split(message)]
+# These endings belong to countries too, but in a talk about an app they are files.
+_FILE = re.compile(r"[\w.-]+\.(?:py|sh|md|rs|pl)", re.IGNORECASE)
 
 
 def _parse(word: str) -> Site:
     """The site in one word: a name, a name with a port, or a URL. HostnameError says why it is none."""
-    word = _bare(word)
+    word = bare(word)
+    if _FILE.fullmatch(word):
+        raise HostnameError("that looks like the name of a file; for a website type https:// in front of it")
     if as_network(word) is not None:
         raise HostnameError("that is a network, not a site or machine")
     if "/" in word and "://" not in word:
@@ -51,7 +47,7 @@ def _site(word: str) -> Site | None:
 
 def _host(word: str) -> str:
     """The name and port in a word, as they are written."""
-    return _bare(word).lower().rpartition("://")[2].partition("/")[0]
+    return bare(word).lower().rpartition("://")[2].partition("/")[0]
 
 
 def typed_sites(message: str) -> list[Site]:
@@ -92,7 +88,7 @@ def named_last(messages: Sequence[str]) -> list[str]:
     """The targets in the newest message that names any, as they are written there. Some may be unusable."""
     for message in reversed(messages):
         found: dict[str, str] = {}
-        for _, word in split_words(message):
+        for word in map(bare, _BETWEEN_WORDS.split(message)):
             site = _site(word)
             if site is not None or _TARGET.search(word):
                 found.setdefault(str(site or _host(word)), word)
@@ -102,8 +98,9 @@ def named_last(messages: Sequence[str]) -> list[str]:
 
 
 def asks_for_scan(message: str) -> bool:
-    """Whether the message has a word that only a wish for a scan explains. Without one, the owner is asked first."""
-    return _SCAN.search(message) is not None
+    """Whether the message has a word that only a wish for a scan explains, and that it does not say is unwanted."""
+    return not is_pasted(message) and any(
+        _SCAN.search(part.text) and not limits(part) for parts in sentences(message) for part in parts)
 
 
 def scan_target(proposed: str | None, messages: Sequence[str]) -> str | None:
@@ -121,7 +118,7 @@ def scan_target(proposed: str | None, messages: Sequence[str]) -> str | None:
 def why_no_scan(proposed: str | None, messages: Sequence[str]) -> str | None:
     """Why the address that the model wants to scan cannot be scanned although the owner typed it. None for a mere word
     such as `network` or `MacBook`: that is something to look for in the network."""
-    if not re.search(r"[.:/]", _bare(proposed or "")) or _typed_network(proposed, messages) or _site(proposed):
+    if not re.search(r"[.:/]", bare(proposed or "")) or _typed_network(proposed, messages) or _site(proposed):
         return None
     return why_not(proposed, messages)
 
@@ -133,7 +130,7 @@ def _typed_network(proposed: str, messages: Sequence[str]) -> bool:
 
 def _network(word: str) -> str | None:
     try:
-        return as_network(_bare(word))
+        return as_network(bare(word))
     except HostnameError:
         return None
 
