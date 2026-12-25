@@ -17,8 +17,8 @@ class Script:
     def __init__(self, *answers):
         self.answers, self.asked = list(answers), []
 
-    def ask(self, system, user, schema, max_output):
-        assert schema is Move
+    def ask(self, system, user, schema, max_output, strict):
+        assert schema is Move and strict
         self.asked.append((system, user))
         answer = self.answers.pop(0)
         if isinstance(answer, Exception):
@@ -70,13 +70,14 @@ def chat():
 
 
 @pytest.mark.parametrize("move", [REPLY, Move(action="scan"), Move(action="scan", target="10.9.8.20"),
-                                  Move(action="recon", target="localhost:8000"), Move(action="open_run", run=2)])
+                                  Move(action="recon", target="localhost:8000"), Move(action="open_run", run=2),
+                                  Move(action="recon"), Move(action="recon", target="my site")])      # the program asks which one
 def test_a_usable_answer_is_returned(move):
     model = Script(move)
     assert decide(model, chat(), RUNS) == move and len(model.asked) == 1
 
 
-@pytest.mark.parametrize("bad", [InvalidAnswer("x"), Move(action="reply"), Move(action="reply", text=" \n"), Move(action="recon"),
+@pytest.mark.parametrize("bad", [InvalidAnswer("x"), Move(action="reply"), Move(action="reply", text=" \n"),
                                  Move(action="open_run"), Move(action="open_run", run=0), Move(action="open_run", run=3)])
 def test_one_correction_then_none(bad):
     model = Script(bad, REPLY)
@@ -139,6 +140,12 @@ def test_the_model_knows_that_runs_without_ai_are_not_listed():
     assert "--no-ai" in front_prompt(chat, [])[0]
 
 
+def test_the_model_knows_that_it_can_open_an_earlier_run():
+    """Asked what the last recon found, a real model said that it cannot see that, and took the oldest one for the last."""
+    system, _ = front_prompt(chat(), RUNS)
+    assert "never reply that you cannot see them" in system and "1 is the newest" in system
+
+
 def test_what_the_model_is_told_in_a_later_step():
     _, user = front_prompt(chat(), [], hint=AFTER_STEP)
     assert user.index("Owner: Hello") < user.index("choose the step that is still missing")
@@ -148,8 +155,29 @@ def test_what_the_model_is_told_in_a_later_step():
 
 def test_the_model_thinks_before_it_chooses():
     assert list(Move.model_fields)[:3] == ["wants", "missing", "action"] and Move(action="reply").wants == ""
-    system = front_prompt(chat(), [])[0]
-    assert "do not ask whether you should" in system and "begins with the answer" in system
+    assert "begins with the answer" in front_prompt(chat(), [])[0]
+
+
+def test_the_model_is_told_to_choose_a_step_and_never_to_offer_one():
+    """Told to `say so when they do not show it` and to `offer a recon or scan if it helps`, a real model only offered what
+    the owner had asked for."""
+    system, _ = front_prompt(chat(), RUNS)
+    assert "choose a new one at once: do not offer it or ask whether you should" in system
+    assert "offer a" not in system and "when they do not show it" not in system
+
+
+def test_the_model_knows_that_an_attack_starts_with_a_new_look():
+    """Told to attack every device in the network, a real model thought that this is not allowed. Then it opened the scan of
+    the day before, because that one had been done already."""
+    system, _ = front_prompt(chat(), RUNS)
+    assert "An attack on a whole site, machine or network starts with a recon or scan, which only looks." in system
+    assert "choose a new one at once" in system and "an old run does not show how things are now" in system
+
+
+def test_the_model_knows_before_it_chooses_when_to_open_an_earlier_run():
+    """In the line of open_run alone, a real model took no notice of it."""
+    system, _ = front_prompt(chat(), RUNS)
+    assert system.index("Choose open_run only if the owner asks or tells about an earlier one") < system.index("\nrecon: ")
 
 
 def test_the_model_knows_that_closed_pages_need_no_talk():

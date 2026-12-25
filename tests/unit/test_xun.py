@@ -21,16 +21,17 @@ def step(action, path=None):
 
 
 class Script:
-    """A model that gives these answers in turn, then repeats the last. Summaries come from `summary`."""
+    """A model that gives these answers in turn, then repeats the last. Summaries come from `summaries` in the same way."""
 
-    def __init__(self, *plans, summary=SUMMARY, calls=8):
-        self.plans, self.summary, self.calls_left, self.asked = list(plans), summary, calls, []
+    def __init__(self, *plans, summary=SUMMARY, summaries=(), calls=8):
+        self.plans, self.summaries, self.calls_left, self.asked = list(plans), list(summaries or [summary]), calls, []
 
     def ask(self, system, user, schema, max_output):
         assert self.calls_left > 0
         self.calls_left -= 1
         self.asked.append((schema, system, user, max_output))
-        answer = self.summary if schema is Summary else (self.plans.pop(0) if len(self.plans) > 1 else self.plans[0])
+        answers = self.summaries if schema is Summary else self.plans
+        answer = answers.pop(0) if len(answers) > 1 else answers[0]
         if isinstance(answer, Exception):
             raise answer
         return answer
@@ -129,6 +130,25 @@ def test_no_plan_is_asked_when_nothing_is_left(xun):
     model = Script(step("osint_recon"), step("subdomain_enum"))
     xun(model)
     assert len(model.planned) == 2
+
+
+def summaries(model):
+    return [a for a in model.asked if a[0] is Summary]
+
+
+def test_a_summary_that_cannot_be_read_is_asked_for_once_more(xun):
+    """Groq refused 1 of 11 real ones, and took the next one for the same words."""
+    model = Script(step("finish"), summaries=[InvalidAnswer("x"), SUMMARY])
+    out = xun(model)
+    assert out.summary == SUMMARY and out.note is None and len(summaries(model)) == 2
+    model = Script(step("finish"), summary=InvalidAnswer("x"))
+    assert xun(model).summary is None and len(summaries(model)) == 2
+
+
+def test_a_summary_is_not_asked_for_again_without_a_call_left(xun):
+    model = Script(step("finish"), summary=InvalidAnswer("not in the expected form"), calls=2)
+    out = xun(model)
+    assert out.note == "no AI summary: not in the expected form" and len(summaries(model)) == 1
 
 
 @pytest.mark.parametrize("failure", [ModelUnavailable("Groq's limit is used up"), InvalidAnswer("x")])

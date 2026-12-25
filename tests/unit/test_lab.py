@@ -464,7 +464,7 @@ class Model:
     calls_left = 8
     def fresh(self, effort='low'):
         return self
-    def ask(self, system, user, schema, max_output):
+    def ask(self, system, user, schema, max_output, strict):
         said = user.rpartition("Owner: ")[2]
         time.sleep(0.6)
         if "scan" in said:

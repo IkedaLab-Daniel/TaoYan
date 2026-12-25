@@ -24,10 +24,11 @@ from taoyan.agents.taoyan.words import (
 _APOSTROPHE = re.compile(r"(?<=[a-z])['’](?=[a-z])", re.IGNORECASE)
 _AND = re.compile(r"\s(?:and|then)\s", re.IGNORECASE)
 
+# An attack starts with a recon, or with a scan of a network. `attack on my network!` reports one.
 _HEAD = re.compile(r"(?:(?:hi|hey|hello|ok|okay|yes|now|then|so|and|also|please|pls|taoyan|just|quickly|go|lets|let us|"
                    r"(?P<asks>(?:can|could) (?:you|u))|i(?:d| would)? (?:want|need|like)(?: you)?(?: to)?|do|run|start|make|"
-                   r"perform|first|an?|another|new|quick|full|port|(?P<network>network))\b[\s,.!:]*)*(?P<verb>reconn?|scan)\b",
-                   re.IGNORECASE)
+                   r"perform|first|an?|another|new|quick|full|port|(?P<network>network(?! attack)))\b[\s,.!:]*)*"
+                   r"(?P<verb>reconn?|scan|attack(?!\s+(?:on|of|in|at|from|by|for)\b))\b", re.IGNORECASE)
 # What can stand between `scan` and its target. Between `recon` and its target it is `APP`.
 _DEVICE = frozenset("""of on at in for the my our a an this please and all every open port ports services vm virtual machine
     device host computer laptop pc mac macbook server box kali linux ubuntu debian windows raspberry pi phone printer router tv

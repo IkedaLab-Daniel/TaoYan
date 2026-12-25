@@ -33,6 +33,11 @@ def scan(target=None):
     (recon("all devices in my home network"), ["attack all devices in my home network"], "", "scan", ""),
     (recon("192.168.254.0/24"), ["attack 192.168.254.0/24"], "", "scan", "192.168.254.0/24"),
     (recon(), ["attack 192.168.254.0/24"], "localhost:8000", "scan", "192.168.254.0/24"),
+    # an address among other words, or the first of several: the next step is for the others
+    (recon("the php site at localhost:8000"), ["is the php site at localhost:8000 safe?"], "", "recon", "localhost:8000"),
+    (recon("all devices in 192.168.254.0/24"), ["attack all devices in 192.168.254.0/24"], "", "scan", "192.168.254.0/24"),
+    (scan("the VM at 192.168.64.5"), ["which ports are open on the VM at 192.168.64.5?"], "", "scan", "192.168.64.5"),
+    (scan("192.168.64.5 and 192.168.64.6"), ["are 192.168.64.5 and 192.168.64.6 up?"], "", "scan", "192.168.64.5"),
 ])
 def test_what_a_move_does(move, typed, about, action, name):
     assert did(move, *typed, about=about) == (action, name)
@@ -46,7 +51,13 @@ def test_what_a_move_does(move, typed, about, action, name):
     (scan("10.0.0.5"), ["scan the machine from the title"], "I only scan a device whose address you typed yourself", True),
     (scan("0.0.0.0"), ["scan 0.0.0.0"], "I cannot scan that: ", True),
     (recon("10.0.0.0/8"), ["attack 10.0.0.0/8"], "I cannot scan that: a network can have at most 256 addresses", True),
-    (recon("the shop on my network"), ["look at the shop on my network"], "I only look at a target that you typed yourself", True),
+    (recon("the other one at 10.0.0.5"), ["look at the other one"], "I only look at a target that you typed yourself", True),
+    (recon("other.example"), ["look at the other one"], "I only look at a target that you typed yourself", True),
+    # no address at all
+    (recon("the shop on my network"), ["look at the shop on my network"], "Which site do you mean? Type its address", False),
+    (recon("my site"), ["recon my site"], "Which site do you mean? Type its address", False),
+    (recon("my other shop"), ["localhost:8000 is my shop", "recon my other shop"], "Which site do you mean? Type its address", False),
+    (recon(), ["recon"], "Which site do you mean? Type its address", False),
     (recon("192.168.64.5/wifi"), ["look at the wifi page"], "I only look at a target that you typed yourself", True),
 ])
 def test_what_is_not_possible(move, typed, why, sorry):

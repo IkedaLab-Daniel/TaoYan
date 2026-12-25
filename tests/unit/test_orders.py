@@ -43,6 +43,11 @@ AT = "localhost:8000"
     ("can you run a recon on all devices in our network?", "scan", None),
     ("recon 192.168.254.0/24", "scan", "192.168.254.0/24"), ("start recon on our network 192.168.254.0/24", "scan", "192.168.254.0/24"),
     ("recon test: attack every device in 192.168.254.0/24", "scan", "192.168.254.0/24"),
+    # the owner also calls it an attack. Three times, a real model did not start a scan for the first one
+    ("attack every device in our network", "scan", None), ("please attack my wifi", "scan", None), ("can you attack our network?", "scan", None),
+    ("attack 192.168.254.0/24 and find my other MacBook", "scan", "192.168.254.0/24"),
+    ("attack localhost:8000", "recon", AT), ("Attack the php site I built at localhost:8000 and tell me what you find", "recon", AT),
+    ("attack localhost:8000/login", "recon", "localhost:8000/login"), ("i want you to attack localhost:8000, is /login safe?", "recon", AT),
 ])
 def test_clear_orders(message, action, target):
     move = order(message)
@@ -79,6 +84,26 @@ QUESTIONS = """
 Hello
 recon
 scan
+attack
+attack on my network!
+attack in our network, what now
+an attack on localhost:8000
+network attack
+attack of all devices in my network
+attack surface of localhost:8000
+attack vectors on my network
+attack my network?
+attack my network tomorrow
+attack my neighbour's network
+attack the wifi of my neighbour
+attack the login form on localhost:8000
+attack localhost:8000 with sqlmap
+attack localhost:8000 and delete the users
+attack 192.168.64.5
+don't attack my network
+how would you attack localhost:8000?
+somebody attacks my network
+i attack my network every day
 Recon test
 what is a recon?
 how do I recon localhost:8000?

@@ -50,6 +50,7 @@ page. The rules are lists of what is accepted, because a list of what is refused
 | `run a recon on http://localhost:8000/login` | a recon of `localhost:8000` |
 | `scan 192.168.64.5` | a scan of that machine |
 | `scan my network and find my other MacBook` | a scan of the network |
+| `attack every device in our network` | a scan of the network: an attack begins with a look. "Attack localhost:8000" is a recon. (Added on 2026-12-26, because a real model did not start it) |
 
 The model decides as before about everything else, such as:
 
@@ -70,7 +71,11 @@ check, the audit log.
 ## The loop
 
 For one message, the model decides up to four times. (Owner) Each time it first writes down what the owner wants and what
-the results do not show yet, and then chooses one of the actions of today: reply, recon, scan or open an earlier run.
+the results do not show yet, and then chooses one of the actions of today: reply, recon, scan or open an earlier run. (A real
+model thinks first, but then mostly writes its choice before these notes. Noted on 2026-12-26)
+
+If a new recon or scan can show what is missing, it has to choose that and not offer it. An earlier run is only for questions
+about that run, because it does not show how things are now. (Added on 2026-12-26)
 
 - After an earlier run was opened, and after a scan, it decides again.
 - A recon ends the turn, because the summary of Xún is the answer. Only if the same message also asks for a scan, or names
@@ -132,7 +137,7 @@ several can wait for the next minute. The screen says so, as before. A clear ord
 
 ## Measuring
 
-`evals/chat.py` has 24 messages as the owner types them, each with the right decision, and for questions about results also
+`evals/chat.py` has 30 messages as the owner types them, each with the right decision, and for questions about results also
 words of which the answer must have one. Some only look like orders. It asks Groq and prints what was right. It judges one
 decision for each message, not what follows. It contacts no site and opens no data of TaoYan. The owner starts it, because
 it uses their key and up to about 50,000 tokens of the 200,000 a day.
@@ -171,4 +176,6 @@ As before: a failing test first, no internet, no Groq. The ones that matter most
 - A page that the owner excludes is not opened because of the message, but Xún can still choose it if the site links to
   it, and without a model up to five linked pages are opened in order. Closed by `2026-12-25-closed-pages-design.md`.
 - The rules know English. In other languages the model decides about every message.
+- A message that only mentions a site ("my shop runs on localhost:8000 now") or tells that a recon failed can start a recon of
+  that site. It still has to be registered. (Measured on 2026-12-26)
 - A later decision can choose any target that the owner typed in this chat, also an earlier one.

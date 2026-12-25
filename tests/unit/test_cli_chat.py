@@ -49,7 +49,8 @@ class Talker:
         self.calls_left, self.effort = 8, effort
         return self
 
-    def ask(self, system, user, schema, max_output):
+    def ask(self, system, user, schema, max_output, strict=False):
+        assert strict is (schema is Move)       # in the strict form, Groq refused 3 of 8 real summaries
         self.calls_left -= 1
         self.asked.append((schema, user))
         self.efforts.add((schema.__name__, self.effort))
@@ -146,9 +147,13 @@ def test_yes_to_a_recon_before_anything_ran(talk):
     assert "did not get that" not in r.output and talk.opened() == ["/"]
 
 
-def test_no_target_at_all(talk):
-    r = talk(Talker(look(None), look(None)), "recon")
-    assert "I did not get that" in r.output and talk.events() == []
+@pytest.mark.parametrize("target", [None, "my site"])
+def test_no_target_at_all(talk, target):
+    register(talk)
+    model = Talker(look(target), look(talk.at))
+    r = talk(model, "recon my site", talk.at)
+    assert "TaoYan: Which site do you mean? Type its address, such as localhost:8000." in r.output, r.output
+    assert "Which site do you mean?" in model.users(Move)[1] and talk.opened() == ["/"]
 
 
 def test_the_chat_says_why_no_linked_page_was_opened():
