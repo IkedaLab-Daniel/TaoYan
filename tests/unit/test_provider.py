@@ -8,7 +8,7 @@ import httpx
 import pytest
 from pydantic import BaseModel
 
-from taoyan.agents.taoyan.front import Chat, Move, decide
+from taoyan.agents.taoyan.front import Chat, InCharacter, Move, decide
 from taoyan.llm.provider import InvalidAnswer, Model, ModelUnavailable, make_chat
 from taoyan.llm.settings import LlmSettings
 
@@ -196,14 +196,15 @@ def test_real_client_sends_and_parses(groq_api, clock, strict):
     assert ("tools" in body, "response_format" in body) == (not strict, strict)
 
 
-def test_no_part_of_a_decision_can_be_left_out(groq_api, clock):
+@pytest.mark.parametrize("character, parts", [("", Move), ("You are proud.", InCharacter)], ids=["plain", "character"])
+def test_no_part_of_a_decision_can_be_left_out(groq_api, clock, character, parts):
     """A real model answered "hello" twice with a reply that had no text. As a function to call, it did so even when every
     part was required."""
     groq_api.reply = (200, {}, completion("{}", strict=True))
-    assert decide(real(clock), Chat([("owner", "hello")]), []) is None
+    assert decide(real(clock), Chat([("owner", "hello")]), [], character=character) is None
     form = groq_api.requests[0][2]["response_format"]["json_schema"]
-    assert form["strict"] is True and form["schema"]["additionalProperties"] is False
-    assert set(form["schema"]["required"]) == set(form["schema"]["properties"]) == set(Move.model_fields)
+    assert (form["name"], form["strict"], form["schema"]["additionalProperties"]) == ("Move", True, False)
+    assert list(form["schema"]["required"]) == list(form["schema"]["properties"]) == list(parts.model_fields)
 
 
 @both_forms
