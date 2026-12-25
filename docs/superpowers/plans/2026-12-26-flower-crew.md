@@ -89,5 +89,5 @@ pass of fixes, and the whole suite again.
   - `Daisy, scan my network` in a chat needs no decision and no question.
 - [x] **7. Measuring.** `evals/chat.py` asks with the greeting and the character, and shows each remark, or that it would not
   be shown. `--plain` asks as before. Tests, `test_measure_chat.py`: both ways, and the output of both.
-- [ ] **8.** README (names, the lab, calling by name, measuring), `TheTaoYanProject.md` (cast, headings, roadmap), the whole
+- [x] **8.** README (names, the lab, calling by name, measuring), `TheTaoYanProject.md` (cast, headings, roadmap), the whole
   suite, pictures of the real program, the review, the fixes, the whole suite again.
