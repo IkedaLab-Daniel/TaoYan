@@ -1,0 +1,202 @@
+"""The core: the only way to do anything. Every caller, with or without AI, goes through here."""
+from __future__ import annotations
+
+import ssl
+import time
+from collections.abc import Callable, Iterator
+from contextlib import closing, contextmanager
+from dataclasses import dataclass, field
+from datetime import date, datetime
+from pathlib import Path
+from typing import Literal
+from uuid import uuid4
+
+from taoyan.audit.log import AuditLog
+from taoyan.scope.budget import Budget
+from taoyan.scope.gate import Gate
+from taoyan.scope.models import Check, Decision, Denied, Target
+from taoyan.scope.registry import Registry
+from taoyan.state import StateDir
+from taoyan.store.db import Store
+from taoyan.tools.dns import DnsResolver, dns_lookup
+from taoyan.tools.exchange import Connector
+from taoyan.tools.http import url_recon
+from taoyan.tools.lookup_client import LookupClient
+from taoyan.tools.results import CheckResult, Summary, SummaryPoint, ToolOutcome, UrlData, plain
+from taoyan.tools.site_client import SiteClient
+from taoyan.tools.subdomains import subdomain_enum
+from taoyan.tools.whois import osint_recon
+
+MAX_POINTS = 10
+MAX_POINT_TEXT = 500
+MAX_PATHS = 50
+_MAX_CHECK_NAME = 64
+
+
+class NoDataError(Exception):
+    """There is no TaoYan data in this folder."""
+
+
+class RunClosed(Exception):
+    """The run is over."""
+
+
+@dataclass
+class Run:
+    id: str
+    hostname: str
+    planner: str
+    budget: Budget
+    known_paths: set[str] = field(default_factory=set)      # pages the site linked to in this run
+    results: list[CheckResult] = field(default_factory=list)
+    closed: bool = False
+
+
+class SystemClock:
+    def now(self) -> datetime:
+        return datetime.now().astimezone()
+
+    def monotonic(self) -> float:
+        return time.monotonic()
+
+    def sleep(self, seconds: float) -> None:
+        time.sleep(seconds)
+
+
+class Core:
+    def __init__(self, state: StateDir, store: Store, audit: AuditLog, clock: SystemClock,
+                 resolver: DnsResolver, connector: Connector | None = None,
+                 ssl_context: ssl.SSLContext | None = None) -> None:
+        self.store = store
+        self.audit = audit
+        self.registry = Registry(store, clock.now)
+        self._clock = clock
+        self._resolver = resolver
+        self._gate = Gate(self.registry, resolver, audit, state, clock.now)
+        lookup = LookupClient(resolver, audit, connector, ssl_context)
+        self._site = SiteClient(self._gate, connector, ssl_context, clock.sleep, clock.monotonic)
+        self._tools: dict[Check, Callable[[Run, dict], ToolOutcome]] = {
+            Check.dns_lookup: lambda run, params: dns_lookup(resolver, run.hostname),
+            Check.url_recon: self._url_recon,
+            Check.osint_recon: lambda run, params: osint_recon(lookup, run.id, run.hostname),
+            Check.subdomain_enum: lambda run, params: subdomain_enum(lookup, run.id, run.hostname),
+        }
+
+    def now(self) -> datetime:
+        return self._clock.now()
+
+    # --- targets; no agent or MCP tool may be given these two ---
+
+    def add_target(self, hostname: str, statement: str, valid_until: date) -> Target:
+        name, text, ends = self.registry.check_new(hostname, statement, valid_until)
+        # Recorded first: an entry that is not in the log must not exist.
+        self.audit.append("target_added", "-", hostname=name, statement=text, valid_until=ends.isoformat())
+        return self.registry.add(name, text, valid_until)
+
+    def remove_target(self, hostname: str) -> Target:
+        removed = self.registry.remove(hostname)
+        self.audit.append("target_removed", "-", hostname=removed.hostname)
+        return removed
+
+    # --- looking without touching ---
+
+    def addresses(self, hostname: str) -> list[str]:
+        return [str(ip) for ip in self._resolver.addresses(hostname)]
+
+    def check_scope(self, hostname: str) -> Decision:
+        return self._gate.dry_run(hostname)
+
+    # --- runs: all that a planner needs, whether it is Groq, Claude or a fixed list ---
+
+    def start_run(self, hostname: str, planner: str) -> Run:
+        """Open a run for a registered target, or raise Denied."""
+        run_id = uuid4().hex
+        decision = self._gate.authorize_run(run_id, hostname)
+        if not decision.allowed:
+            raise Denied(decision.reason, decision.detail, decision.hostname)
+        target = self.registry.find(decision.hostname)
+        self.store.create_run(run_id, target.id, target.hostname, planner, self.now())
+        return Run(run_id, target.hostname, planner, Budget(self._clock.monotonic))
+
+    def run_check(self, run: Run, check: str, params: dict | None = None) -> CheckResult:
+        """Check the scope, record the decision, run one check and save its result."""
+        if run.closed:
+            raise RunClosed("the run is over")
+        params = {} if params is None else params
+        decision = self._gate.authorize_check(run.id, run.hostname, check, params, run.known_paths, run.budget)
+        if decision.allowed:
+            outcome = self._use_tool(run, Check(check), params)
+        else:
+            outcome = ToolOutcome("refused", decision.detail, reason=decision.reason)
+        room = MAX_PATHS - len(run.known_paths)
+        run.known_paths.update(sorted(outcome.known_paths - run.known_paths)[:room])
+        return self._save(run, check, params if decision.allowed else {}, outcome)
+
+    def finish_run(self, run: Run, summary: Summary | None = None, *,
+                   status: Literal["completed", "interrupted", "failed"] = "completed",
+                   note: str | None = None) -> Summary | None:
+        """Close the run. Returns the summary as saved: only points that name real results."""
+        if run.closed:
+            raise RunClosed("the run is over")
+        kept = _supported(summary, {r.number for r in run.results})
+        self.audit.append("run_finished", run.id, hostname=run.hostname, status=status)
+        self.store.close_run(run.id, status, note, None if kept is None else kept.model_dump_json(), self.now())
+        run.closed = True
+        return kept
+
+    def _use_tool(self, run: Run, check: Check, params: dict) -> ToolOutcome:
+        try:
+            return self._tools[check](run, params)
+        except Exception:
+            return ToolOutcome("failed", "the check stopped because of an unexpected problem")
+
+    def _url_recon(self, run: Run, params: dict) -> ToolOutcome:
+        earlier = next((r.data for r in run.results if isinstance(r.data, UrlData)), None)
+        return url_recon(self._site, run.id, run.hostname, params.get("path"), run.budget, earlier)
+
+    def _save(self, run: Run, check: object, params: dict, outcome: ToolOutcome) -> CheckResult:
+        """`params` is empty for a refused check: those can be anything, and the audit log has them."""
+        name = plain(check, _MAX_CHECK_NAME) if isinstance(check, str) else "?"
+        data = None if outcome.data is None else outcome.data.model_dump_json()
+        detail = outcome.detail if outcome.reason is None else f"{outcome.reason.value}: {outcome.detail}"
+        number = self.store.add_result(run.id, name, params, outcome.status, detail, data, self.now())
+        for source, hostname in outcome.candidates:
+            self.store.add_candidates(run.id, source, [hostname])
+        result = CheckResult(number=number, check=name, status=outcome.status, detail=detail, data=outcome.data,
+                             reason=outcome.reason)
+        run.results.append(result)
+        return result
+
+
+def _supported(summary: Summary | None, numbers: set[int]) -> Summary | None:
+    points = []
+    for p in summary.points if summary is not None else ():
+        named = sorted(numbers & set(p.results))
+        text = plain(p.text, MAX_POINT_TEXT).strip()
+        if named and text:
+            points.append(SummaryPoint(text=text, results=named))
+    return Summary(points=points[:MAX_POINTS]) if points else None
+
+
+@contextmanager
+def open_core(root: Path, *, create: bool = False, clock: SystemClock | None = None,
+              resolver: DnsResolver | None = None, connector: Connector | None = None,
+              ssl_context: ssl.SSLContext | None = None) -> Iterator[Core]:
+    """Open the data in `root`, alone. Every argument after `create` is for tests: no setting,
+    command or variable reaches them."""
+    state = StateDir(root)
+    if not create and not state.var.is_dir():
+        raise NoDataError(f"there is no TaoYan data in {state.root}")
+    clock = clock or SystemClock()
+    state.prepare()
+    state.acquire_lock()
+    try:
+        with closing(AuditLog(state.audit_path, clock.now)) as audit, closing(Store(state.db_path)) as store:
+            # The lock is held, so a run that is still open was left by a crash.
+            store.interrupt_open_runs(clock.now())
+            try:
+                yield Core(state, store, audit, clock, resolver or DnsResolver(), connector, ssl_context)
+            finally:
+                store.interrupt_open_runs(clock.now())
+    finally:
+        state.release_lock()

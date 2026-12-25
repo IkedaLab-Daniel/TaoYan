@@ -1,0 +1,230 @@
+import json
+import subprocess
+import sys
+from functools import partial
+
+import pytest
+from typer.testing import CliRunner
+
+from taoyan.agents.xun.state import NextStep
+from taoyan.cli import common, recon, target
+from taoyan.cli.main import app
+from taoyan.llm.provider import ModelUnavailable
+from taoyan.tools.results import Summary, SummaryPoint
+from taoyan.tools.run import open_core
+from web_server import Page, redirect
+
+HOST = "a.example.com"
+HTML = [("Content-Type", "text/html")]
+
+
+@pytest.fixture
+def cli(tmp_path, clock, resolver, web, monkeypatch):
+    resolver.record_sets.update({(HOST, "A"): ["93.184.215.14"], ("example.com", "NS"): ["ns1.example.net."]})
+    monkeypatch.setenv("TAOYAN_ROOT", str(tmp_path))
+    monkeypatch.setattr(common, "open_core", partial(
+        open_core, clock=clock, resolver=resolver, connector=web.connector, ssl_context=web.client_context))
+    monkeypatch.setattr(target, "_is_interactive", lambda: True)
+    runner = CliRunner()
+
+    def run(*args, answers=""):
+        return runner.invoke(app, args, input=answers)
+    run.root, run.web, run.clock = tmp_path, web, clock
+    web.pages["/"] = Page(200, "<title>My shop</title>", HTML + [("Server", "nginx"), ("Set-Cookie", "sid=1")])
+    assert run("target", "add", HOST, answers=f"I own it\n2026-12-31\n{HOST}\n").exit_code == 0
+    return run
+
+
+def runs(cli):
+    return cli("runs").output.splitlines()
+
+
+def test_recon_no_ai(cli):
+    r = cli("recon", HOST, "--no-ai")
+    assert r.exit_code == 0, r.output
+    for text in ("dns_lookup", "url_recon", "osint_recon", "subdomain_enum", "My shop", "nginx", "93.184.215.14",
+                 "content-security-policy", "sid", "ns1.example.net", "taoyan show"):
+        assert text in r.output
+    assert "completed" in runs(cli)[0]
+
+
+def test_unregistered_host(cli):
+    r = cli("recon", "other.example.com", "--no-ai")
+    assert r.exit_code == 3 and "taoyan target add other.example.com" in r.output
+    assert cli.web.seen == [] and runs(cli) == ["No runs yet."]
+
+
+def test_blocked_redirect_is_explained(cli):
+    cli.web.pages["/"] = redirect("https://www.example.com/")
+    r = cli("recon", HOST, "--no-ai")
+    assert r.exit_code == 0 and "taoyan target add www.example.com" in r.output
+
+
+def test_other_refused_redirect_is_explained(cli):
+    cli.web.pages["/"] = redirect("http://127.0.0.1/")
+    r = cli("recon", HOST, "--no-ai")
+    assert "not followed" in r.output and "target add 127" not in r.output
+
+
+def test_stop_file_mid_run(cli):
+    send = cli.web.connector
+
+    def stop(address, port):
+        (cli.root / "var" / "STOP").touch()
+        return send(address, port)
+    cli.web.connector = stop
+    common.open_core.keywords["connector"] = stop
+    r = cli("recon", HOST, "--no-ai")
+    assert r.exit_code == 1 and "stop_file" in r.output and "osint_recon" not in r.output
+    assert "interrupted" in runs(cli)[0]
+
+
+def test_ctrl_c(cli):
+    def press(address, port):
+        raise KeyboardInterrupt
+    common.open_core.keywords["connector"] = press
+    r = cli("recon", HOST, "--no-ai")
+    assert r.exit_code != 0 and "interrupted" in runs(cli)[0]
+
+
+def test_site_down_still_completes(cli):
+    cli.web.ports.update({80: 1, 443: 1})
+    r = cli("recon", HOST, "--no-ai")
+    assert r.exit_code == 0 and "could not connect" in r.output
+
+
+def test_missing_files_are_named(cli):
+    r = cli("recon", HOST, "--no-ai")
+    assert "not published: robots.txt, sitemap.xml, security.txt" in r.output
+
+
+def test_unreadable_robots_is_explained(cli):
+    cli.web.pages["/robots.txt"] = Page(503, "busy")
+    r = cli("recon", HOST, "--no-ai")
+    assert "could not be read: robots.txt" in r.output and "no linked pages" in r.output
+
+
+def test_redirect_to_a_registered_site_suggests_recon_there(cli):
+    assert cli("target", "add", "www.example.com", answers="I own it\n2026-12-31\nwww.example.com\n").exit_code == 0
+    cli.web.pages["/"] = redirect("https://www.example.com/home")
+    cli.web.pages["/home"] = Page(200, "x", HTML)
+    r = cli("recon", HOST, "--no-ai")
+    assert r.exit_code == 0 and r.output.count("taoyan recon www.example.com") == 1
+    assert "taoyan recon" not in cli("recon", "www.example.com", "--no-ai").output
+
+
+def test_a_limit_is_a_note_not_a_failure(cli):
+    send = common.open_core.keywords["connector"]
+
+    def slow(address, port):
+        cli.clock.elapsed += 400
+        return send(address, port)
+    common.open_core.keywords["connector"] = slow
+    r = cli("recon", HOST, "--no-ai")
+    assert r.exit_code == 0 and "reached the limit of 5 minutes" in r.output and "completed" in runs(cli)[0]
+
+
+def test_runs_and_show(cli):
+    assert runs(cli) == ["No runs yet."]
+    cli("recon", HOST, "--no-ai")
+    cli.clock.elapsed += 60
+    cli("recon", HOST, "--no-ai")
+    newest, oldest = runs(cli)
+    assert newest > oldest and HOST in newest
+    run_id = newest.split()[2]
+    shown = cli("show", run_id)
+    assert shown.exit_code == 0 and "My shop" in shown.output
+    data = json.loads(cli("show", run_id, "--json").output)
+    assert data["hostname"] == HOST and [r["number"] for r in data["results"]] == [1, 2, 3, 4]
+    assert data["results"][1]["data"]["pages"][0]["title"]["value"] == "My shop"
+    assert cli("runs", "b.example.com").output == "No runs yet.\n"
+
+
+def test_show_unknown_and_short_ids(cli):
+    cli("recon", HOST, "--no-ai")
+    run_id = runs(cli)[0].split()[2]
+    assert cli("show", run_id[:8]).exit_code == 0
+    assert cli("show", "zzzz").exit_code == 1 and cli("show", "").exit_code == 1
+
+
+def test_candidates_shown_as_not_contacted(cli):
+    r = cli("recon", HOST, "--no-ai")
+    line = next(x for x in r.output.splitlines() if "www.example.com" in x)
+    assert "not contacted" in r.output and "certificate" in line
+
+
+def test_markup_from_the_site_is_plain_text(cli):
+    cli.web.pages["/"] = Page(200, "<title>[red]x[/red] [link=http://e]</title>", HTML)
+    assert "[red]x[/red] [link=http://e]" in cli("recon", HOST, "--no-ai").output
+
+
+def test_works_without_ai_packages():
+    code = ("import sys\n"
+            "for name in ('langgraph', 'langchain_core', 'langchain_groq', 'groq', 'langsmith', 'dotenv'):\n"
+            "    sys.modules[name] = None\n"
+            "from taoyan.cli.main import app\n"
+            "from typer.testing import CliRunner\n"
+            "sys.exit(CliRunner().invoke(app, ['recon', '--help']).exit_code)\n")
+    assert subprocess.run([sys.executable, "-c", code], timeout=30).returncode == 0
+
+
+# --- with AI ---
+
+class ScriptedModel:
+    calls_left = 8
+
+    def ask(self, system, user, schema, max_output):
+        self.calls_left -= 1
+        if schema is Summary:
+            return Summary(points=[SummaryPoint(text="No security headers.", results=[2]),
+                                   SummaryPoint(text="Invented.", results=[42])])
+        return NextStep(action="finish", path=None)
+
+
+def with_model(monkeypatch, model):
+    monkeypatch.setattr(recon, "_load_model", lambda: (model, None))
+
+
+def test_recon_shows_ai_summary_apart(cli, monkeypatch):
+    with_model(monkeypatch, ScriptedModel())
+    r = cli("recon", HOST)
+    assert r.exit_code == 0, r.output
+    facts, summary = r.output.split("AI-written")
+    assert "My shop" in facts and "No security headers. [2]" in summary
+    assert "Invented" not in r.output and "2 of 8" in r.output and "groq" in runs(cli)[0]
+
+
+def test_no_ai_never_loads_a_model(cli, monkeypatch):
+    monkeypatch.setattr(recon, "_load_model", lambda: 1 / 0)
+    r = cli("recon", HOST, "--no-ai")
+    assert r.exit_code == 0 and "AI" not in r.output
+
+
+def test_recon_without_key(cli):
+    r = cli("recon", HOST)
+    assert r.exit_code == 0 and "ran without AI" in r.output and "GROQ_API_KEY" in r.output
+    assert "subdomain_enum" in r.output and "none" in runs(cli)[0]
+
+
+def test_recon_with_a_bad_setting(cli):
+    (cli.root / ".env").write_text("GROQ_API_KEY=gsk_secret\nTAOYAN_LLM_CALLS_PER_RUN=lots\n")
+    r = cli("recon", HOST)
+    assert r.exit_code == 0 and "TAOYAN_LLM_CALLS_PER_RUN" in r.output and "gsk_secret" not in r.output
+
+
+def test_recon_with_a_rejected_key(cli, monkeypatch):
+    class Rejected(ScriptedModel):
+        def ask(self, *a):
+            raise ModelUnavailable("Groq rejected the API key")
+    with_model(monkeypatch, Rejected())
+    r = cli("recon", HOST)
+    assert r.exit_code == 0 and "Groq rejected the API key" in r.output and "subdomain_enum" in r.output
+
+
+def test_recon_without_the_ai_packages(cli, monkeypatch):
+    (cli.root / ".env").write_text("GROQ_API_KEY=gsk_secret\n")
+    for name in [m for m in sys.modules if m.startswith("taoyan.llm")]:
+        monkeypatch.delitem(sys.modules, name)
+    monkeypatch.setitem(sys.modules, "langchain_groq", None)
+    r = cli("recon", HOST)
+    assert r.exit_code == 0 and "not installed" in r.output

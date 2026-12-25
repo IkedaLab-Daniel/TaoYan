@@ -1,0 +1,331 @@
+"""`url_recon`: what a website shows to anyone who visits it."""
+from __future__ import annotations
+
+import re
+import ssl
+from collections.abc import Callable, Iterable
+from datetime import UTC, datetime
+from html import unescape
+from html.parser import HTMLParser
+from urllib.parse import urljoin, urlsplit
+
+from taoyan.scope.budget import Budget
+from taoyan.scope.hostname import HostnameError, parse_hostname, registered_domain
+from taoyan.scope.models import Reason
+from taoyan.scope.url import without_secrets
+from taoyan.tools.exchange import REDIRECTS
+from taoyan.tools.results import (
+    CertificateFact,
+    CookieFact,
+    PageFact,
+    ToolOutcome,
+    UntrustedText,
+    UrlData,
+    clean,
+    plain,
+)
+from taoyan.tools.robots import Rules, rules_for_us
+from taoyan.tools.site_client import Fetched, SiteClient
+
+_HSTS = "strict-transport-security"
+_CSP = "content-security-policy"
+_SECURITY_HEADERS = (_HSTS, _CSP, "x-content-type-options", "x-frame-options", "referrer-policy",
+                     "permissions-policy")
+_KEPT_HEADERS = (*_SECURITY_HEADERS, "server", "x-powered-by", "content-type", "via", "access-control-allow-origin")
+_ROBOTS, _SITEMAP, _SECURITY_TXT = "/robots.txt", "/sitemap.xml", "/.well-known/security.txt"
+_LOC = re.compile(r"<loc>\s*(?:<!\[CDATA\[\s*)?([^<\s\]]{1,2000})\s*(?:\]\]>\s*)?</loc>", re.IGNORECASE)
+_CONTACT = re.compile(r"^[ \t]*contact[ \t]*:[ \t]*\S", re.IGNORECASE | re.MULTILINE)
+_MAX_PATHS, _MAX_PATH_LENGTH, _MAX_RULES, _MAX_COOKIES, _MAX_NAMES = 50, 200, 100, 30, 100
+_MAX_FILE_HOPS = 3
+# These end the whole check. Any other refusal of a redirect only ends that redirect.
+_ENDS_CHECK = frozenset({Reason.stop_file, Reason.not_active, Reason.budget_spent, Reason.audit_failed,
+                         Reason.internal_error})
+
+
+class _Refused(Exception):
+    def __init__(self, fetched: Fetched) -> None:
+        self.decision = fetched.refused
+
+
+def url_recon(client: SiteClient, run_id: str, hostname: str, path: str | None, budget: Budget,
+              earlier: UrlData | None = None) -> ToolOutcome:
+    """The home page over https and http and three well-known files, or one page if `path` is given.
+    `earlier` is this run's first result: it says which scheme works and what robots.txt disallows."""
+    visit = _Visit(client, run_id, hostname, budget)
+    try:
+        if path is None:
+            visit.home()
+        else:
+            visit.page(path, earlier)
+    except _Refused as e:
+        return ToolOutcome("refused", e.decision.detail, visit.data() if visit.pages else None,
+                           reason=e.decision.reason)
+    data = visit.data()
+    if not any(p.status for p in data.pages):
+        return ToolOutcome("failed", f"the site did not answer: {data.pages[0].error}", data)
+    return ToolOutcome("ok", "", data, visit.known_paths(), visit.candidates())
+
+
+class _Visit:
+    def __init__(self, client: SiteClient, run_id: str, hostname: str, budget: Budget) -> None:
+        self._client, self._run_id, self._hostname, self._budget = client, run_id, hostname, budget
+        self._base = f"https://{hostname}"
+        self._links: list[str] = []         # paths, in the order found
+        self._certificate: dict | None = None
+        self._set_robots([], [])
+        self._sitemap = self._security_txt = False
+        self._absent: list[str] = []
+        self._unread: list[str] = []
+        self._blocked: list[str] = []
+        self.pages: list[PageFact] = []
+
+    # --- requests ---
+
+    def home(self) -> None:
+        secure = self._open(f"https://{self._hostname}/")
+        insecure = self._open(f"http://{self._hostname}/", lambda url: url == f"https://{self._hostname}/")
+        if not secure:
+            if not insecure:
+                return
+            self._base = f"http://{self._hostname}"
+        self._set_robots(*rules_for_us(self._file(_ROBOTS) or ""))
+        sitemap = self._file(_SITEMAP)
+        locations = [unescape(x) for x in _LOC.findall(sitemap or "")]
+        self._sitemap = bool(locations)
+        self._add_links("", [x for x in locations if "://" in x])
+        security_txt = self._file(_SECURITY_TXT)
+        self._security_txt = _CONTACT.search(security_txt or "") is not None
+        for path, text, understood in ((_SITEMAP, sitemap, self._sitemap),
+                                       (_SECURITY_TXT, security_txt, self._security_txt)):
+            if text is not None and not understood:
+                self._unread.append(_file_name(path))
+
+    def page(self, path: str, earlier: UrlData | None) -> None:
+        if earlier is not None:
+            self._base = earlier.base
+            self._set_robots([d.value for d in earlier.robots_disallowed], [a.value for a in earlier.robots_allowed])
+        self._open(self._base + path, self._is_disallowed)
+
+    def _set_robots(self, disallowed: list[str], allowed: list[str]) -> None:
+        self._disallowed, self._allowed = disallowed[:_MAX_RULES], allowed[:_MAX_RULES]
+        self._rules = Rules(self._disallowed, self._allowed)
+
+    def _is_disallowed(self, url: str) -> bool:
+        """robots.txt of this site asks visitors like TaoYan not to open this page."""
+        try:
+            return urlsplit(url).hostname == self._hostname and not self._rules.allow(url)
+        except ValueError:                  # not a URL: the gate refuses and records it
+            return False
+
+    def _open(self, url: str, stop_at: Callable[[str], bool] = lambda url: False) -> bool:
+        """Visit a page and its redirects. True if the first request was answered."""
+        got = self._client.follow(self._run_id, url, self._budget, stop_at=stop_at)
+        for i, fetched in enumerate(got):
+            if fetched.refused is not None:
+                if i == 0 or fetched.refused.reason in _ENDS_CHECK:
+                    raise _Refused(fetched)
+                self._note_refused_redirect(fetched)
+            else:
+                self._note_page(fetched)
+        return got[0].status is not None
+
+    def _file(self, path: str) -> str | None:
+        """The text of a well-known file. None, and a note, if it is absent or could not be read. Many
+        single-page apps answer every path with their home page and status 200, so HTML is not a file."""
+        got = self._client.follow(self._run_id, self._base + path, self._budget, _MAX_FILE_HOPS)
+        last = got[-1]
+        if last.refused is not None:
+            if len(got) == 1 or last.refused.reason in _ENDS_CHECK:
+                raise _Refused(last)
+            self._note_blocked(last)
+        elif last.status == 200 and not _is_html(last) and last.body.strip():
+            return _text(last)
+        packed = last.status == 200 and not last.body and last.header("content-encoding")
+        absent = last.status == 200 and not packed or last.status in range(400, 500) and last.status != 429
+        (self._absent if absent else self._unread).append(_file_name(path))
+        return None
+
+    # --- notes ---
+
+    def _note_page(self, f: Fetched) -> None:
+        url = plain(without_secrets(f.url))
+        if f.status is None:
+            self.pages.append(PageFact(url=url, error=f.error, address=str(f.address)))
+            return
+        if self._certificate is None and urlsplit(f.url).hostname == self._hostname:
+            self._certificate = f.certificate
+        html = _Html()
+        if _is_html(f):
+            html.read(_text(f))
+            self._add_links(f.url, html.links)
+        location = f.header("location") if f.status in REDIRECTS else None
+        target = _join(f.url, location) if location else ""
+        technologies = [t for t in (f.header("server"), f.header("x-powered-by"), html.generator) if t]
+        self.pages.append(PageFact(
+            url=url, status=f.status, address=str(f.address),
+            redirect_to=clean(without_secrets(target)) if location else None,
+            redirect_disallowed=self._is_disallowed(target),
+            headers={name: clean(value) for name in _KEPT_HEADERS if (value := f.header(name)) is not None},
+            missing_security_headers=_missing_headers(f), cookies=_cookies(f),
+            title=clean(html.title) if html.title else None,
+            technologies=[clean(t) for t in technologies], truncated=f.truncated))
+
+    def _note_refused_redirect(self, f: Fetched) -> None:
+        self.pages[-1] = self.pages[-1].model_copy(update={"redirect_refused": f.refused.reason})
+        self._note_blocked(f)
+
+    def _note_blocked(self, f: Fetched) -> None:
+        if f.refused.reason is Reason.not_registered and f.refused.hostname not in self._blocked:
+            self._blocked.append(f.refused.hostname)
+
+    def _add_links(self, page_url: str, links: Iterable[str]) -> None:
+        for link in links:
+            path = _path_on_site(_join(page_url, link), self._hostname)
+            if path is not None and path not in self._links:
+                self._links.append(path)
+
+    # --- what was found ---
+
+    def data(self) -> UrlData:
+        return UrlData(base=self._base, pages=self.pages, certificate=_certificate(self._certificate),
+                       robots_disallowed=[clean(d) for d in self._disallowed],
+                       robots_allowed=[clean(a) for a in self._allowed], sitemap_found=self._sitemap,
+                       security_txt_found=self._security_txt, absent_files=self._absent, unread_files=self._unread,
+                       blocked_redirects=self._blocked)
+
+    def known_paths(self) -> frozenset[str]:
+        """The pages that may be visited next: none if robots.txt could not be read."""
+        if _file_name(_ROBOTS) in self._unread:
+            return frozenset()
+        return frozenset([p for p in self._links if self._rules.allow(self._base + p)][:_MAX_PATHS])
+
+    def candidates(self) -> tuple[tuple[str, str], ...]:
+        """Other names in the certificate that belong to the same registered domain."""
+        found = []
+        domain = registered_domain(self._hostname).name
+        for raw in _certificate_names(self._certificate):
+            try:
+                name = parse_hostname(raw)
+            except HostnameError:       # a wildcard, for example
+                continue
+            if name != self._hostname and (name == domain or name.endswith("." + domain)):
+                found.append(("certificate", name))
+        return tuple(found)
+
+
+class _Html(HTMLParser):
+    """The first title, the generator and the links. Never fails on broken HTML."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.links: list[str] = []
+        self.generator: str | None = None
+        self._title: list[str] = []
+        self._in_title = self._title_done = False
+
+    @property
+    def title(self) -> str:
+        return " ".join("".join(self._title).split())
+
+    def read(self, text: str) -> None:
+        try:
+            self.feed(text)
+            self.close()
+        except (AssertionError, ValueError):    # what was found until then still counts
+            pass
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        values = dict(attrs)
+        if tag == "title" and not self._title_done:
+            self._in_title = True
+        elif tag == "a" and values.get("href") and len(self.links) < 1000:
+            self.links.append(values["href"].strip())
+        elif tag == "meta" and (values.get("name") or "").lower() == "generator" and self.generator is None:
+            self.generator = values.get("content")
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "title" and self._in_title:
+            self._in_title, self._title_done = False, True
+
+    def handle_data(self, data: str) -> None:
+        if self._in_title:
+            self._title.append(data)
+
+
+# --- small readers ---
+
+def _is_html(f: Fetched) -> bool:
+    return ("html" in (f.header("content-type") or "").lower()
+            or f.body[:200].lstrip().lower().startswith((b"<!doctype html", b"<html")))
+
+
+def _text(f: Fetched) -> str:
+    charset = re.search(r"charset=[\"']?([\w-]+)", f.header("content-type") or "", re.IGNORECASE)
+    try:
+        return f.body.decode(charset[1] if charset else "utf-8", "replace")
+    except (LookupError, ValueError):       # an unknown or unusable charset
+        return f.body.decode("utf-8", "replace")
+
+
+def _join(page_url: str, link: str) -> str:
+    try:
+        return urljoin(page_url, link)
+    except ValueError:
+        return ""
+
+
+def _file_name(path: str) -> str:
+    return path.rpartition("/")[2]
+
+
+def _path_on_site(url: str, hostname: str) -> str | None:
+    """The path of a link to another page of the same site, without its query."""
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return None
+    path = parts.path
+    if (parts.scheme not in ("http", "https") or parts.netloc.lower() != hostname or path in ("", "/")
+            or len(path) > _MAX_PATH_LENGTH or not path.isascii() or not path.isprintable()
+            or " " in path or "\\" in path):
+        return None
+    return path
+
+
+def _missing_headers(f: Fetched) -> list[str]:
+    if not 200 <= f.status < 300:
+        return []
+    missing = [name for name in _SECURITY_HEADERS if f.header(name) is None]
+    if not f.url.startswith("https:") and _HSTS in missing:
+        missing.remove(_HSTS)               # browsers ignore it over http
+    if "frame-ancestors" in (f.header(_CSP) or "").lower() and "x-frame-options" in missing:
+        missing.remove("x-frame-options")
+    return missing
+
+
+def _cookies(f: Fetched) -> list[CookieFact]:
+    found = []
+    for value in [v for k, v in f.headers if k == "set-cookie"][:_MAX_COOKIES]:
+        first, *rest = value.split(";")
+        name, equals, _ = first.partition("=")
+        if not equals or not name.strip():  # then the text could be the value
+            continue
+        flags = {k.strip().lower(): v.strip().lower() for k, _, v in (r.partition("=") for r in rest)}
+        same_site = flags.get("samesite")
+        found.append(CookieFact(name=clean(name.strip()), secure="secure" in flags, http_only="httponly" in flags,
+                                same_site=same_site if same_site in ("strict", "lax", "none") else None))
+    return found
+
+
+def _certificate_names(certificate: dict | None) -> list[str]:
+    names = (certificate or {}).get("subjectAltName", ())
+    return [value for kind, value in names if kind == "DNS"][:_MAX_NAMES]
+
+
+def _certificate(certificate: dict | None) -> CertificateFact | None:
+    if not certificate:
+        return None
+    issuer = dict(pair for group in certificate.get("issuer", ()) for pair in group)
+    ends = datetime.fromtimestamp(ssl.cert_time_to_seconds(certificate["notAfter"]), UTC)
+    return CertificateFact(issuer=clean(issuer.get("organizationName") or issuer.get("commonName") or "unknown"),
+                           not_after=ends.isoformat(), names=[plain(n) for n in _certificate_names(certificate)])

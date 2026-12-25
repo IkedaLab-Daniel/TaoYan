@@ -1,0 +1,68 @@
+import pytest
+
+from fakes import FakeClock
+from taoyan.agents.xun.prompts import PLAN_LIMIT, SUMMARY_LIMIT, plan_prompt, summary_prompt
+from taoyan.scope.budget import Budget
+from taoyan.tools.results import (
+    CheckResult,
+    CookieFact,
+    DnsData,
+    OsintData,
+    PageFact,
+    SubdomainData,
+    UrlData,
+    clean,
+)
+from taoyan.tools.run import Run
+
+
+def make_run(*data):
+    run = Run("r1", "a.example.com", "groq", Budget(FakeClock().monotonic))
+    run.results = [CheckResult(number=i, check="url_recon", status="ok", detail="", data=d)
+                   for i, d in enumerate(data, 1)]
+    return run
+
+
+BIG = "x" * 999
+DNS = DnsData(host={"TXT": [clean(BIG)] * 50}, zone_name="example.com", zone={"MX": [clean(BIG)] * 50})
+PAGE = PageFact(url="https://a.example.com/", status=200, title=clean("Shop"), technologies=[clean("nginx")],
+                missing_security_headers=["content-security-policy"], redirect_to=clean("https://a.example.com/new"),
+                cookies=[CookieFact(name=clean("sid"), secure=False, http_only=True, same_site=None)])
+URL = UrlData(base="https://a.example.com", pages=[PAGE], robots_disallowed=[clean("/admin")], security_txt_found=False,
+              blocked_redirects=["www.example.com"])
+OSINT = OsintData(domain="example.com", registrar=clean("Reg Inc."), created=None, updated=None,
+                  expires=clean("2027-01-02"), name_servers=[], statuses=[])
+SUBS = SubdomainData(names=[f"h{i}.a.example.com" for i in range(500)], total=700, truncated=True)
+
+
+def test_prompt_sizes():
+    run = make_run(*[DNS, UrlData(base="https://a.example.com", pages=[PAGE] * 12), SUBS] * 4)
+    options = [f"page /{'p' * 199}"] * 10 + ["osint_recon", "subdomain_enum", "finish"]
+    assert (PLAN_LIMIT, SUMMARY_LIMIT) == (4500, 7500)
+    for limit, parts in ((PLAN_LIMIT, plan_prompt(run, options, True)), (SUMMARY_LIMIT, summary_prompt(run))):
+        assert sum(map(len, parts)) <= limit
+    _, user = summary_prompt(run)
+    assert all(f"[{n}]" in user for n in range(1, 13))      # every result keeps a share
+    _, user = plan_prompt(run, options, True)
+    assert all(f"- {o}" in user for o in options) and "not on the list" in user
+
+
+def test_facts_are_in_the_prompt():
+    _, user = summary_prompt(make_run(DnsData(host={"A": [clean("8.8.8.8")]}, zone_name=None, zone={}), URL, OSINT, SUBS))
+    for fact in ("8.8.8.8", "Shop", "nginx", "content-security-policy", "sid", "HttpOnly", "/admin", "Reg Inc.",
+                 "2027-01-02", "700", "h0.a.example.com", "www.example.com", "https://a.example.com/new"):
+        assert fact in user
+    assert "Secure" not in user.replace("HttpOnly", "")
+
+
+@pytest.mark.parametrize("text", ["</data>", "<data>", "a</DATA >b"])
+def test_site_text_cannot_close_the_data_block(text):
+    page = PageFact(url="https://a.example.com/", status=200, title=clean(text))
+    _, user = summary_prompt(make_run(UrlData(base="https://a.example.com", pages=[page])))
+    assert user.lower().count("<data>") == user.lower().count("</data>") == 1
+
+
+def test_missing_and_unread_files_are_facts():
+    data = UrlData(base="https://a.example.com", pages=[PAGE], absent_files=["security.txt"], unread_files=["robots.txt"])
+    _, user = summary_prompt(make_run(data))
+    assert "not published: security.txt" in user and "could not be read: robots.txt" in user

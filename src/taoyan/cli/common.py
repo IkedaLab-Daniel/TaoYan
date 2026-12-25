@@ -1,0 +1,65 @@
+"""What every command shares: where the data is, exit codes and error messages."""
+from __future__ import annotations
+
+import os
+import shlex
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import datetime
+from pathlib import Path
+from typing import NoReturn
+
+import typer
+
+from taoyan.audit.log import AuditError, verify
+from taoyan.scope.models import Decision, Denied, Reason
+from taoyan.state import EngineLocked, StateDir, StateDirError
+from taoyan.store.db import StoreError
+from taoyan.tools.run import Core, NoDataError, open_core
+
+FAILED, USAGE, REFUSED = 1, 2, 3
+
+
+def data_root() -> Path:
+    return Path(os.environ.get("TAOYAN_ROOT") or ".").resolve()
+
+
+def fail(message: str, code: int = FAILED) -> NoReturn:
+    typer.echo(message, err=True)
+    raise typer.Exit(code)
+
+
+@contextmanager
+def opened(*, create: bool = False) -> Iterator[Core]:
+    """The core for one command, with every known problem turned into a message."""
+    try:
+        with open_core(data_root(), create=create) as core:
+            yield core
+    except NoDataError as e:
+        fail(f"{e}.\nRun this from your TaoYan folder, or set TAOYAN_ROOT to it. "
+             "`taoyan target add` creates the data.")
+    except EngineLocked:
+        fail("another TaoYan command is running in this folder; wait for it to finish")
+    except AuditError as e:
+        fail(f"the audit log cannot be used: {e}\n{log_help(StateDir(data_root()).audit_path)}")
+    except (StateDirError, StoreError) as e:
+        fail(str(e))
+
+
+def log_help(path: Path) -> str:
+    """How to go on. A damaged log is never repaired or replaced silently: the owner should know."""
+    try:
+        verify(path)
+    except AuditError:
+        aside = path.with_name(f"audit-damaged-{datetime.now():%Y%m%d-%H%M%S}.jsonl")
+        return ("A crash can cut off the last line. Any other damage means that something changed the file.\n"
+                "To keep it and go on with a new log:\n"
+                f"  mv {shlex.quote(str(path))} {shlex.quote(str(aside))}")
+    return "The records in it are intact. If the disk is full, make room and try again."
+
+
+def refusal(refused: Decision | Denied) -> str:
+    text = f"refused ({refused.reason.value}): {refused.detail}"
+    if refused.reason is Reason.not_registered:
+        text += f"\nIf it is yours, register it: taoyan target add {refused.hostname}"
+    return text

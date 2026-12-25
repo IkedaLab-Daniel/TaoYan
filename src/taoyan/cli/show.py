@@ -1,0 +1,151 @@
+"""Showing past runs. Text from a site is printed as plain text, never as markup."""
+from __future__ import annotations
+
+import json
+from collections.abc import Iterator
+from urllib.parse import urlsplit
+
+import typer
+
+from taoyan.cli.common import fail, opened
+from taoyan.store.db import ResultRow, RunRow
+from taoyan.tools.results import (
+    DnsData,
+    OsintData,
+    PageFact,
+    SubdomainData,
+    Summary,
+    UntrustedText,
+    UrlData,
+    load_data,
+)
+from taoyan.tools.run import Core
+
+
+def runs(hostname: str = typer.Argument(None, help="Only runs of this hostname.")) -> None:
+    """List past runs, newest first."""
+    with opened() as core:
+        rows = core.store.runs(hostname)
+    for r in rows:
+        typer.echo(f"{r.started_at:%Y-%m-%d %H:%M}  {r.id}  {r.status:<11}  {r.planner:<5}  {r.hostname}")
+    if not rows:
+        typer.echo("No runs yet.")
+
+
+def show(run_id: str = typer.Argument(help="The run's id, or the start of it."),
+         as_json: bool = typer.Option(False, "--json", help="Everything that was saved, as JSON.")) -> None:
+    """Show what one run found."""
+    with opened() as core:
+        matches = [r for r in core.store.runs() if run_id and r.id.startswith(run_id)]
+        if len(matches) != 1:
+            fail("more than one run starts with that id" if matches else "there is no such run")
+        text = _as_json(core, matches[0]) if as_json else render_run(core, matches[0].id)
+    typer.echo(text)
+
+
+def _as_json(core: Core, run: RunRow) -> str:
+    return json.dumps({
+        "id": run.id, "hostname": run.hostname, "planner": run.planner, "status": run.status, "note": run.note,
+        "started_at": run.started_at.isoformat(),
+        "finished_at": run.finished_at.isoformat() if run.finished_at else None,
+        "summary": json.loads(run.summary_json) if run.summary_json else None,
+        "results": [{"number": r.number, "check": r.check, "params": r.params, "status": r.status,
+                     "detail": r.detail, "data": json.loads(r.data_json) if r.data_json else None}
+                    for r in core.store.results(run.id)],
+        "candidates": [{"hostname": c.hostname, "source": c.source} for c in core.store.candidates(run.id)],
+    }, indent=2)
+
+
+def render_run(core: Core, run_id: str) -> str:
+    run = core.store.run(run_id)
+    lines = [f"{run.hostname}  {run.started_at:%Y-%m-%d %H:%M}  {run.status}"]
+    if run.note:
+        lines.append(f"Note: {run.note}")
+    for result in core.store.results(run_id):
+        lines += ["", *_result(result)]
+    found = core.store.candidates(run_id)
+    if found:
+        lines += ["", "Other hostnames found, not contacted. Add one only if it is yours: taoyan target add NAME"]
+        lines += [f"  {c.hostname}  ({c.source})" for c in found]
+    if run.summary_json:
+        lines += ["", "AI-written summary. Check it against the numbered results above."]
+        lines += [f"  - {p.text} [{', '.join(map(str, p.results))}]"
+                  for p in Summary.model_validate_json(run.summary_json).points]
+    return "\n".join(lines)
+
+
+def _result(r: ResultRow) -> Iterator[str]:
+    page = f" {r.params['path']}" if r.params.get("path") else ""
+    yield f"[{r.number}] {r.check}{page}: {r.status}" + (f" ({r.detail})" if r.detail else "")
+    data = load_data(r.data_json) if r.data_json else None
+    if isinstance(data, DnsData):
+        yield from _dns(data)
+    elif isinstance(data, UrlData):
+        yield from _url(data)
+    elif isinstance(data, OsintData):
+        yield from _osint(data)
+    elif isinstance(data, SubdomainData):
+        yield f"    {data.total} names below this one" + (f", first {len(data.names)} kept" if data.truncated else "")
+
+
+def _osint(data: OsintData) -> Iterator[str]:
+    for label, value in (("registrar", data.registrar), ("created", data.created), ("updated", data.updated),
+                         ("expires", data.expires)):
+        if value:
+            yield f"    {label}: {value.value}"
+    if data.name_servers:
+        yield f"    name servers: {_joined(data.name_servers)}"
+    if data.statuses:
+        yield f"    status: {_joined(data.statuses)}"
+
+
+def _dns(data: DnsData) -> Iterator[str]:
+    for kind, records in data.host.items():
+        yield f"    {kind:<6} {_joined(records)}"
+    if data.zone:
+        yield f"    {data.zone_name}:"
+        for kind, records in data.zone.items():
+            yield f"      {kind:<4} {_joined(records)}"
+
+
+def _url(data: UrlData) -> Iterator[str]:
+    for page in data.pages:
+        yield from _page(page)
+    if data.certificate:
+        c = data.certificate
+        yield f"    certificate: from {c.issuer.value}, valid until {c.not_after[:10]}, for {', '.join(c.names)}"
+    if data.robots_disallowed:
+        yield f"    robots.txt disallows: {_joined(data.robots_disallowed)}"
+    files = [name for name, found in (("sitemap.xml", data.sitemap_found),
+                                      ("security.txt", data.security_txt_found)) if found]
+    if files:
+        yield f"    also found: {', '.join(files)}"
+    if data.absent_files:
+        yield f"    not published: {', '.join(data.absent_files)}"
+    if data.unread_files:
+        yield (f"    could not be read: {', '.join(data.unread_files)}"
+               + (". Without robots.txt, no linked pages are visited" if "robots.txt" in data.unread_files else ""))
+    for host in data.blocked_redirects:
+        yield f"    It redirects to {host}, which is not registered. If it is yours: taoyan target add {host}"
+    for host in sorted({urlsplit(p.url).hostname for p in data.pages} - {urlsplit(data.base).hostname}):
+        yield f"    It redirects to {host}, which has its own entry. To map that site: taoyan recon {host}"
+
+
+def _page(p: PageFact) -> Iterator[str]:
+    yield f"    {p.url}  {p.error if p.status is None else p.status}" + (f"  {p.title.value}" if p.title else "")
+    if p.redirect_to:
+        why = "robots.txt disallows it" if p.redirect_disallowed else p.redirect_refused and p.redirect_refused.value
+        refused = f"  (not followed: {why})" if why else ""
+        yield f"      redirects to {p.redirect_to.value}{refused}"
+    if p.technologies:
+        yield f"      technology: {_joined(p.technologies)}"
+    if p.missing_security_headers:
+        yield f"      missing security headers: {', '.join(p.missing_security_headers)}"
+    for c in p.cookies:
+        flags = [name for name, on in (("Secure", c.secure), ("HttpOnly", c.http_only),
+                                       (f"SameSite={c.same_site}", c.same_site)) if on]
+        yield f"      cookie {c.name.value}: {', '.join(flags) or 'no protection flags'}"
+
+
+def _joined(texts: list[UntrustedText]) -> str:
+    return ", ".join(t.value for t in texts)
