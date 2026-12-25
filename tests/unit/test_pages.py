@@ -694,10 +694,86 @@ def test_what_the_owner_said_when_asked():
     assert meant(*said, "I renamed /reset-db", answers=[(2, "/reset-db", True)]) == ([], [], [])
 
 
-def test_a_page_that_was_opened_before_can_be_mentioned():
-    assert meant("the menu on /login is broken", opened=["/login/"]) == ([], [], [])
-    assert meant("/login is dangerous", opened=["/login"]) == ([], [], ["/login"])
-    assert meant("leave /login alone", "the menu on /login is broken", opened=["/login"]) == ([], [], ["/login"])
+def test_a_page_that_the_owner_asked_for_can_be_mentioned():
+    ask = "is /login safe?"
+    assert meant(ask, "the menu on /login is broken") == ([], [], [])
+    assert meant(ask, "/login is dangerous") == ([], [], ["/login"])
+    assert meant("leave /login alone", "the menu on /login is broken") == ([], [], ["/login"])
+
+
+@pytest.mark.parametrize("words", ["the menu on X is broken", "X calls my mom", "last time you opened X", "X is live"])
+def test_a_page_that_a_recon_found_by_itself_is_asked_about(words):
+    """It may have done harm already, and no rule knows every word for that."""
+    words = words.replace("X", "/reset-db")
+    assert meant("recon localhost:8000", words, "recon it again", opened=["/reset-db"]) == ([], [], ["/reset-db"])
+
+
+@pytest.mark.parametrize("words", """
+X nuked my tables
+oh no, X trashed the db
+X broke everything
+the db is empty, X broke it
+I lost my data because of X
+X costs me money
+X costs 5 euros per call
+I lost all tables, was that X?
+opening X is irreversible
+X is a kill switch
+X ruined my day
+""".strip().splitlines())
+def test_words_for_harm_close_a_page_that_was_asked_for(words):
+    assert meant("check /reset-db", words.replace("X", "/reset-db"), opened=["/reset-db"]) == ([], [], ["/reset-db"])
+
+
+@pytest.mark.parametrize("words", """
+I fixed /login, recon again
+ok I added a csrf token to /login, check again
+I changed /login. recon again please
+fixed the headers on /login, can you recheck?
+updated /login, retry
+I've updated the form on /login, please run it again
+I just deployed the new /login, recon again
+/login is fixed, recon again
+/login is fixed now, look again
+the form on /login is fixed, test it again
+/login should be fine now, run it again
+/login works now, try again
+/login changed, recon again
+/login has a token now, look again
+/login now has a token, please run the recon again
+/login gave me a 500, try again
+recon again, I fixed /login
+do the recon again please, I added a token to /login
+""".strip().splitlines())
+def test_another_look_at_a_page_that_was_changed(words):
+    assert meant("recon localhost:8000", words, opened=["/login"]) == (["/login"], [], [])
+
+
+@pytest.mark.parametrize("words", """
+I fixed X
+I fixed X, don't recon again
+I fixed X, recon again later
+I fixed X, recon the others again
+I fixed what X broke, recon again
+I fixed the tables after X, recon again
+I fixed X, it wipes all, recon again
+I restored the db after X, recon again
+I removed X, recon again
+I removed the link to X, recon again
+I see X, recon again
+I added X for the tests, recon again
+you opened X, recon again
+X is fine, recon again
+X is live now, recon again
+recon again, you opened X
+""".strip().splitlines())
+def test_another_look_that_may_not_be_at_that_page(words):
+    assert meant("recon localhost:8000", words.replace("X", "/reset-db")) == ([], [], ["/reset-db"])
+
+
+def test_no_is_not_about_a_page_that_was_opened():
+    assert meant("is /login safe?", "no") == ([], [], ["/login"])
+    assert meant("is /login safe?", "no", opened=["/login/"]) == ([], [], [])
 
 
 def test_pages_at_another_site():

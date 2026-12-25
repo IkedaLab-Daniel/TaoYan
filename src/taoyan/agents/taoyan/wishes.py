@@ -63,7 +63,7 @@ def wishes(messages: Sequence[str], site: str, opened: Collection[str] = (),
                     put(unclear, path)
                 elif said is Said.asked:
                     put(wanted, path)
-                elif key not in wanted and key not in known:
+                elif key not in wanted:
                     put(unclear, path)
         for number, path, yes in answers:
             if number == i:

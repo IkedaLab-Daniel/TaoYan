@@ -67,7 +67,16 @@ _TELLS = re.compile(
     rf"something(?: is|s)? {_ODD} (?:with|on|at|in) {_FORM}?{_PAGE}|{_FORM}{_PAGE} (?:is|looks|seems) {_ODD}|"
     rf"{_PAGE} (?:(?:is|looks|seems|might be|may be|could be) (?:vulnerable|insecure|unprotected|not (?:csrf |xss )?"
     r"(?:protected|secured?))|(?:looks|seems) (?:weird|strange|odd))|"
-    rf"{_FORM}?{_PAGE} (?:{_HAS}|(?:may|might|could|must|should) have|shows|gives|returns|throws|is missing)(?: me| us)? {_THING})$")
+    rf"{_FORM}?{_PAGE} (?:(?:now )?{_HAS}|(?:may|might|could|must|should) have|shows|g[ai]ves?|returns|throws|is missing)(?: me| us)? {_THING})"
+    r"(?: now)?$")
+# `I fixed /x, recon again` wants to know how /x is now.
+_CHANGES = "fixed changed updated added deployed renamed patched repaired improved secured put made built wrote created moved installed".split()
+_CHANGED = re.compile(LEAD + rf"(?:(?:i|ive) (?:(?:just|have|ve|already|also|recently|now) )*(?:{'|'.join(_CHANGES)})|{'|'.join(_CHANGES[:10])})\b")
+_IS_CHANGED = re.compile(LEAD + rf"{_FORM}?{_PAGE} (?:(?:is|should be) fixed(?: now)?|(?:has )?changed|"
+                                rf"(?:(?:is|should be) {_STATE}|works|should work) now)$")
+_AGAIN = re.compile(LEAD + r"(?:(?:recon|reconn|check|test|look|try|run|do|start|repeat|verify)(?: (?:it|this|that|at it|everything|"
+                           r"(?:the|a|your|my) (?:recon|check|test|look|site|app|page)))? (?:again|once more)|"
+                           r"(?:recheck|retest|retry|rerun)(?: (?:it|this|that|everything))?)(?: (?:now|please|pls|plz|thanks))*$")
 _VERIFIES = re.compile(LEAD + rf"(?:check|verify|confirm|test)(?: that)? {_FORM}?{_PAGE} (?:(?:is|are) {_STATE}|{_HAS} {_THING})$")
 # Where the owner cannot get, or can although nobody should.
 _WHY = re.compile(LEAD + rf"why (?:can|cant|could|couldnt) (?:i|we|(?:some|any)(?:one|body)) (?:not )?(?:open|see|reach|access|load|"
@@ -87,6 +96,8 @@ _ACTING = re.compile(
            r"(?:open|visit|load|fetch|hit|call|go|use|touch|run|look)\b|"
            r"\b(?:opened|visited|requested|triggered|touched|called|crawled|scanned|looked|linked|(?:shows?|comes?) up|"
            r"crawlers?|bots?|robots?|spiders?|scanners?|prefetch\w*)\b)")
+_SAYS_SO = re.compile(LEAD + r"i (?:(?:just|also|already|always|often|can|do) )*(?:see|open|check|visit|view|browse|read|find|load|"
+                             r"fetch|test|try|show)\b")
 # An order that opens a page again which was left alone. A question about it does not.
 _REOPENS = re.compile(rf"(?:^{LEAD}|\b(?:and|then) )(?:{OPEN}|check(?: out)?|recheck|test|retest|recon|crawl|inspect|try|attack|examine|"
                       rf"review|audit|analy[sz]e|include|look at|(?:take|have) a (?:closer |good )?look at) {SOME}")
@@ -103,8 +114,8 @@ def only_pages(part: Part) -> bool:
 
 def is_understood(part: Part) -> bool:
     """Whether it is an order, a question, a hint, only names or only polite."""
-    return any(p.match(part.text) for p in (_ORDER, _HINT, _TELLS, _WHY)) or is_about_a_site(part) or _only_names(part) or (
-        POLITE.fullmatch(part.text) is not None)
+    return any(p.match(part.text) for p in (_ORDER, _HINT, _TELLS, _WHY, _CHANGED, _IS_CHANGED, _AGAIN)) or is_about_a_site(part) or (
+        _only_names(part) or POLITE.fullmatch(part.text) is not None)
 
 
 def is_order(part: Part) -> bool:
@@ -120,9 +131,11 @@ def asks_for(part: Part, i: int) -> bool:
     if any(p.match(part.text) for p in (_TELLS, _VERIFIES, _WHY)):
         return True
     before = _words(part, 0, i)
-    question = 0 if is_question(part) and not is_order(part) else next((k for k, word in enumerate(before) if word in _ASKS), len(before))
+    question = 0 if is_question(part) and not is_order(part) else next(
+        (k for k, word in enumerate(before) if word in _ASKS and not (k and before[k - 1] in _CHANGES)), len(before))    # `I fixed what /x did`
     nearest = next((k for k in reversed(range(len(before))) if before[k] not in _SKIPPED), None)
-    if nearest is None or _ACTING.match(part.text) or not _are_known(before[:question]) or not (
+    if nearest is None or _ACTING.match(part.text) or not _are_known(before[:question]) or before[nearest] in _ASKS and nearest < question or (
+            _SAYS_SO.match(part.text) and nearest and before[nearest] in _STEPS) or not (
             before[nearest] in _ASKING or _WHAT_WE_SEE.match(part.text) or (
                 before[nearest] in _PARTS and (before[-1] == "of" or question < nearest))):
         return False
@@ -134,6 +147,17 @@ def asks_for(part: Part, i: int) -> bool:
 def only_mentions(part: Part, i: int) -> bool:
     """Whether it says nothing special about the path at `i`, as in `I just fixed /x`."""
     return is_understood(part) and _are_known(_words(part, 0, i)) and _goes_on(part, i)
+
+
+def says_it_changed(part: Part, i: int) -> bool:
+    """`I fixed /x` or `/x is fixed`"""
+    return _IS_CHANGED.match(part.text) is not None or (_CHANGED.match(part.text) is not None and _are_known(_words(part, 0, i)) and
+                                                        all(word in _AFTER for word in _words(part, i + 1)))
+
+
+def asks_again(part: Part) -> bool:
+    """`recon again`, of all that was changed"""
+    return "/" not in part.plain and _AGAIN.match(" ".join(_words(part, 0))) is not None
 
 
 def asks_about_it(part: Part) -> bool:

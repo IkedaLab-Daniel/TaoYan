@@ -63,6 +63,9 @@ _LIMIT = re.compile(
     r"\b(?:delet|wip|eras|remov|destroy|drop|reset|clear|truncat|kill|shut|charg|trigger|send|publish|purchas)"
     r"(?:e?s|p?p?ing|t?ing)\b|\bempt(?:ies|ying)\b|\bcharged\b|(?<!\bi )\b(?:wiped|erased|destroyed|deleted|dropped|emptied)\b|"
     r"\b(?:will|would|could|can|may|might|to) (?:delete|wipe|drop|destroy|erase|reset|remove|clear|empty|kill|break|crash|shut)\b|"
+    r"\bnuk(?:e|es|ed|ing)\b|\btrash(?:es|ed|ing)\b|\bruin|/ broke\b|\bbroke (?:it|my|the|our|everything|all)\b|\birreversib|"
+    r"\bkill[ -]?switch|\blost (?:(?:my|the|our|all|some|its) )*(?:data|tables?|db|databases?|everything|files?|records?|users?|rows?)\b|"
+    r"\bcosts? (?:me|us|money|real|\W?\d)|"
     r"\b(?:does|do|did|can|could|would|will) (?:[\w/]+ ){1,4}?(?:delete|wipe|drop|destroy|erase|reset|remove|empty|kill|break|crash|"
     r"shut|charge|truncate|purge)\b(?! (?:the|its|my) (?:tokens?|forms?|sessions?|cookies?|fields?|passwords?)\b)")
 # `no scan`, `is it ok to not open it`

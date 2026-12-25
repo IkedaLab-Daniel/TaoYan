@@ -10,6 +10,7 @@ from urllib.parse import quote, urlsplit
 
 from taoyan.agents.taoyan.asking import (
     asks_about_it,
+    asks_again,
     asks_for,
     is_about_a_site,
     is_order,
@@ -18,6 +19,7 @@ from taoyan.agents.taoyan.asking import (
     only_pages,
     orders_it,
     reopens,
+    says_it_changed,
 )
 from taoyan.agents.taoyan.exclusions import (
     DO,
@@ -134,6 +136,8 @@ class _Reader:
         self._last: list[str | None] = list(before)     # what `it` and `them` can mean. None is a page of another site
         self._mentioned: list[str] = []                 # what `is it safe?` can ask for
         self._nearest = list(before[-1:])               # what `check it` means
+        self._changed: list[str] = []                   # what `recon again` is about,
+        self._again = False                             # if the message says that too
         self._understood = True
         self._limited = False       # something is not wanted, until something new begins
         self._complete = False      # the last sentence left pages alone, and nothing else
@@ -181,6 +185,9 @@ class _Reader:
                     said = Said.named
                 if found.here or (found.can_be and (said is Said.left or (said is Said.limited and found.sure))):
                     self._read.note(found.path, said)
+            if asked:
+                self._changed += [found.path for found in paths[k] if found.here and says_it_changed(part, found.at)]
+                self._again = self._again or asks_again(part)
             if paths[k] and not self._pasted:
                 self._mentioned = [found.path for found in paths[k] if found.here and not limited and only_mentions(part, found.at)]
                 self._nearest = [found.path for found in paths[k] if found.here][-1:]
@@ -193,6 +200,8 @@ class _Reader:
 
     def finish(self) -> Read:
         found = self._read
+        for path in self._changed if self._again else ():
+            found.note(path, Said.asked)
         if self._whole:
             for _, path in list(found.pages.values()):
                 found.note(path, Said.limited)
