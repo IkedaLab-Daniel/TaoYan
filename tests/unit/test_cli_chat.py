@@ -1025,7 +1025,8 @@ def test_a_recon_without_a_model_would_not_know_the_wishes(talk, words, hinted):
 # --- by name ---
 
 
-@pytest.mark.parametrize("message", ["Daisy, scan my network", "daisy scan my network", "Hey Dandelion! Recon our network please", "scan my network, Daisy"])
+@pytest.mark.parametrize("message", ["Daisy, scan my network", "daisy scan my network", "Hey Dandelion! Recon our network please",
+                                     "scan my network, Daisy"])
 def test_who_should_do_it_needs_no_thought(talk, lan, message):
     """One question, whether the devices are the owner's. The model only says what was found."""
     model = Talker(reply("Three devices."))
@@ -1033,7 +1034,8 @@ def test_who_should_do_it_needs_no_thought(talk, lan, message):
     assert r.output.count("[y/N]") == 1 and f"{NET}: 3 devices" in r.output and "come from a step" in model.users(Move)[0]
 
 
-@pytest.mark.parametrize("message", ["Dandelion, recon {} but leave /reset-db alone", "dandelion recon {} but never open /reset-db", "recon {}, but leave /reset-db alone, Dandelion"])
+@pytest.mark.parametrize("message", ["Dandelion, recon {} but leave /reset-db alone", "dandelion recon {} but never open /reset-db",
+                                     "recon {}, but leave /reset-db alone, Dandelion"])
 def test_what_is_left_alone_by_name(trap, message):
     model = Talker(steps=[page("/go"), page("/reset-db"), page("/shop/reset-db")])
     r = trap(model, message.format(trap.at))

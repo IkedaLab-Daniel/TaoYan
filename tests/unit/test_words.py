@@ -116,7 +116,8 @@ def test_what_is_left_without_the_limits():
     # at the end
     ("no, TaoYan!", "no!"), ("no taoyan", "no"), ("Yes Daisy.", "Yes."), ("is /login safe, TaoYan?", "is /login safe?"),
     ("leave /x alone, Dandelion", "leave /x alone"), ("thanks daisy", "thanks"), ("absolutely not TaoYan", "absolutely not"),
-    ("don't attack it TaoYan!", "don't attack it!"), ("leave /x alone dandelion", "leave /x alone"), ("check /x, nothing else daisy", "check /x, nothing else"), ("Daisy, scan it again please, Daisy!", "scan it again please!"),
+    ("don't attack it TaoYan!", "don't attack it!"), ("leave /x alone dandelion", "leave /x alone"),
+    ("check /x, nothing else daisy", "check /x, nothing else"), ("Daisy, scan it again please, Daisy!", "scan it again please!"),
 ])
 def test_a_name_says_nothing_about_what_is_wanted(message, rest):
     assert unaddressed(message) == rest
@@ -148,7 +149,8 @@ def test_a_name_that_says_something_stays(message):
     assert unaddressed(message) == message
 
 
-@pytest.mark.parametrize("text", ["taoyan " * 20_000, "hey" + " " * 100_000 + "x", "no" + " " * 100_000 + "x", "a, " * 50_000], ids=["names", "spaces", "end", "commas"])
+@pytest.mark.parametrize("text", ["taoyan " * 20_000, "hey" + " " * 100_000 + "x", "no" + " " * 100_000 + "x", "a, " * 50_000],
+                         ids=["names", "spaces", "end", "commas"])
 def test_a_name_is_found_in_a_moment(text):
     begin = time.perf_counter()
     unaddressed(text)

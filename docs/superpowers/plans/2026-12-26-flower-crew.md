@@ -79,9 +79,10 @@ pass of fixes, and the whole suite again.
   - the model is asked as often as in a plain chat, and sees the greeting and the remark;
   - "yes" after a remark that asks something opens the same pages as without it;
   - a plain chat asks for `Move` without a character, and prints what it printed before.
-- [x] **6. Calling them by name.** `words.NAMES`, `words.unaddressed(message) -> str` without `Daisy,` or `Hey Dandelion:` at
-  its beginning, and without `, Daisy` at its end. `Session` and `Chat.typed()` use it, `Chat.messages` keeps the name. `orders._HEAD` takes all names, so that
-  no comma is needed. Tests, `test_words.py`, `test_orders.py`, `test_cli_chat.py`:
+- [x] **6. Calling them by name.** `words.NAMES`, `words.unaddressed(message) -> str` without `Daisy,` or `Hey
+  Dandelion:` at its beginning, and without `, Daisy` at its end. `Session` and `Chat.typed()` use it, `Chat.messages`
+  keeps the name. `orders._HEAD` takes all names, so that no comma is needed. Tests, `test_words.py`, `test_orders.py`,
+  `test_cli_chat.py`:
   - the names are those of the crew that is awake;
   - every message in the tests of the rules means the same with a name in front;
   - `daisy.local`, `daisy:8000`, `Daisy is my server` and `Daisy` alone stay as they are;

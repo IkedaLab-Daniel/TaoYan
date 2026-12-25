@@ -257,7 +257,8 @@ def test_when_in_doubt_the_model_is_asked(message):
     ("look at 192.168.64.5:8000 and scan 192.168.64.5", True, False), ("look at it, then scan the ports and services of 192.168.64.5", True, False), ("which ports of 192.168.64.5 are open?", True, False),
     ("Dandelion, look at localhost:8000 and then daisy scan my network", False, True),
     # not these
-    ("just look at 192.168.64.5:8000, no scan please", False, False), ("look at it, Daisy scans my network later", False, False), ("recon 192.168.64.5:8000 but do not scan my network", False, False),
+    ("just look at 192.168.64.5:8000, no scan please", False, False), ("recon 192.168.64.5:8000 but do not scan my network", False, False),
+    ("look at it, Daisy scans my network later", False, False),
     ("look at 192.168.64.5:8000, my shop for smart home devices", False, False), ("it lists the wifi routers that I sell", False, False),
     ("192.168.64.5:8000 shows which ports my app uses", False, False), ("what did the last scan of my network find?", False, False),
     ("look at the MacBook too", False, False), ("Hello", False, False), ("look at it. If it is up, scan my network", False, False),

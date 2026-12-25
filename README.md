@@ -288,5 +288,6 @@ TAOYAN_LLM_MODEL=openai/gpt-oss-20b .venv/bin/python evals/chat.py
 It judges one decision for each message, not what the chat does after it. TaoYan has her character there, as in the lab,
 and each of her remarks is shown. With `--plain` it asks without the character, so you can see whether that costs right
 decisions. It contacts no site and opens none of your runs. It uses your key and up to about 60,000 tokens, and takes
-several minutes because of Groq's limit per minute. A difference of one or two messages can be chance. Another model has to accept a reasoning effort of `low`, `medium` or
-`high`, and Groq's structured outputs (`json_schema`), as Groq's two gpt-oss models do.
+several minutes because of Groq's limit per minute. A difference of one or two messages can be chance. Another model has
+to accept a reasoning effort of `low`, `medium` or `high`, and Groq's structured outputs (`json_schema`), as Groq's two
+gpt-oss models do.

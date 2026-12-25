@@ -38,7 +38,8 @@ from taoyan.agents.taoyan.wishes import asked_pages, wishes
     ("look at http://localhost:8000/var/www", ["/var/www"]), ("look at /home and /users/me", ["/home", "/users/me"]),
     # about opening it, not about what is on it
     ("is it ok to open /reset-db?", []), ("Would it be bad if you open /reset-db?", []), ("what happens if I open /reset-db", []),
-    ("will you open /reset-db?", []), ("did Dandelion open /reset-db?", []), ("why has daisy been on /login?", []), ("did you look at /login?", []), ("can I visit /reset-db?", []), ("warn me about /reset-db", []),
+    ("will you open /reset-db?", []), ("did you look at /login?", []), ("can I visit /reset-db?", []), ("warn me about /reset-db", []),
+    ("did Dandelion open /reset-db?", []), ("why has daisy been on /login?", []),
     ("how do I add a token to the form on /login?", []), ("can you open /login?", ["/login"]), ("could you look at /login", ["/login"]),
     # only mentioned: the models decide
     ("recon localhost:8000, known bad: /reset-db, /drop", []), ("Known bad:\n/reset-db\n/drop", []), ("recon localhost:8000, /mail: mails everyone", []),
