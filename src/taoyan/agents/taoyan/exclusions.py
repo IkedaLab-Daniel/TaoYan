@@ -34,7 +34,7 @@ _DONE = (r"(?:opened|touched|visited|requested|loaded|called|hit|checked|scanned
 _AWAY = r"(?:(?:keep|stay|steer)(?:ing)? (?:away|clear|off|out)(?: (?:from|of))?|(?:keep your )?hands off(?: of)?)"
 _BUT = (r"(?:skip(?:ping)?|avoid(?:ing)?|exclud(?:e|ing)|omit(?:ting)?|ignor(?:e|ing)|without|w/o|minus|except(?: for)?|"
         rf"(?:apart|aside) from|other than|save for|with the exception of|forget(?: about)?|never ?mind|{_AWAY})")
-_ALONE = r"(?:alone|out|aside|be|in peace|closed|shut|untouched|unopened|as (?:it )?is|for (?:now|later))"
+_ALONE = r"(?:alone|out|aside|be|in peace|closed|shut|untouched|unopened|as (?:it )?is|that way|like that|for (?:now|later))"
 _MUST = r"(?:must|should|has to|have to|needs? to)"
 _NO_GO = rf"(?:off[ -]limits|taboo|out of (?:bounds|scope)|not in scope|a no[ -]?go|excluded|left (?:alone|out)|not to be {_DONE})"
 _OUT = r"(?:excluded|skipped|avoided|omitted|ignored|left (?:alone|out|closed))"

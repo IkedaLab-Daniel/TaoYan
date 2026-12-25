@@ -52,7 +52,9 @@ _ABOUT_SCANS = _SCANS | frozenset("""no not dont do never need want to run start
 # What refuses the pages that were talked about: `no`, `better not`, `just kidding`.
 _REFUSAL = frozenset("""no nope nah not never dont do nto don it that this them these those yet now wait stop hold on please better
     rather lets let us never mind forget leave alone cancel open touch sorry hm hmm oh ok okay well but and just kidding joking
-    scratch strike nvm undo thanks thank thx you need needed necessary thats its""".split())
+    scratch strike nvm undo thanks thank thx you need needed necessary thats its negative none nothing absolutely definitely way
+    chance god hell""".split())
+_NOES = frozenset("no nope nah not never dont nto negative none nothing".split())
 _AGREED = frozenset("""yes yeah yep yup sure ok okay right alright exactly correct good fine great absolutely definitely of course please
     do that it so thanks thank thx you and""".split())
 _IT = re.compile(r"\b(?:it|that|this|them|these|those|both|ones?)\b")
@@ -178,12 +180,14 @@ class _Reader:
         self._mentioned: list[str] = []                 # what `is it safe?` can ask for
         self._nearest: list[str] = []                   # what `check it` means
         self._words: set[str] = set()
+        self._hesitates = False
         self._changed: list[str] = []                   # what `recon again` is about,
         self._again = False                             # if the message says that too
         self._understood = True
         self._limited = False       # something is not wanted, until something new begins
         self._complete = False      # the last sentence left pages alone, and nothing else
-        self._explains = False      # it ended with something that is left alone, so `it wipes all` can be the reason
+        # Something was left alone or offered right before, so `it wipes all` can be the reason.
+        self._explains = offered.asks or offered.leaves
         self._whole = False         # a sentence without a page limits all pages of the message
         self._rest: list[str] = []
         self._shorter = False
@@ -198,6 +202,7 @@ class _Reader:
     def sentence(self, parts: Sequence[Part], list_follows: bool) -> None:
         mark = "?" if any(part.asks for part in parts) else "."
         self._words.update(word for part in parts for word in part.plain)
+        self._hesitates = self._hesitates or any(limits(part) or re.search(LATER, part.text) for part in parts)
         if is_request(parts[0]):
             parts = [replace(part, asks=False) for part in parts]
         paths = [self._paths(part) for part in parts]
@@ -274,15 +279,15 @@ class _Reader:
         """What the message says about the pages that TaoYan offered. It can only close them."""
         if self._offered.leaves:
             return Said.left if self._words <= _AGREED else Said.limited
-        if self._offered.asks and self._read.refuses:
-            return Said.left if self._words <= _REFUSAL else Said.limited       # `no, look at /login`
-        return None
+        if self._offered.asks and self._words <= _REFUSAL and not self._words.isdisjoint(_NOES):
+            return Said.left
+        return Said.limited if self._offered.asks and self._hesitates else None         # `no, look at /login`
 
     def _limits_all(self, parts: Sequence[Part], paths: Sequence[Sequence[_Path]], excluded: Sequence[Excluded]) -> tuple[bool, bool]:
         """Whether a part without a page limits the whole sentence, and whether something is left alone that a reason can be
         about. Notes what is left alone as `it`, and other limits."""
         stopped = noted = named = reason = False
-        explained = any(here.pages for here in excluded) or (self._explains and gives_a_reason(parts[0]))
+        explained = any(here.pages for here in excluded) or (self._explains and any(map(gives_a_reason, parts)))
         refused: list[str | None] = []
         for part, found, here in zip(parts, paths, excluded):
             sure = [f.path if f.here or f.can_be else None for f in found if f.sure]

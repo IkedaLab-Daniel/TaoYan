@@ -898,7 +898,7 @@ def trap(talk):
 
 
 CLOSED = "left alone, as you asked: /reset-db (also /shop/reset-db)"
-ASKED = "You named /reset-db. Open it too? [y/N]"
+ASKED = "Not sure about /reset-db. Open it too? [y/N]"
 
 
 @pytest.mark.parametrize("steps", [
@@ -949,7 +949,7 @@ def test_first_whose_machine_it_is(talk):
 def test_one_question_for_all_pages(trap):
     trap(Talker(look(None)), f"/a wipes all, /reset-db too, and /users/{{id}}/delete is dangerous. {trap.at}", "y")
     r = trap(Talker(look(None)), f"/a wipes all, /reset-db too, and /users/{{id}}/delete is dangerous. {trap.at}", "y")
-    assert "You named /a, /reset-db and /users/*/delete. Open them too? [y/N]" in r.output and r.output.count("[y/N]") == 1
+    assert "Not sure about /a, /reset-db and /users/*/delete. Open them too? [y/N]" in r.output and r.output.count("[y/N]") == 1
     assert [p for p in trap.opened() if p != "/"][:2] == ["/a", "/reset-db"] and not any("*" in p or "%2A" in p for p in trap.opened())
 
 

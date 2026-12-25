@@ -166,11 +166,11 @@ class Session:
                       [(number, path, yes) for number, at, path, yes in self._answers if at == site or not yes], self._chat.replies())
 
     def _decided(self, site: str) -> Wishes:
-        """The same, after the owner was asked about the pages that they only named."""
+        """The same, after the owner was asked about the pages that their words leave open."""
         found = self._wishes(site)
         if not found.unclear:
             return found
-        yes = is_yes(f"You named {_named(found.unclear)}. Open {'it' if len(found.unclear) == 1 else 'them'} too?")
+        yes = is_yes(f"Not sure about {_named(found.unclear)}. Open {'it' if len(found.unclear) == 1 else 'them'} too?")
         self._answers += [(len(self._chat.typed()), site, path, yes) for path in found.unclear]
         return self._wishes(site)
 

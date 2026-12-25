@@ -687,6 +687,7 @@ def talked(*lines, **more):
 
 @pytest.mark.parametrize("reply, answer", [
     ("There is a link to /reset-db. Shall I open it?", "no"), ("Shall I open /reset-db?", "no thanks"), ("Shall I open /reset-db? It looks like a reset.", "nope, better not"),
+    ("Shall I open /reset-db?", "no way"), ("Shall I open /reset-db?", "absolutely not"), ("Shall I open /reset-db?", "negative"), ("/reset-db was not opened.", "keep it that way"),
     ("Do you want me to look at /reset-db?", "no, leave it alone"), ("The site links to /reset-db.", "don't open that"), ("I can look at /about and /reset-db next.", "leave them alone"),
     ("There is /reset-db, linked from /about. Do you want me to open that page?", "No!"), ("Shall I open /reset-db? Or scan your network?", "no"),
     ("/reset-db seems to delete data. Should I leave it alone?", "yes"), ("Should I leave /reset-db alone?", "yes please"), ("I would leave /reset-db alone, ok?", "ok, thanks")])
@@ -700,6 +701,24 @@ def test_an_answer_can_leave_a_page_alone_that_taoyan_named(reply, answer):
     ("Shall I open /about?", "yes"), ("Shall I open /about?", "what is on it?"), ("Shall I open /about?", "Hello"), ("", "no"), ("Shall I open it?", "no")])
 def test_other_answers_leave_nothing_alone(reply, answer):
     assert talked("recon localhost:8000", ">" + reply, answer) == ([], [], [])
+
+
+@pytest.mark.parametrize("answer", ["it wipes the db", "hm, that would delete my data", "careful, it is live", "later", "no, that one wipes everything", "I'm not sure, it is dangerous"])
+def test_an_answer_that_sounds_like_a_limit(answer):
+    assert talked("recon localhost:8000", ">There is a link to /reset-db. Shall I open it?", answer) == ([], [], ["/reset-db"])
+
+
+@pytest.mark.parametrize("answer", ["no way", "absolutely not", "none", "god no", "nah", "no thanks"])
+def test_a_no_is_no_limit_for_the_model(answer):
+    assert wishes(["recon localhost:8000", answer], AT).limits == []
+
+
+def test_a_reason_in_an_answer_is_about_the_offered_page():
+    chat = {"messages": ["recon localhost:8000", "hm, that would delete my data"], "site": AT}
+    assert wishes(**chat, replies=["", "Shall I open /reset-db?"]).limits == []
+    assert wishes(**chat, replies=["", "Which site?"]).limits == ["hm, that would delete my data"]
+    more = wishes([AT, "no, it wipes all, and don't touch the shop"], AT, replies=["", "Shall I open /reset-db?"])
+    assert more.limits == ["no, it wipes all, and dont touch the shop"] and more.unclear == ["/reset-db"]
 
 
 def test_an_answer_that_is_not_clear():
