@@ -8,7 +8,7 @@ import re
 from taoyan.agents.taoyan.asking import is_about_a_site, only_pages
 from taoyan.agents.taoyan.front import Move
 from taoyan.agents.taoyan.pages import read
-from taoyan.agents.taoyan.targets import asks_for_scan, is_network, named_last, scan_target, typed_target
+from taoyan.agents.taoyan.targets import NETWORK, asks_for_scan, is_network, named_last, scan_target, typed_target
 from taoyan.agents.taoyan.words import (
     APP,
     LATER,
@@ -32,8 +32,7 @@ _HEAD = re.compile(r"(?:(?:hi|hey|hello|ok|okay|yes|now|then|so|and|also|please|
 _DEVICE = frozenset("""of on at in for the my our a an this please and all every open port ports services vm virtual machine
     device host computer laptop pc mac macbook server box kali linux ubuntu debian windows raspberry pi phone printer router tv
     nas other second new old own ip address local running""".split())
-_NETWORK = re.compile(r"\s+(?:(?:my|our|the|this|whole|entire|full|complete|home|local|own|all|every|for|of|in|on|devices?|"
-                      r"machines?|computers?|hosts?)\s+)*(?:networks?|wi-?fi|w?lan)\b", re.IGNORECASE)
+_NETWORK = re.compile(r"(?:\s+test\b[,.:]?(?:\s+attack\b)?)?\s+" + NETWORK, re.IGNORECASE)
 _PORT = re.compile(r"\W{0,3}(?:(?:on|at)\s+)?port\s*[:#]?\s*[0-9]+\b", re.IGNORECASE)
 # What can follow the target: each part of it has to be one of these, or a question about a page.
 _REQUEST = re.compile(r"(?:please|pls|plz|ok|okay|thanks)")
@@ -65,18 +64,19 @@ def order(message: str) -> Move | None:
     if head is None or len(named) > 1:
         return None
     scan, asks = head["verb"].lower() == "scan", head["asks"] is not None
+    # A recon of a network can only be a scan.
     if not named:
         network = _NETWORK.match(text, head.end())
         end = network.end() if network else head.end() if head["network"] else None
-        return Move(action="scan") if scan and end and _is_clear(text[end:], asks) else None
+        return Move(action="scan") if end and _is_clear(text[end:], asks) else None
     at = text.find(named[0])
     between, rest = text[head.end():at], text[at + len(named[0]):]
     a_network = is_network(named[0])
-    known = APP if not scan else _DEVICE | {"network", "wifi"} if a_network else _DEVICE
+    known = APP | _DEVICE | {"network", "wifi"} if a_network else _DEVICE if scan else APP
     if at < head.end() or not all(w in known for w in re.findall(r"[^\s,.:;!>`'\"*(-]+", between.lower())):
         return None
     if a_network:
-        return Move(action="scan", target=named[0]) if scan and _is_clear(rest, asks) else None
+        return Move(action="scan", target=named[0]) if _is_clear(rest, asks) else None
     site = typed_target(named[0], [text])
     if site is None:
         return None

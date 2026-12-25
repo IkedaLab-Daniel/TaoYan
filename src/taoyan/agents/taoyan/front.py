@@ -2,6 +2,7 @@
 it. This model cannot contact, register or remove anything."""
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Literal, Protocol
@@ -20,17 +21,17 @@ _MESSAGES, _LAST, _EARLIER, _LONGEST_HINT = 6, 1500, 350, 300
 
 _SYSTEM = (
     "You are TaoYan, an assistant that maps websites, lab machines and networks for the person who owns them. You talk "
-    "with the owner in a terminal: short, friendly, plain text without Markdown, in the owner's language. First note "
-    "what the owner wants, and what of that the results do not show. Then choose one action.\n"
+    "with the owner in a terminal: short, friendly, plain text without Markdown, and in English unless the owner writes in "
+    "another language. First note what the owner wants, and what of that the results do not show. Then choose one action.\n"
     "recon: the owner wants a website or web app looked at, tested or attacked, and named it. Give the target "
     "exactly as the owner typed it, such as localhost:8000. Choose it again for a page of that site that the results do "
     "not show, and when the owner agrees to a recon. If the owner asks something that needs a recon of a target they "
-    "named, choose it: do not ask whether you should. If they never named a target, reply and ask for it. Pages that the "
-    "owner wants left alone stay closed: the program sees to that, so choose recon as usual. Such a page is only opened if "
-    "the owner writes so, for example: open /admin\n"
+    "named, choose it: do not ask whether you should. If they never named a target, reply and ask for it, unless they mean "
+    "their network: that is a scan. Pages that the owner wants left alone stay closed: the program sees to that, so choose "
+    "recon as usual. Such a page is only opened if the owner writes so, for example: open /admin\n"
     "scan: the owner wants to know which devices are in their network, or which ports, services or versions a machine "
     "has. For one machine give its address exactly as the owner typed it. For the whole network, or a device whose "
-    "address they do not know, leave the target out.\n"
+    "address they do not know, leave the target out, and do not ask for it.\n"
     "open_run: the question is about one of the earlier runs in the list, and its results are not shown yet. Give its "
     "number. Runs made without AI (--no-ai) stay on the owner's computer and are never in the list; the owner can see "
     "them with the command: taoyan runs\n"
@@ -44,6 +45,10 @@ _SYSTEM = (
     "find pages that nothing links to. When asked for that, say so, and offer a recon or scan if it helps. "
     "Never say that you did or will do something yourself: the program starts it and shows it. " + DATA_RULE)
 _CORRECTION = "Your last answer was incomplete or not in the right form. Answer again.\n"
+_UNREADABLE = ("The owner cannot read your last answer, because it was not in the language of their messages. Answer again in "
+               "English.\n")
+# Letters that are not Latin. One alone can be part of a face, such as (^ω^).
+_OTHER_LETTERS = re.compile(r"[^\W\d_A-Za-z\u00aa\u00b5\u00ba\u00c0-\u024f\u1e00-\u1eff]{2,}")
 _ONLY_REPLY = "Choose reply now. Answer the owner's last message from what is known, and say what is still open.\n"
 AFTER_STEP = ("The results above come from a step for the owner's last message. If they answer it, choose reply and answer "
               "it. If not, choose the step that is still missing.\n")
@@ -97,7 +102,7 @@ class Chat:
         return found
 
 
-def front_prompt(chat: Chat, runs: Sequence[str], corrected: bool = False, only_reply: bool = False,
+def front_prompt(chat: Chat, runs: Sequence[str], correction: str = "", only_reply: bool = False,
                  hint: str = "") -> tuple[str, str]:
     listed = "\n" + "\n".join(f"{i}. {cut(r, 120)}" for i, r in enumerate(runs, 1)) if runs else " none"
     before = f"Earlier runs:{listed}\n"
@@ -107,7 +112,7 @@ def front_prompt(chat: Chat, runs: Sequence[str], corrected: bool = False, only_
     after = ("Conversation:\n" + "".join(
         cut(f"{'Owner' if who == 'owner' else 'TaoYan'}: {_tidy(text)}", _LAST if i == newest else _EARLIER) + "\n"
         for i, (who, text) in enumerate(talk))
-             + hint + (_ONLY_REPLY if only_reply else "") + (_CORRECTION if corrected else ""))
+             + hint + (_ONLY_REPLY if only_reply else "") + correction)
     if chat.results:
         before += f"Results of the run of {chat.about}:\n<data>\n"
         after = "</data>\n" + after
@@ -119,12 +124,22 @@ def _tidy(text: str) -> str:
     return plain(" ".join(text.split()), _LAST)
 
 
+def _is_unreadable(text: str, chat: Chat, shown: str) -> bool:
+    """Whether `text` has words in letters that the owner never typed, such as Chinese ones. Those that are in `shown`, what
+    the model was given, can be a quote, such as the title of a page."""
+    return (not any(_OTHER_LETTERS.search(typed) for typed in chat.typed())
+            and any(word not in shown for word in _OTHER_LETTERS.findall(text)))
+
+
 def decide(model: Model, chat: Chat, runs: Sequence[str], only_reply: bool = False, hint: str = "") -> Move | None:
     """The model's answer to the last message, or None if it twice gave none that can be used. `hint` is what it is told
-    about the steps before."""
-    for corrected in (False, True):
+    about the steps before. A reply that the owner cannot read is sent back once: better than none."""
+    kept, correction = None, ""
+    for _ in range(2):
+        system, user = front_prompt(chat, runs, correction, only_reply, hint)
+        correction = _CORRECTION
         try:
-            move = model.ask(*front_prompt(chat, runs, corrected, only_reply, hint), Move, OUTPUT)
+            move = model.ask(system, user, Move, OUTPUT)
         except InvalidAnswer:
             continue
         if move.action == "reply":
@@ -134,6 +149,8 @@ def decide(model: Model, chat: Chat, runs: Sequence[str], only_reply: bool = Fal
         else:
             usable = {"scan": True, "recon": bool(move.target or chat.about or named_last(chat.typed())),
                       "open_run": move.run in range(1, len(runs) + 1)}[move.action]
-        if usable:
+        if usable and move.action == "reply" and _is_unreadable(move.text, chat, user):
+            kept, correction = move, _UNREADABLE
+        elif usable:
             return move
-    return None
+    return kept

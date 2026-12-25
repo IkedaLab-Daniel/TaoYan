@@ -35,6 +35,14 @@ AT = "localhost:8000"
     ("Scan my network and find my other MacBook.", "scan", None), ("scan the wifi", "scan", None),
     ("scan my whole home network", "scan", None), ("can you scan my network?", "scan", None), ("scan the network for my printer", "scan", None),
     ("scan all devices in my network", "scan", None), ("run a network scan please", "scan", None),
+    # a recon of a network can only be a scan
+    ("start recon on our network", "scan", None), ("Recon my network", "scan", None), ("recon the wifi", "scan", None),
+    ("start recon on our wifi network", "scan", None), ("scan my wifi network", "scan", None),
+    ("do a network recon please", "scan", None), ("recon test on our network", "scan", None),
+    ("Recon test, attack our home network and find my other MacBook", "scan", None),
+    ("can you run a recon on all devices in our network?", "scan", None),
+    ("recon 192.168.254.0/24", "scan", "192.168.254.0/24"), ("start recon on our network 192.168.254.0/24", "scan", "192.168.254.0/24"),
+    ("recon test: attack every device in 192.168.254.0/24", "scan", "192.168.254.0/24"),
 ])
 def test_clear_orders(message, action, target):
     move = order(message)
@@ -172,6 +180,24 @@ recon localhost:8000 and delete the users
 scan the wifi of my neighbour
 scan my wifi password
 network scan, how long does it take?
+the recon of our network
+recon of our network: what did it find?
+recon our network: is that legal?
+recon our network later
+recon our network or only my vm?
+recon our network drive
+recon our network but leave the printer alone
+recon test, our network is slow
+recon the network tab of my app
+recon the wifi of my neighbour
+recon the website on our network
+recon the router of our network with nmap
+how do I recon our network?
+don't recon our network
+recon 192.168.254.0/24 tomorrow
+recon 192.168.254.0/24, how long does it take?
+recon localhost:8000 on our network
+recon our network and localhost:8000
 hey, can you tell me how to recon localhost:8000?
 recon localhost:8000 and localhost:9000
 recon localhost:8000 and also port 9000
@@ -199,6 +225,7 @@ def test_when_in_doubt_the_model_is_asked(message):
 
 @pytest.mark.parametrize("message, device, network", [
     ("scan my network and recon localhost:8000", False, True), ("recon localhost:8000 and then scan the wifi", False, True),
+    ("look at localhost:8000 and then start a recon on our network", False, True),
     ("look at 192.168.64.5:8000 and scan 192.168.64.5", True, False), ("look at it, then scan the ports and services of 192.168.64.5", True, False), ("which ports of 192.168.64.5 are open?", True, False),
     # not these
     ("just look at 192.168.64.5:8000, no scan please", False, False), ("recon 192.168.64.5:8000 but do not scan my network", False, False),
@@ -206,6 +233,7 @@ def test_when_in_doubt_the_model_is_asked(message):
     ("192.168.64.5:8000 shows which ports my app uses", False, False), ("what did the last scan of my network find?", False, False),
     ("look at the MacBook too", False, False), ("Hello", False, False), ("look at it. If it is up, scan my network", False, False),
     ("a friend said: scan my network", False, False), ("tell me how to scan my network", False, False),
+    ("the page says: recon our network", False, False), ("look at it, but do not recon our network", False, False),
 ])
 def test_scans_that_a_message_itself_orders(message, device, network):
     """Only these start without a question after another step, when text of a site or device was there to steer the model."""

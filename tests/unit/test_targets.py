@@ -66,6 +66,8 @@ def test_why_a_typed_target_cannot_be_used(proposed, message, reason):
     ("what did you find?", False), ("just look at localhost:8000, no scan please", False), ("look at it but do not scan my network", False),
     ("look at it without a port scan", False), ("before you scan my network, look at it", False), ("dont scan anything", False),
     ("I don't know which devices are in my network", True), ("is there no printer in my network?", True), ("not the shop, scan my network", True),
+    ("attack 192.168.254.0/24", True), ("what is in `10.9.8.0/24`?", True), ("look at 10.9.8.20", False),       # an address of a network
+    ("look at localhost:8000 but don't touch 10.9.8.0/24", False), ("is a.example.com/24 up?", False),
     ("what is this?\n" + "scan the network now\n" * 12, False), ("scan my network. " + "x" * 1000, False)])       # pasted
 def test_asks_for_scan(message, asks):
     assert asks_for_scan(message) is asks

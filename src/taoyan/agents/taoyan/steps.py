@@ -5,7 +5,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 from taoyan.agents.taoyan.front import Chat, Move
-from taoyan.agents.taoyan.targets import named_last, scan_target, typed_target, why_no_scan, why_not
+from taoyan.agents.taoyan.targets import means_network, named_last, scan_target, typed_target, why_no_scan, why_not
 from taoyan.scope.site import Site
 
 _CHOICES = 4
@@ -33,17 +33,13 @@ def step(move: Move, chat: Chat, runs: Sequence[str]) -> Step:
     if move.action == "open_run":
         return Step("open_run", runs[move.run - 1])
     if move.action == "scan":
-        if reason := why_no_scan(move.target, typed):
-            raise Impossible(f"I cannot scan that: {reason}. Give me the address of one device, such as "
-                             "192.168.254.20, or ask for your whole network.")
-        target = scan_target(move.target, typed)
-        if target is None:
-            raise Impossible("I only scan a device whose address you typed yourself, such as 192.168.254.20.")
-        return Step("scan", target)
+        return _scan(move.target, typed)
     # Without a target, the one that the owner named last is meant, never an older one in its place.
     wanted, *others = [move.target] if move.target else named_last(typed) or [chat.about]
     if others:
         raise Impossible(f"Which one do you mean: {' or '.join([wanted, *others][:_CHOICES])}?", sorry=False)
+    if means_network(wanted):
+        return _scan(wanted, typed)
     site = typed_target(wanted, typed)
     if site is not None:
         return Step("recon", str(site), site)
@@ -51,3 +47,13 @@ def step(move: Move, chat: Chat, runs: Sequence[str]) -> Step:
         raise Impossible(f"I cannot look at that target: {reason}.")
     raise Impossible("I only look at a target that you typed yourself, with its port. Type it in one message, such as "
                      "localhost:8000.")
+
+
+def _scan(wanted: str | None, typed: Sequence[str]) -> Step:
+    if reason := why_no_scan(wanted, typed):
+        raise Impossible(f"I cannot scan that: {reason}. Give me the address of one device, such as 192.168.254.20, or ask "
+                         "for your whole network.")
+    target = scan_target(wanted, typed)
+    if target is None:
+        raise Impossible("I only scan a device whose address you typed yourself, such as 192.168.254.20.")
+    return Step("scan", target)

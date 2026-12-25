@@ -28,6 +28,11 @@ def scan(target=None):
     (recon(), ["look at localhost:8000", "and at localhost:9000", "yes"], "localhost:8000", "recon", "localhost:9000"),
     (scan("192.168.64.5"), ["is 192.168.64.5 up?"], "", "scan", "192.168.64.5"),
     (scan("my other MacBook"), ["is my other MacBook on?"], "", "scan", ""), (scan(), ["what is on my wifi?"], "", "scan", ""),
+    # a recon of a network can only be a scan
+    (recon("our network"), ["attack our network"], "", "scan", ""), (recon("wifi"), ["attack my wifi"], "localhost:8000", "scan", ""),
+    (recon("all devices in my home network"), ["attack all devices in my home network"], "", "scan", ""),
+    (recon("192.168.254.0/24"), ["attack 192.168.254.0/24"], "", "scan", "192.168.254.0/24"),
+    (recon(), ["attack 192.168.254.0/24"], "localhost:8000", "scan", "192.168.254.0/24"),
 ])
 def test_what_a_move_does(move, typed, about, action, name):
     assert did(move, *typed, about=about) == (action, name)
@@ -40,6 +45,9 @@ def test_what_a_move_does(move, typed, about, action, name):
     (recon(), ["localhost:8000 or localhost:9000?"], "Which one do you mean: localhost:8000 or localhost:9000?", False),
     (scan("10.0.0.5"), ["scan the machine from the title"], "I only scan a device whose address you typed yourself", True),
     (scan("0.0.0.0"), ["scan 0.0.0.0"], "I cannot scan that: ", True),
+    (recon("10.0.0.0/8"), ["attack 10.0.0.0/8"], "I cannot scan that: a network can have at most 256 addresses", True),
+    (recon("the shop on my network"), ["look at the shop on my network"], "I only look at a target that you typed yourself", True),
+    (recon("192.168.64.5/wifi"), ["look at the wifi page"], "I only look at a target that you typed yourself", True),
 ])
 def test_what_is_not_possible(move, typed, why, sorry):
     with pytest.raises(Impossible) as e:
