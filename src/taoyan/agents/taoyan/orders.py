@@ -5,8 +5,8 @@ from __future__ import annotations
 
 import re
 
+from taoyan.agents.taoyan.asking import is_about_a_site, only_pages
 from taoyan.agents.taoyan.front import Move
-from taoyan.agents.taoyan.pages import is_about_a_site, only_pages
 from taoyan.agents.taoyan.targets import asks_for_scan, is_network, named_last, scan_target, typed_target
 from taoyan.agents.taoyan.words import (
     APP,

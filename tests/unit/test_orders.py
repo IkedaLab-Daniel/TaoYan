@@ -4,7 +4,7 @@ import time
 import pytest
 
 from taoyan.agents.taoyan.orders import order, orders_scan
-from taoyan.agents.taoyan.pages import asked_pages
+from taoyan.agents.taoyan.wishes import asked_pages
 from taoyan.agents.taoyan.targets import asks_for_scan
 from taoyan.agents.taoyan.words import wanted
 

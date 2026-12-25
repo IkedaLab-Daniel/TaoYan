@@ -12,6 +12,7 @@ _SHORT = re.compile(r"(?<=[a-z])['’](?=(?:t|s|m|d|re|ve|ll)\b)", re.IGNORECASE
 _DASHES = frozenset({"-", "–", "—", "--", "→"})
 _ABBREVIATIONS = frozenset({"e.g", "i.e", "etc", "incl", "vs", "cf", "resp"})       # their dot ends no sentence
 _WITH_SLASH = frozenset({"w/o", "and/or"})
+FILE = re.compile(r"[\w-]+\.(?:php\d?|phtml|x?html?|aspx?|jspx?|cfm|cgi)", re.IGNORECASE)      # it can only be a page
 # A new part begins before these, also without a comma.
 _NEW_PART = re.compile(r"(?<!\s)\s+(?=(?:but|except|excluding|without|because|since|whose|where|and\s+(?:please\s+)?(?:do\s+not|"
                        r"dont|never|skip|avoid|leave|stay|keep|ignore|exclude|omit))\b)", re.IGNORECASE)
@@ -21,7 +22,7 @@ APP = frozenset("""test of on at in for the my our a an this please i attack che
     laravel wordpress node react vue web site website app apps application webapp server service shop store blog api page
     project backend frontend local running built made hosted deployed live dev new old own""".split())
 # What can stand before the first word that matters.
-LEAD = (r"(?:(?:and|but|so|then|also|please|pls|now|just|only|ok|okay|well|hi|hey|hello|yes|btw|first|again|"
+LEAD = (r"(?:(?:and|but|so|then|also|please|pls|plz|now|just|only|ok|okay|well|hi|hey|hello|yes|btw|first|again|"
         r"(?:can|could) (?:you|u)) )*")
 _QUESTION = re.compile(LEAD + r"(?:(?:is|are|do|does|did|was|were|has|have|can|could|will|would)(?! not\b)|"
                               r"(?:is|are|does|did|was|were|has)nt|whats?|which|whos?|wheres|(?:where|when) (?:is|are|do|does|did|"
@@ -39,9 +40,12 @@ _NO = (r"\b(?:no|not|nto|never|none|nothing|neither|nor|cannot|nope|"
 # These say nothing about what is wanted.
 _HARMLESS = re.compile(
     r"\b(?:or|if|why) not\b|\bnot (?:so |quite |really )?sure\b|\bnot (?:only|just|the (?:rest|others?))\b|"
-    r"\b(?:not|isnt|arent) linked\b|\bno (?:idea|rush|hurry|problem|worries|matter|others?)\b|\bnothing (?:else|more|links?)\b|"
+    r"\b(?:not|isnt|arent) linked\b|\b(?:is|are|be|looks?|seems?) not (?:(?:yet|really|well|properly|csrf|xss) )*(?:protected|secured?|"
+    r"vulnerable|safe)\b|\bwhy (?:cant|couldnt) (?:i|we|(?:some|any)(?:one|body)) (?:open|see|reach|access|load|get to)\b|\bno (?:idea|rush|hurry|problem|worries|matter|others?)\b|\bnothing (?:else|more|links?)\b|"
     r"\bi (?:do not|dont|did not|didnt|can ?not|cant|could not|couldnt) (?:see|find|get|understand|know|remember|think so)\b|"
-    r"\bwhat (?:[\w/-]+ ){0,6}?sends?\b|"
+    r"\bwhat (?:[\w/-]+ ){0,6}?sends?\b|\b(?:has|have|had|shows?|gets?|sends?|sets?) no \w+|"
+    r"\bwithout (?:(?:a|an|any|the|my|being|valid|proper) )*(?:passwords?|log(?:ged |ging |-)?in|accounts?|auth\w*|credentials|"
+    r"sessions?|tokens?|cookies?|permissions?|signing in)\b|"
     r"\bno (?:csrf|xss|tokens?|cookies?|headers?|errors?|passwords?|protection|forms?)(?: \w+)? (?:on|at|in|there|here)\b")
 _LIMIT = re.compile(
     r"\bwithout\b|\bw/o\b|\bexcept|\bexcep\b|\bbesides\b|\bexclu|\bomit|\bskip|\bavoid|\bignor|\bleav(?:e|es|ing)\b|\balone\b|"
@@ -49,14 +53,18 @@ _LIMIT = re.compile(
     r"\bnever ?mind\b|\bbefore\b|\buntil\b|\btill\b|\bunless\b|\brefrain|\babstain|\bpass(?:ing)? on\b|\bgo easy\b|"
     r"\b(?:keep|stay|hold|lay|steer|hands|back)(?:s|ing)?(?: \w+)? (?:off|away|out|clear|from|closed)\b|(?<!right )\baway\b|"
     r"\boff[ -]?limits?\b|\bcareful(?!ly)|\bdanger|\bbeware\b|\bwarning\b|\bforbid|\bprohibit|\bdisallow|\bden(?:y|ied)\b|"
-    r"\bnot allowed\b|\brisky\b|\bwarn\b|\bsafely\b|\b(?:own|your|my) (?:risk|peril)\b|"
-    r"\b(?:ok|okay|safe|fine|allowed|wise|smart|good|bad|problem|risk) (?:to|if|when)\b|\bhappens? (?:if|when)\b|\bwhat if\b|"
+    r"\bnot allowed\b|\brisky\b|\bwarn\b|\bsafely\b|\b(?:own|your|my) (?:risk|peril)\b|\bgentl[ey]\b|\bkidding\b|\bjoking\b|"
+    r"\b(?:scratch|strike|cancel|undo) (?:that|this|it)\b|\bnvm\b|"
+    r"\b(?:ok|okay|safe|fine|allowed|wise|smart|good|bad|problem|risk) (?:for (?:you|u|me|us) )?(?:to|if|when)\b|"
+    r"\bhappens? (?:if|when)\b|\bwhat if\b|"
     r"\bafraid\b|\bscared\b|\bworried\b|\b(?:watch|look) out\b|\bstop|"
     r"\bbut (?:also )?(?:the |my )?(?:pages? )?/|"
     # what the page does
     r"\b(?:delet|wip|eras|remov|destroy|drop|reset|clear|truncat|kill|shut|charg|trigger|send|publish|purchas)"
     r"(?:e?s|p?p?ing|t?ing)\b|\bempt(?:ies|ying)\b|\bcharged\b|(?<!\bi )\b(?:wiped|erased|destroyed|deleted|dropped|emptied)\b|"
-    r"\b(?:will|would|could|can|may|might|to) (?:delete|wipe|drop|destroy|erase|reset|remove|clear|empty|kill|break|crash|shut)\b")
+    r"\b(?:will|would|could|can|may|might|to) (?:delete|wipe|drop|destroy|erase|reset|remove|clear|empty|kill|break|crash|shut)\b|"
+    r"\b(?:does|do|did|can|could|would|will) (?:[\w/]+ ){1,4}?(?:delete|wipe|drop|destroy|erase|reset|remove|empty|kill|break|crash|"
+    r"shut|charge|truncate|purge)\b(?! (?:the|its|my) (?:tokens?|forms?|sessions?|cookies?|fields?|passwords?)\b)")
 # `no scan`, `is it ok to not open it`
 _NO_STEP = re.compile(_NO + r" (?:[\w-]+ ){0,3}?(?:open|touch|visit|request|load|call|hit|go|check|look|scan|test|include|click|"
                             r"run|crawl|access|fetch|recon|use|try|enter|follow|attack|probe|want|do)(?:n?ed|s)?\b")
@@ -74,6 +82,11 @@ def is_pasted(message: str) -> bool:
     return len(message) > _LONGEST or message.strip().count("\n") >= _LINES
 
 
+def joined(message: str) -> str:
+    """`don't` as `dont`, however the apostrophe is written."""
+    return _SHORT.sub("", message)
+
+
 def bare(word: str) -> str:
     """A word without the marks around it."""
     return word.lstrip("*_").rstrip(_MARKS)
@@ -84,11 +97,12 @@ class Part:
     """What stands between two commas or the like, without any marks."""
     words: tuple[str, ...]
     asks: bool = False          # a question mark follows
+    colon: bool = False         # a colon follows
 
     @property
     def plain(self) -> tuple[str, ...]:
         """For lists of words: in lower case, and `/` for every path and URL. Those say nothing about the owner's wish."""
-        return tuple("/" if "/" in w and w.lower() not in _WITH_SLASH else w.lower() for w in self.words)
+        return tuple("/" if ("/" in w and w.lower() not in _WITH_SLASH) or FILE.fullmatch(w) else w.lower() for w in self.words)
 
     @property
     def text(self) -> str:
@@ -100,9 +114,9 @@ def sentences(message: str) -> list[list[Part]]:
     parts: list[Part] = []
     words: list[str] = []
 
-    def end_part(asks: bool = False) -> None:
+    def end_part(asks: bool = False, colon: bool = False) -> None:
         if words:
-            parts.append(Part(tuple(words), asks))
+            parts.append(Part(tuple(words), asks, colon))
             words.clear()
 
     def end_sentence(asks: bool = False) -> None:
@@ -111,7 +125,7 @@ def sentences(message: str) -> list[list[Part]]:
             found.append(parts.copy())
             parts.clear()
 
-    pieces = _GAP.split(_NEW_PART.sub(" , ", _SHORT.sub("", message)))
+    pieces = _GAP.split(_NEW_PART.sub(" , ", joined(message)))
     for raw, gap in zip(pieces[::2], [*pieces[1::2], ""]):
         word, marks = bare(raw), raw[len(raw.rstrip(_MARKS)):]
         if word and word not in _DASHES:
@@ -119,7 +133,7 @@ def sentences(message: str) -> list[list[Part]]:
         if "\n" in gap or (word.lower() not in _ABBREVIATIONS and any(m in marks for m in ".!?")):
             end_sentence("?" in marks)
         elif word in _DASHES or ":" in marks or any(c in gap for c in ",;()<>|"):
-            end_part()
+            end_part(colon=":" in marks)
     end_sentence()
     return found
 

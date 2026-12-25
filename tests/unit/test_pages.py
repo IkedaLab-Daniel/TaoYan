@@ -1,7 +1,9 @@
-"""Which pages the owner's words ask for. When in doubt, none."""
+"""What the owner's words say about pages: which to open, which to leave alone, and when only the owner can tell."""
+import time
+
 import pytest
 
-from taoyan.agents.taoyan.pages import asked_pages
+from taoyan.agents.taoyan.wishes import asked_pages, wishes
 
 
 @pytest.mark.parametrize("message, pages", [
@@ -220,3 +222,533 @@ def test_a_page_of_another_site_is_not_asked_for_at_this_one():
     assert asked_pages(["is https://a.example.com/shop safe?", "yes"], "a.example.com") == ["/shop"]
     assert asked_pages(["is https://a.example.com/shop safe?", "yes"], "b.example.com") == []
     assert asked_pages(["is myvm.local:8000/shop safe?"], "localhost:8000") == []
+
+
+# --- which pages are left alone, and for which the owner is asked ---
+
+AT = "localhost:8000"
+
+
+def meant(*messages, site=AT, **more):
+    """What the messages say, as (asked, left alone, unclear)."""
+    found = wishes(messages, site, **more)
+    return found.asked, sorted(found.left_alone.paths), sorted(found.unclear)
+
+
+LEAVE = """
+leave X alone
+please leave X alone
+but leave X alone
+and leave X alone please
+leave the X page alone
+leave the page X alone, it deletes everything
+leave everything under X alone
+leave out X
+leave X out
+leave X out of it
+leave X closed
+leave alone X
+can you leave X alone?
+let X be
+don't open X
+dont open X
+don’t open X
+do not open X!!!
+DO NOT OPEN X
+never open X
+never ever open X
+please do not open X
+do nto open X
+don't open: X
+don't open e.g. X
+don't open X, it resets the database
+don't open X it resets the database
+don't open X because it resets the database
+don't open X until I say so
+don't open X under any circumstances
+don't open anything under X
+don't open the page at X
+don't open the X page
+don't you dare open X
+don't touch X
+don't visit X
+don't go to X
+don't go anywhere near X
+don't call X
+don't request X
+don't click on X
+don't look at X
+don't check X
+you must not open X
+you should not open X
+you should never open X
+I want you to never open X
+I want you to leave X alone
+make sure you don't open X
+make sure not to open X
+make sure to leave X alone
+don't forget to leave X alone
+remember to skip X
+skip X
+skip the X page
+and skip X
+skipping X
+avoid X
+avoid opening X
+while avoiding X
+ignore X
+exclude X
+excluding X
+omit X
+except X
+except for X
+everything except X
+check everything except X
+everything but X
+open all pages but X
+any page but X
+all pages other than X
+everything apart from X
+without X
+without opening X
+w/o X
+minus X
+but not X
+just not X
+(no X)
+stay away from X
+and stay out of X
+, keep off X
+keep away from X
+keep your hands off X
+hands off X
+hands off of X
+steer clear of X
+with the exception of X
+never mind X
+forget X
+X is off limits
+X is off-limits
+X must not be opened
+X mustn't be opened
+X should not be visited
+X should never be opened
+X must stay closed
+X stays closed
+X is not to be opened
+keep X closed
+Off limits: X
+Do not open: X
+Skip: X
+Hands off: X
+Excluded: X
+X wipes the database so do not open it
+X wipes the database, don't open it
+X wipes the database. Don't open it!
+There is a page X. Leave it alone.
+Check X. No, leave that one out for now.
+skip the reset page (X)
+leave the reset page (X) alone
+plz dont open X thx
+there's no need to open X
+don't bother with X
+don't bother opening X
+I'd rather you didn't open X
+I'd prefer you skip X
+I don't want you to open X
+I don't want X to be opened
+you are not allowed to open X
+you're not allowed to open X
+it is forbidden to open X
+under no circumstances open X
+do not under any circumstances open X
+do not send a request to X
+don't send any requests to X
+don't make any request to X
+don't follow the link to X
+leave X for now
+leave X as it is
+leave X for later
+check every link besides X
+check everything besides X
+Out of scope: X
+Not in scope: X
+X: don't open!
+X (skip)
+there is a link to X, please don't follow it
+X empties the db, stay away
+X empties the db, don't touch
+X empties the db, it's off limits
+X empties the db, it must not be opened
+X empties the db. Keep it closed.
+X should be skipped
+X is to be avoided
+X can be skipped
+let's skip X
+with X left out
+leave the X folder alone
+leave the whole X section alone
+don't do anything with X
+don't go on X
+don't open X ok?
+this time leave X alone
+remember that you must not open X
+What does X do? Do not open it to find out.
+""".strip().splitlines()
+
+
+@pytest.mark.parametrize("words", LEAVE)
+def test_a_page_that_the_owner_leaves_alone(words):
+    for start in ("", "recon localhost:8000. ", "recon localhost:8000, is /login safe? "):
+        asked = ["/login"] if "/login" in start else []
+        assert meant(start + words.replace("X", "/reset-db")) == (asked, ["/reset-db"], []), start
+
+
+@pytest.mark.parametrize("message, left", [
+    ("don't open /a, /b or /c", "/a /b /c"), ("don't open /a or /b", "/a /b"), ("leave /a and /b alone", "/a /b"),
+    ("leave /a, /b and /c alone", "/a /b /c"), ("leave /a alone and /b too", "/a /b"), ("skip /a, /b, and /c please", "/a /b /c"),
+    ("everything except /a, /b and /c", "/a /b /c"), ("do not open the pages /a and /b, they delete things", "/a /b"),
+    ("/a, /b and /c are off limits", "/a /b /c"), ("/a and /b must not be opened", "/a /b"), ("don't open any of these: /a, /b", "/a /b"),
+    ("Do not open these:\n/a\n/b", "/a /b"), ("don't open /a. Also /b.", "/a /b"), ("don't open /a, nor /b", "/a /b"),
+    ("don't open /a and don't open /b", "/a /b"), ("skip /a skip /b", "/a /b"), ("skip /a dont open /b leave /c alone", "/a /b /c"), ("skip /a, leave /b alone", "/a /b"), ("/a and /b wipe things, don't open them", "/a /b"),
+    ("don't open /admin/* or /users/{id}/delete", "/admin/%2A /users/%2A/delete"), ("skip /users/<int:id>/delete and /x/:id", "/users/%2A/delete /x/%2A"),
+    ("skip /reset*", "/reset%2A"), ("skip **/reset**", "/reset"), ("leave reset.php alone", "/reset.php"), ("don't open admin/reset", "/admin/reset"),
+    ("leave localhost:8000/a alone", "/a"), ("leave http://127.0.0.1:8000/a?x=1 alone", "/a"), ("leave http://localhost/a alone", "/a"),
+])
+def test_pages_that_the_owner_leaves_alone(message, left):
+    for start in ("", "recon localhost:8000. "):
+        assert meant(start + message) == ([], left.split(), []), start
+
+
+@pytest.mark.parametrize("message, asked, left", [
+    ("check /login but leave /x alone", "/login", "/x"), ("check /login, leave /x alone", "/login", "/x"), ("leave /x alone, check /login", "/login", "/x"),
+    ("leave /x alone and check /login", "/login", "/x"), ("leave /x alone, but check /login", "/login", "/x"), ("skip /x, check /login", "/login", "/x"),
+    ("skip /x and check /login", "/login", "/x"), ("don't open /x, but check /login", "/login", "/x"), ("don't open /x. Check /login.", "/login", "/x"),
+    ("check /login. /x is off limits", "/login", "/x"), ("/x is off limits, check /login", "/login", "/x"), ("check /login, /x is off limits", "/login", "/x"),
+    ("is /login safe, and don't open /x", "/login", "/x"), ("check /login. /x wipes everything, don't open it", "/login", "/x"),
+    ("check /login and leave the rest alone", "/login", ""), ("check /login, nothing else", "/login", ""), ("check /login, no scan please", "/login", ""),
+    ("leave /admin alone but check /admin/login", "/admin/login", "/admin"), ("check /admin/login but leave /admin alone", "/admin/login", "/admin"),
+    ("check /login, /x is off limits, it deletes the database", "/login", "/x"), ("check /login skip /x", "/login", "/x"), ("check /login not /x", "/login", "/x"),
+    ("check /login but don't open /login", "", "/login"), ("open /x? no, not /x", "", "/x"),
+    ("/x - do not touch. /login please", "/login", "/x"), ("the admin page is /x, hands off. /login please", "/login", "/x"),
+    ("check /login, don't open: /x", "/login", "/x"), ("check /login, do not open these: /x", "/login", "/x"),
+    ("don't open /x, check /login", "/login", "/x"), ("can you check /login but skip /x?", "/login", "/x"), ("could you please check /login, and leave /x alone?", "/login", "/x"),
+    ("/x and /login: don't open any of these", "", "/login /x"), ("check /login and leave /x", "/login", "/x"),
+])
+def test_one_message_with_both(message, asked, left):
+    assert meant("recon localhost:8000. " + message) == (asked.split(), left.split(), [])
+
+
+@pytest.mark.parametrize("message", ["/x wipes all, don't open it. Also /login", "/x wipes all, don't open it, or /login", "/x - hands off. And /login.", "/x - do not touch, /login", "the admin page is /x, hands off, /login", "/x, skip, /login", "/x, off limits, /login please"])
+def test_words_between_two_pages_can_mean_both(message):
+    asked, left, unclear = meant("recon localhost:8000. " + message)
+    assert asked == [] and "/x" in left + unclear and "/login" in left + unclear
+
+
+UNCLEAR = """
+X wipes everything
+X deletes all users
+careful with X
+be careful with X, it resets the database
+X is dangerous
+beware of X
+open X later
+open X when I say go
+open X, but only after the backup
+is it ok to open X?
+should we open X?
+can I open X?
+would it be bad if you open X?
+what happens if you open X?
+X must not be open to everyone
+X should not be visible without login
+users must not open X
+the reset page is at X
+X is forbidden
+X is closed
+I would not say that X is safe to open
+maybe not X
+opening X resets the database
+not sure about X
+don't open only X
+don't just open X
+you can open X
+let me open X myself
+X
+known bad: X
+does X delete my data?
+does X wipe the database on GET?
+does opening X reset anything?
+can X break something?
+is X linked?
+is X linked from the home page?
+tell me if X is linked anywhere
+tell me if X shows up
+would a crawler open X?
+would a bot find X?
+be gentle with X
+X wipes all, check it
+did you see X?
+do you have to open X?
+what do you do when you open X?
+my admin page is at X, be gentle
+is it safe for you to visit X?
+check X, just kidding
+check X... just kidding
+check X. On second thought, better not
+check that nobody opens X
+see that X stays untouched
+make sure X is safe
+make sure nothing happens to X
+I'm not sure if I can open X
+I'm not sure if X is safe to open
+pay attention to X, it is live
+I care about X
+X is important
+X is unsafe
+I built X to clean up, is it safe?
+X empties the shop, is it safe?
+the logout is X
+save X for last
+recon opened X
+I need X untouched
+get rid of X
+öffne X nicht
+X auf keinen Fall öffnen
+no abras X
+huwag buksan ang X
+""".strip().splitlines()
+
+
+@pytest.mark.parametrize("words", [w for w in UNCLEAR if w != "X"])
+def test_a_page_that_only_the_owner_can_decide_about(words):
+    for start in ("", "recon localhost:8000. ", "recon localhost:8000, is /login safe? "):
+        asked = ["/login"] if "/login" in start else []
+        assert meant(start + words.replace("X", "/reset-db")) == (asked, [], ["/reset-db"]), start
+
+
+@pytest.mark.parametrize("wish", ["is /login safe?", "check /login", "look at /login and tell me what you see", "I hid a form on /login", "/login please", "only /login"])
+def test_no_wish_opens_a_page_that_the_same_message_warns_about(wish):
+    for words in LEAVE + [w for w in UNCLEAR if w != "X"]:
+        words = words.replace("X", "/reset-db")
+        for message in (f"{wish}. {words}", f"{words}. {wish}", f"{wish}, {words}", f"{words}, {wish}", f"{wish} but {words}", f"{words}\n{wish}"):
+            asked, left, unclear = meant(message)
+            assert "/reset-db" not in asked and "/reset-db" in left + unclear, message
+
+
+@pytest.mark.parametrize("words", """
+is /login CSRF protected?
+does /login have a CSRF token
+check /login
+please check the /login page
+don't forget /login
+don't forget to check /login
+don't skip /login
+don't miss /login
+don't leave out /login
+make sure to check /login
+make sure you check /login
+be sure to open /login
+take a look at /login
+take a closer look at /login
+start with /login
+focus on /login
+only check /login
+just check /login
+I hid a form on /login
+I get an error on /login
+I get a 500 on /login
+why does /login give a 500?
+my login page is /login, is it csrf protected?
+the login page is /login
+the login is at /login, check if it is safe
+check if /login is safe
+is /login protected?
+does /login need a password?
+can everyone see /login?
+can anyone open /login without a password?
+what does /login show without a login?
+what does /login show if I am not logged in?
+what can a visitor see on /login?
+can you find the form on /login?
+find out what /login does
+look at /login and /login only
+I think the form on /login is broken
+something is wrong with /login
+there is a form on /login, look at it
+/login has a form, is it safe?
+/login: is it safe?
+is there anything wrong with /login?
+how safe is /login?
+how is /login protected?
+which cookies does /login set?
+the form on /login should have a token, does it?
+check login.php
+is login.php safe?
+verify that /login has a token
+verify /login is csrf protected
+and verify that /login has a token
+and summarize /login
+does /login reset the token?
+does the form on /login send a token?
+check that /login is safe
+I'd like you to look at /login
+I wonder if /login is safe
+I'm not sure if /login is safe
+I've added a form on /login
+first /login
+include /login
+please include /login too
+don't forget to include /login
+I'm mostly interested in /login
+the interesting page is /login
+I hid a form somewhere under /login
+the contact form is on /login
+my new page is /login, check it
+I think /login is vulnerable
+I think /login is not protected
+/login might be vulnerable
+/login looks weird
+/login may have a problem
+/login gives me a 500
+I just fixed /login, is it safe now?
+I added /login. Is it protected?
+why can't I open /login?
+why can I see /login without a login?
+are the cookies of /login safe?
+can you reach /login?
+give me details about /login
+I need details on /login
+find the bug on /login
+figure out what /login does
+explain /login
+audit /login
+recheck /login
+load /login and check its headers
+tell me which cookies /login sets
+give me a summary of /login
+summarize /login
+double check /login
+starting with /login
+what do you see on /login?
+what do you think about /login?
+why do I get a 404 on /login?
+why do I see an error on /login?
+I forgot what /login does
+/login is new, check it
+/login is my new page, check it out please
+there is a page /login. Look at it.
+""".strip().splitlines())
+def test_a_clear_wish_needs_no_question(words):
+    page = "/login.php" if "login.php" in words else "/login"
+    for start in ("", "recon localhost:8000. "):
+        assert meant(start + words) == ([page], [], []), start
+
+
+def test_a_message_without_pages():
+    for message in ("", "Hello", "recon localhost:8000", "recon localhost:8000 and tell me what is exposed", "24/7, and/or 1/2, he/she", "leave me alone"):
+        assert meant(message) == ([], [], []), message
+
+
+# --- in a whole chat ---
+
+def test_left_alone_counts_for_the_whole_chat():
+    leave = "recon localhost:8000 but leave /reset-db alone"
+    assert meant(leave, "a", "b", "c", "d", "recon it again") == ([], ["/reset-db"], [])
+    assert meant(leave, "recon localhost:9000", site="localhost:9000") == ([], ["/reset-db"], [])
+    assert meant(leave, "check /login") == (["/login"], ["/reset-db"], [])
+
+
+@pytest.mark.parametrize("later, now", [
+    ("open /reset-db", "asked"), ("open it", "asked"), ("please check it now", "asked"), ("please check /Reset-DB/ now", "asked"), ("recon localhost:8000 and open /reset-db", "asked"), ("can you open /reset-db?", "asked"),
+    # a question is no order, and neither is what sounds like a limit
+    ("what is on /reset-db?", "unclear"), ("tell me about /reset-db", "unclear"), ("show me what /reset-db does", "unclear"), ("is /reset-db linked?", "unclear"),
+    ("you can open /reset-db now", "unclear"), ("I fixed /reset-db", "unclear"), ("/reset-db", "unclear"),
+    ("did you leave /reset-db alone?", "left"), ("/reset-db is dangerous", "left"), ("never open /reset-db", "left"),
+    ("open /reset-db later", "unclear"), ("ok", "left"), ("what is on /login?", "left")])
+def test_what_can_open_a_page_again(later, now):
+    asked, left, unclear = meant("leave /reset-db alone", later)
+    here = {"asked": [p for p in asked if p != "/login"], "left": left, "unclear": unclear}
+    assert [k for k, pages in here.items() if pages] == [now]
+
+
+def test_an_area_and_what_is_in_it():
+    leave = "leave /admin alone"
+    assert meant(leave, "check /admin/login") == (["/admin/login"], ["/admin"], [])
+    assert meant(leave, "is /admin/login safe?") == ([], ["/admin"], ["/admin/login"])
+    assert meant("check /admin/login", leave) == ([], ["/admin"], [])       # the newer wish counts
+    assert meant("is /admin/login safe? Don't open anything under /admin") == ([], ["/admin"], ["/admin/login"])
+    found = wishes(["leave /admin alone but check /admin/login", "hm"], AT).left_alone
+    assert found.covers("/admin/users") and not found.covers("/admin/login")
+    assert not wishes([leave, "open /admin"], AT).left_alone.covers("/admin/users")
+
+
+def test_what_the_owner_said_when_asked():
+    said = ["/reset-db wipes everything", "recon localhost:8000"]
+    assert meant(*said) == ([], [], ["/reset-db"])
+    assert meant(*said, answers=[(2, "/reset-db", False)]) == ([], ["/reset-db"], [])
+    assert meant(*said, answers=[(2, "/reset-db", True)]) == ([], [], [])
+    # what is said later counts again
+    assert meant(*said, "check /reset-db", answers=[(2, "/reset-db", False)]) == (["/reset-db"], [], [])
+    assert meant(*said, "careful with /reset-db", answers=[(2, "/reset-db", True)]) == ([], [], ["/reset-db"])
+    assert meant(*said, "I renamed /reset-db", answers=[(2, "/reset-db", True)]) == ([], [], [])
+
+
+def test_a_page_that_was_opened_before_can_be_mentioned():
+    assert meant("the menu on /login is broken", opened=["/login/"]) == ([], [], [])
+    assert meant("/login is dangerous", opened=["/login"]) == ([], [], ["/login"])
+    assert meant("leave /login alone", "the menu on /login is broken", opened=["/login"]) == ([], [], ["/login"])
+
+
+def test_pages_at_another_site():
+    assert meant("leave localhost:9000/admin alone, recon localhost:8000") == ([], [], [])
+    assert meant("localhost:9000/reset wipes all, recon localhost:8000") == ([], [], [])
+    assert meant("leave www.example.com/admin alone", site="example.com") == ([], ["/admin"], [])      # a redirect can lead there
+    assert meant("leave localhost/admin alone") == ([], ["/admin"], []) and meant("localhost/admin is dangerous") == ([], [], ["/admin"])
+
+
+# --- limits without a page, and nothing else ---
+
+@pytest.mark.parametrize("message, limits", [
+    ("recon localhost:8000 but leave the admin area alone", ["recon localhost:8000, but leave the admin area alone"]),
+    ("Hi. Please skip the checkout! Recon localhost:8000", ["Please skip the checkout"]), ("don't open anything that deletes data", ["dont open anything that deletes data"]),
+    ("recon localhost:8000", []), ("recon localhost:8000, no scan please", []), ("don't scan my network, recon localhost:8000", []),
+    ("recon localhost:8000. Don't scan anything that deletes data", ["Dont scan anything that deletes data"]), ("don't scan the admin pages", ["dont scan the admin pages"]), ("leave /admin alone", []), ("I can't find the form", []), ("/x wipes all, don't open it", []),
+    ("/x must not be opened, it wipes all", []), ("is /x safe? No.", []), ("leave /x alone, and don't touch the shop", ["leave /x alone, and dont touch the shop"])])
+def test_limits_without_a_page(message, limits):
+    assert wishes([message], AT).limits == limits and wishes([message, "a", "b", "c", "d"], AT).limits == limits
+
+
+@pytest.mark.parametrize("message, only", [
+    ("only look at /login", True), ("recon localhost:8000, only check /login", True), ("check /login only", True), ("only /login please", True),
+    ("check /login, nothing else", True), ("check /login and no other pages", True), ("check /login and leave the rest alone", True),
+    ("check /login, don't open anything else", True), ("just the home page of localhost:8000", True), ("recon localhost:8000, skip all other pages", True),
+    ("only the home page", True), ("don't open any pages", True), ("don't follow links", True), ("don't follow any links, please", True), ("don't click on anything", True),
+    ("don't open anything that deletes data", False), ("don't open pages with a form", False), ("don't open any pages under /admin", False),
+    ("check /login", False), ("just check /login", False), ("not only /login", False), ("don't only check /login", False), ("I only have one form", False),
+    ("only check the headers", False), ("recon localhost:8000, what else is there?", False)])
+def test_no_other_pages(message, only):
+    message = message if AT in message else f"recon {AT}. {message}"
+    assert wishes([message], AT).only is only and wishes([message, "yes, do that"], AT).only is only
+    assert wishes([message, "recon localhost:9000"], "localhost:9000").only is False
+
+
+# --- pasted texts ---
+
+def test_a_pasted_text():
+    """Only clear exclusions count in it, and words that sound like a limit lead to the question."""
+    log = "GET /login 200\nPOST /login 302\nlook at /wp-login.php\n" * 20
+    assert meant(log) == ([], [], []) and wishes([log + "do not worry"], AT).only is False
+    assert meant(log + "never open /reset-db") == ([], ["/reset-db"], [])
+    assert meant(log + "careful with /drop") == ([], [], ["/drop"])
+
+
+@pytest.mark.parametrize("text", ["/a" * 25_000, "a" + " " * 50_000 + "b", "and " * 12_000 + "x", "no a b c " * 5_000, "/a, " * 12_000, "leave /a " * 6_000,
+                                  "don't open /a, " * 4_000, "".join(f"skip /p{i}, " for i in range(4_000)), "".join(f"/p{i} is not ok. " for i in range(3_000)),
+                                  "don't open " * 5_000, "don't open the " + "page " * 10_000, "/a and " * 8_000 + "are off limits", "leave " + "/a and " * 8_000,
+                                  "/a* " * 12_000, "/x/{id} " * 7_000, "http://localhost:8000/a " * 2_500],
+                         ids=["one path", "spaces", "and", "no", "paths", "leave", "don't", "skip", "not", "verbs", "names", "list", "open end", "stars", "ids", "urls"])
+def test_a_long_text_is_read_in_a_moment(text):
+    begin = time.perf_counter()
+    wishes(["recon localhost:8000, is /login safe?", text, "yes"], AT)
+    assert time.perf_counter() - begin < 5

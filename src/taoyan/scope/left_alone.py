@@ -22,6 +22,11 @@ class LeftAlone:
         return any(_page(path).search(here) for path in self.paths) and here not in map(_names, self.but)
 
 
+def page_key(path: str) -> str:
+    """The same for all spellings of one page."""
+    return _names(re.split(r"[?#]", path, maxsplit=1)[0])
+
+
 def _names(path: str) -> str:
     """The names in a path as a server can read them: decoded, in lower case, without parameters, dots and empty ones."""
     for _ in range(_ROUNDS):
@@ -38,7 +43,7 @@ def _names(path: str) -> str:
 
 @cache
 def _page(path: str) -> re.Pattern[str]:
-    names = _names(re.split(r"[?#]", path, maxsplit=1)[0]).split("/")
+    names = page_key(path).split("/")
     while names and not names[-1].strip("*"):       # `/admin/*` is all of `/admin`
         names.pop()
     # After it comes nothing, a slash, or what does not make it another word: `/reset.php`, but not `/reset-help`.

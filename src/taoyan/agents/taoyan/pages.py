@@ -1,183 +1,291 @@
-"""Which pages the owner's words ask for. As for orders, these rules only accept what they know."""
+"""What a message says about pages: whether it asks for them, wants them left alone, or only names them. As for orders, these
+rules only accept what they know, so words that nobody thought of never open a page."""
 from __future__ import annotations
 
 import re
 from collections.abc import Sequence
+from dataclasses import dataclass, field, replace
+from enum import IntEnum
 from urllib.parse import quote, urlsplit
 
-from taoyan.agents.taoyan.targets import is_network, named_last, typed_target
-from taoyan.agents.taoyan.words import (
-    APP,
-    LATER,
-    LEAD,
-    POLITE,
-    Part,
-    is_pasted,
-    is_question,
-    limited_as_a_whole,
-    limits,
-    sentences,
+from taoyan.agents.taoyan.asking import (
+    asks_about_it,
+    asks_for,
+    is_about_a_site,
+    is_order,
+    is_understood,
+    only_mentions,
+    only_pages,
+    orders_it,
+    reopens,
 )
+from taoyan.agents.taoyan.exclusions import (
+    DO,
+    KINDS,
+    Excluded,
+    Exclusions,
+    cut,
+    gives_a_reason,
+    goes_on,
+    is_request,
+    leaves_an_area,
+    leaves_it,
+)
+from taoyan.agents.taoyan.targets import is_network, named_last, typed_host, typed_target
+from taoyan.agents.taoyan.words import FILE, LATER, LEAD, Part, is_pasted, joined, limits, sentences
+from taoyan.scope.hostname import HostnameError
+from taoyan.scope.left_alone import page_key
+from taoyan.scope.site import parse_site
 
-_PAGES, _MESSAGES, _MAX_PATH = 10, 3, 200
-# A path is asked about if the word before it is one of these,
-_ASKING = frozenset("""is are was were does do did has have can could isnt arent doesnt didnt hasnt wasnt what whats which who why
-    how where wheres if whether wrong know tell check open visit see look test try inspect analyse analyze review examine read
-    show describe find list load fetch attack recon reconn scan include compare investigate explore crawl go focus on at in under
-    behind into inside through via including especially particularly specifically mainly mostly page pages form forms route
-    endpoint url path""".split())
-# apart from these,
-_SKIPPED = frozenset("""the my our a an this that these those its it me us both new and or then also plus now please pls just only
-    again there too as well thanks to of from for with about more all everything something anything""".split())
-# and if every other word before it is known too, up to the one that begins a question.
-_KNOWN = _ASKING | _SKIPPED | frozenset("""hi hey hello yes btw first ok okay so but i you u ve want need like would take give get
-    run start make perform hid put added built made wrote fixed changed updated installed created moved deployed already dont not
-    cant couldnt understand csrf xss token tokens cookie cookies header headers error errors field fields input inputs button
-    buttons title content text script scripts code login signup register admin panel contact search upload shop store blog api home
-    app site website hidden vulnerable secret broken weird strange missing closely carefully any some""".split())
-_ASKS = frozenset("if whether what whats which who why how where wheres is are does did has isnt arent doesnt didnt".split())
-_STEPS = frozenset("""tell check open visit see look test try inspect analyse analyze review examine read show describe find list
-    load fetch attack recon reconn scan include compare investigate explore crawl go focus give report""".split())
-_FILL = _SKIPPED | frozenset("""page pages form forms route endpoint url path on at including especially particularly
-    specifically mainly mostly""".split())
-# What can follow a path in an order, apart from another step and from `for ...`.
-_AFTER = (_FILL | APP | frozenset("""in first next closely carefully thoroughly properly quickly once browser here ok okay
-    yes""".split())) - _STEPS
-_ORDER = re.compile(
-    LEAD + r"(?:reconn?|scan|check|open|visit|look|see|test|try|inspect|analy[sz]e|review|examine|read|show|describe|find|list|"
-           r"tell|give|attack|compare|investigate|explore|crawl|focus|go|get|start|run|do|perform|take a look|have a look)\b")
-_HINT = re.compile(
-    LEAD + r"(?:i (?:just |have |ve |already )?(?:hid|put|added|built|made|wrote|fixed|changed|updated|installed|created|moved|"
-           r"deployed|want|need|would like|d like|see|get|(?:do not|dont|can ?not|cant|could not|couldnt) (?:see|find|get|"
-           r"understand|know))\b|(?:my|the|our) (?:(?:app|site|website|shop|store|blog|api|project|login|admin|form|page) )+"
-           r"(?:is|runs) (?:now |running |here )?(?:at|on|under) /$)")
-# These are about what is done with a page, not about what is on it: `will you open /x?`, `tell me how to open /x`. The `+`
-# takes a polite `can you` away from the start for good.
-_ABOUT_US = re.compile(
-    LEAD + r"+(?:(?:what|which|why|how|when|where) )?(?:is|are|am|do|does|did|will|would|can|could|may|should|have|has|had|was|were) "
-           r"(?:i|you|u|we|someone|somebody|anyone|anybody|taoyan)\b")
-_ACTING = re.compile(
-    LEAD + r"+.*?(?:\bhow to\b|\b(?:i|you|u|we|ill|well|youll) (?:(?:can|could|should|may|must|would|will|have to|need to) )?"
-           r"(?:open|visit|load|fetch|hit|call|go|use|touch|run|look)\b|"
-           r"\b(?:opened|visited|requested|triggered|touched|called|crawled|scanned|looked)\b)")
-# Not a page but a pattern, such as `/users/{id}` or `/static/*`.
-_PATTERN = re.compile(r"/\S*(?:\{\S*|<[\w:]+>\S*|/:[a-z]\S*|/\*\S*|\*[\w/]\S*)|/\*\S*", re.IGNORECASE)
+ANY = "%2A"                 # stands for anything in a path. It is not `*`, because marks around a word are taken away
+_MAX_PATH = 200
+
+# --- what limits something ---
+
+# `no scan please` says nothing about pages.
+_SCANS = frozenset("scan scans scanning".split())
+_ABOUT_SCANS = _SCANS | frozenset("""no not dont do never need want to run start for a any the my this that port ports network device
+    machine host wifi lan please just only now yet without and but so ok okay""".split())
+# What refuses the pages that were talked about: `no`, `better not`, `just kidding`.
+_REFUSAL = frozenset("""no nope not never dont do nto don it that this them these those yet now wait stop hold on please better rather
+    lets let us never mind forget leave alone cancel open touch sorry hm hmm oh ok okay well but and just kidding joking scratch
+    strike nvm undo""".split())
+# In front of an order after `don't open /a, ...`, these show that it is another one. `visit /b or load /c` can belong to that.
+_ANEW = frozenset(("but", "just", "only", "please", "then"))
+_OTHER_STEP = re.compile(LEAD + r"(?:check|look|test|recon|inspect|analy[sz]e|review|examine|tell|show|see|compare|focus)\b")
+
+# --- before a message is read ---
+
+# That no other pages are wanted, and what is left of it in the message.
+_NO_OTHERS = (
+    (re.compile(rf"\bnothing (?:else|more)(?=\s*(?:$|[.,;!)]))|\bno (?:other|more|further) (?:{KINDS}|ones)\b|"
+                rf"\b(?:leave|skip|ignore|avoid) (?:(?:all|everything|the|any) )*(?:else|others?|rest)(?: {KINDS})?(?: alone| out)?\b|"
+                rf"\b(?:do not|dont|never) {DO} (?:(?:any|the|all) )*(?:anything else|others?(?: {KINDS})?|rest)\b|"
+                rf"\b(?:do not|dont|never) {DO} (?:anything|(?:(?:any|the|all) )?(?:links?|pages?))(?=\s*(?:$|[.,;!)]))", re.IGNORECASE), " , "),
+    (re.compile(rf"\b(?:only|just) (?:{DO} )?(?:the |my )?(?:home|front|start|first|main) ?page\b|"
+                r"\b(?:home|front|start|main) ?page only\b", re.IGNORECASE), " , "),
+    (re.compile(rf"\bonly (?=(?:{DO} )?(?:the |my )?(?:page |form on )?\S*/\w)", re.IGNORECASE), ""),
+    (re.compile(r"(?<!\S)((?=\S*/\w)\S++) only(?=\s*(?:$|[.,;!)]))", re.IGNORECASE), r"\1"))
+_NOT_ONLY = re.compile(r"(?:\bnot|nt|\bnever) (?:[\w/]+ ){0,2}only\b", re.IGNORECASE)
+# These only stress what follows, and `don't forget /a` asks for it.
+_STRESS = re.compile(r"\b(?:(?:make|be) sure (?:that )?(?:(?:you|to) )?|(?:do not|dont) forget to |remember to )", re.IGNORECASE)
+_INCLUDE = re.compile(r"\b(?:do not|dont|never) (?:forget|skip|miss|omit|ignore|exclude|overlook|leave out)(?: about)? "
+                      r"(?=(?:the |my |page |form |on )*(?:\S*/\w|[\w-]+\.(?:php|html?)\b))", re.IGNORECASE)
+_NEW_ORDER = re.compile(rf"(?<!\s)\s+(?=and (?:please )?(?:{DO}|verify|confirm|summari[sz]e|review|audit|explain|describe)\b)", re.IGNORECASE)
+
+# --- paths ---
+
+# Not a page but many, such as `/users/{id}`, `/static/*` or `/reset*`.
+_VARIABLE = re.compile(r"\{[^\s{}/]*\}?|<[\w:]+>|(?<=/):[a-z]\w*|\*+", re.IGNORECASE)
 # On this computer, unless it is part of a URL.
 _ON_DISK = re.compile(r"/(?:Users|Volumes|Applications|Library|System|etc|var|usr|opt|tmp|private/(?:etc|var|tmp)|root|srv|mnt|proc|"
                       r"s?bin|home/[^/]+)/")
+_RELATIVE = re.compile(r"(?=.*[a-z]{2})[\w-]+(?:/[\w.-]+)+/?", re.IGNORECASE)          # `admin/reset`, but also `he/she`
 
 
-def asked_pages(messages: Sequence[str], site: str | None = None) -> list[str]:
-    """The paths that the last of the owner's messages clearly asks for. If it names none, as in `yes, do that`, those of
-    the one before it. With `site`, such as `localhost:8000`, not those in the URL of another one."""
-    for i in reversed(range(max(0, len(messages) - _MESSAGES), len(messages))):
-        message = messages[i]
-        if is_pasted(message):
-            return []
-        wanted, named = _pages(message, site)
-        if named:
-            return wanted[:_PAGES]
-        if any(limits(part) for parts in sentences(message) for part in parts):
-            return []
-        if named_last([message]) and named_last(messages[:i]):      # it is about another target than those before
-            return []
-    return []
+class Said(IntEnum):
+    """What a message says about a page. If it says several things, the last of these counts."""
+    named = 0           # no more than that it exists
+    asked = 1           # a question about it, or a hint
+    ordered = 2         # to open it
+    limited = 3         # something is not wanted, and it may be this page
+    left = 4            # clearly to be left alone
 
 
-def _pages(message: str, site: str | None) -> tuple[list[str], bool]:
-    """The paths that are clearly asked for, and whether there are any others."""
-    wanted: dict[str, None] = {}
-    unwanted: set[str] = set()
-    named = whole = False
-    limited, understood = False, True       # what stands before this part
-    for parts in sentences(_PATTERN.sub(" ", message)):
-        found = [[(i, *path) for i, w in enumerate(part.words) if (path := _path(w, message))] for part in parts]
-        named = named or any(found)
-        stopped = limited_as_a_whole(parts)
-        whole = whole or (stopped and not any(found))       # `Don't open these.`
-        limited = limited and only_pages(parts[0])
-        for k, (part, paths) in enumerate(zip(parts, found)):
-            # What is not wanted goes on until something new begins.
-            limited = limits(part) or (limited and not _starts_anew(part))
-            a_list = only_pages(part)
-            if a_list:              # a list of pages means what stands around it
-                following = next((p for p in parts[k + 1:] if not only_pages(p)), None)
-                asked = understood and (following is None or _is_understood(following))
-            else:
-                asked = understood = _is_understood(part)
-            postponed = any(re.search(LATER, p.text) for p in parts[k + 1:] if "/" not in p.plain)
-            for i, path, of in paths:
-                if stopped or limited:
-                    unwanted.add(path)
-                elif asked and not postponed and (a_list or _is_asked(part, i)) and (site is None or of in (None, site)):
-                    wanted[path] = None
-    return ([] if whole else [path for path in wanted if path not in unwanted]), named
+@dataclass
+class Read:
+    """What one message says about pages."""
+    pages: dict[str, tuple[Said, str]] = field(default_factory=dict)        # by `page_key`, with the path as it is written
+    named: bool = False                                 # whether it names any page, also of another site
+    limits: list[str] = field(default_factory=list)     # sentences that limit something else
+    only: bool = False                                  # no other pages
+    refuses: bool = False                               # what was said before
+
+    def note(self, path: str, said: Said) -> None:
+        before = self.pages.get(page_key(path), (said, path))
+        self.pages[page_key(path)] = max(before[0], said), before[1]
 
 
-def is_about_a_site(part: Part) -> bool:
-    return is_question(part) and not _ABOUT_US.match(part.text)
+def read(message: str, site: str | None, before: Sequence[str] = ()) -> Read:
+    """What a message says about the pages of `site`. `before` are those that `it` can mean if the message names none."""
+    reader = _Reader(message, site, before)
+    found = [cut(parts) for parts in sentences(reader.message)]
+    for parts, following in zip(found, [*found[1:], None]):
+        reader.sentence(parts, following is not None and only_pages(following[0]))
+    return reader.finish()
 
 
-def _is_understood(part: Part) -> bool:
-    """Whether it is an order, a question, a hint, only names or only polite."""
-    return any(p.match(part.text) for p in (_ORDER, _HINT)) or is_about_a_site(part) or _only_names(part) or (
-        POLITE.fullmatch(part.text) is not None)
+@dataclass(frozen=True)
+class _Path:
+    at: int             # which word of the part it is
+    path: str
+    here: bool          # one of the site
+    can_be: bool        # one of the site if it is not to be opened: then a doubt closes it
+    sure: bool          # `/admin/reset`. Not `admin/reset`, which could be meant like `he/she`
 
 
-def _starts_anew(part: Part) -> bool:
-    """After `don't open /a`. An order has to say that it is another one: `visit /b or load /c` can still belong to that."""
-    if _ORDER.match(part.text):
-        return part.plain[0] in ("but", "just", "only", "please", "then")
-    return is_about_a_site(part) and (part.asks or part.plain[0] not in ("which", "who"))      # `, which mails everyone,`
+class _Reader:
+    """Goes over a message once, and keeps what one part means for those after it."""
+
+    def __init__(self, message: str, site: str | None, before: Sequence[str]) -> None:
+        self._read, self._pasted, self._site = Read(), is_pasted(message), site
+        self.message = self._in_plain_words(message)
+        self._exclusions = Exclusions()
+        self._last: list[str | None] = list(before)     # what `it` and `them` can mean. None is a page of another site
+        self._mentioned: list[str] = []                 # what `is it safe?` can ask for
+        self._nearest = list(before[-1:])               # what `check it` means
+        self._understood = True
+        self._limited = False       # something is not wanted, until something new begins
+        self._complete = False      # the last sentence left pages alone, and nothing else
+        self._whole = False         # a sentence without a page limits all pages of the message
+
+    def _in_plain_words(self, message: str) -> str:
+        text = re.sub(r"\S*/\S*", lambda m: _with_any(m[0]), joined(message))
+        for pattern, instead in _NO_OTHERS if not _NOT_ONLY.search(text) else ():
+            text, times = pattern.subn(instead, text)
+            self._read.only = self._read.only or times > 0
+        return _NEW_ORDER.sub(" , ", _INCLUDE.sub("check ", _STRESS.sub("", text)))
+
+    def sentence(self, parts: Sequence[Part], list_follows: bool) -> None:
+        if is_request(parts[0]):
+            parts = [replace(part, asks=False) for part in parts]
+        paths = [self._paths(part) for part in parts]
+        lists = [only_pages(part) for part in parts]
+        excluded = self._exclusions.find(parts, lists, list_follows)
+        understood = [is_understood(part) for part in parts]
+        stopped = self._limits_all(parts, paths, excluded)
+        # What stands after each part: whether that is understood, whether it is about later, and whether an `or` goes on.
+        clear, later, either = [True], [False], [False]
+        for k in reversed(range(len(parts))):
+            clear.append(clear[-1] if lists[k] else understood[k])
+            later.append(later[-1] or ("/" not in parts[k].plain and re.search(LATER, parts[k].text) is not None))
+            either.append(either[-1] or not {"or", "nor"}.isdisjoint(parts[k].plain))
+        clear, later, either = clear[::-1], later[::-1], either[::-1]
+
+        self._limited = lists[0] and self._limited and (not self._complete or goes_on(parts[0]))
+        for k, (part, here) in enumerate(zip(parts, excluded)):
+            still = self._limited and not _starts_anew(part, either[k])
+            limited = still or limits(part) or here.maybe or stopped
+            self._limited = still or (limits(part) and (here.goes_on or not here.pages))
+            if not lists[k]:
+                self._understood = understood[k] or here.complete
+            asked = not (limited or self._pasted or later[k + 1]) and self._understood and (clear[k + 1] or not lists[k])
+            for found in paths[k]:
+                if found.at in here.pages:
+                    said = Said.left
+                elif limited:
+                    said = Said.limited
+                elif asked and (lists[k] or asks_for(part, found.at)):
+                    said = Said.ordered if reopens(part) else Said.asked
+                else:
+                    said = Said.named
+                if found.here or (found.can_be and (said is Said.left or (said is Said.limited and found.sure))):
+                    self._read.note(found.path, said)
+            if paths[k] and not self._pasted:
+                self._mentioned = [found.path for found in paths[k] if found.here and not limited and only_mentions(part, found.at)]
+                self._nearest = [found.path for found in paths[k] if found.here][-1:]
+            elif asked and (orders_it(part) or asks_about_it(part)):
+                for path in self._nearest if orders_it(part) else self._mentioned:
+                    self._read.note(path, Said.ordered if orders_it(part) else Said.asked)
+                    self._read.named = True
+        self._limited = self._limited or bool(excluded[-1].pages)       # for a list in the next sentence
+        self._complete = excluded[-1].complete
+
+    def finish(self) -> Read:
+        found = self._read
+        if self._whole:
+            for _, path in list(found.pages.values()):
+                found.note(path, Said.limited)
+        if self._pasted:        # it is mostly not by the owner, so it only closes pages
+            found.pages = {key: page for key, page in found.pages.items() if page[0] >= Said.limited}
+            found.limits, found.only = [], False
+        return found
+
+    def _limits_all(self, parts: Sequence[Part], paths: Sequence[Sequence[_Path]], excluded: Sequence[Excluded]) -> bool:
+        """Whether a part without a page limits the whole sentence. Notes what is left alone as `it`, and other limits."""
+        stopped = noted = named = reason = False
+        explained = any(here.pages for here in excluded)
+        refused: list[str | None] = []
+        for part, found, here in zip(parts, paths, excluded):
+            sure = [f.path if f.here or f.can_be else None for f in found if f.sure]
+            if sure:
+                self._last = (self._last if named else []) + sure
+                named = True
+            if self._last and not here.heading and (start := leaves_it(part)) is not None:
+                explained = here.complete = True
+                for path in filter(None, self._last[-start:]):
+                    self._read.note(path, Said.left)
+            elif not (sure or here.pages or here.heading) and limits(part):
+                if set(part.plain) <= _REFUSAL:
+                    if self._read.named or named:
+                        refused = self._last
+                    else:
+                        self._read.refuses = True       # `no, look at /login`
+                elif leaves_an_area(part):
+                    noted = True
+                elif gives_a_reason(part):
+                    reason = True
+                elif not set(part.plain) <= _ABOUT_SCANS or _SCANS.isdisjoint(part.plain):
+                    stopped = noted = True
+        if not explained:       # not in `no, leave /a alone, it wipes everything`
+            stopped, noted = stopped or reason, noted or reason
+            for path in filter(None, refused):
+                self._read.note(path, Said.limited)
+        self._read.named = self._read.named or named
+        self._whole = self._whole or (stopped and not named)            # `Don't open these.`
+        if noted:
+            self._read.limits.append(", ".join(" ".join(part.words) for part in parts))
+        return stopped
+
+    def _paths(self, part: Part) -> list[_Path]:
+        found = []
+        for i, word in enumerate(part.words):
+            is_url = not word.startswith("/") and bool(named_last([word])) and not is_network(word, usable=False)
+            sure = is_url or word.startswith("/") or FILE.fullmatch(word) is not None
+            if (path := _path(word, is_url)) is not None and (sure or _RELATIVE.fullmatch(word)):
+                here = self._site is None or not is_url or str(typed_target(word, [self.message])) == self._site
+                found.append(_Path(i, path, here and sure, here or _can_be(typed_host(word), self._site), sure))
+        return found
 
 
-def _is_asked(part: Part, i: int) -> bool:
-    """Whether the words around the path at `i` ask about it."""
-    before = [word for word, written in zip(part.plain[:i], part.words[:i]) if word != "/" and not named_last([written])]
-    question = 0 if is_question(part) and not _ORDER.match(part.text) else next(
-        (k for k, word in enumerate(before) if word in _ASKS), len(before))
-    nearest = next((k for k in reversed(range(len(before))) if before[k] not in _SKIPPED), None)
-    if (nearest is None or before[nearest] not in _ASKING or _ACTING.match(part.text)
-            or not all(word in _KNOWN for word in before[:question])):
-        return False
-    # `tell me what you see and open /x`: the question ends before the last step
-    is_step = before[nearest] in _STEPS and (nearest == 0 or before[nearest - 1] in ("and", "then", "or", "also"))
-    return (question < len(before) and not is_step) or _goes_on(part, i)
-
-
-def _goes_on(part: Part, i: int) -> bool:
-    """Whether an order for the path at `i` is not taken back by what follows: `later`, `and you are fired`."""
-    after = [word for word, written in zip(part.plain[i + 1:], part.words[i + 1:]) if word != "/" and not named_last([written])]
-    new = next((k for k, word in enumerate(after) if word not in _AFTER), None)
-    return re.search(LATER, " ".join(after)) is None and (
-        new is None or after[new] in _STEPS or (new > 0 and after[new - 1] == "for"))
-
-
-def _only_names(part: Part) -> bool:
-    return all(word == "/" or word in _FILL or named_last([written]) for word, written in zip(part.plain, part.words))
-
-
-def only_pages(part: Part) -> bool:
-    """Whether it names pages, and says nothing else about them."""
-    return "/" in part.plain and _only_names(part)
-
-
-def _path(word: str, message: str) -> tuple[str, str | None] | None:
-    """The path in a word as a browser asks for it, and its site if the word is a URL."""
-    of = None
-    if "/" not in word:
+def _path(word: str, is_url: bool) -> str | None:
+    """The path in a word, as a browser asks for it."""
+    if "/" not in word and not FILE.fullmatch(word):
         return None
-    if not word.startswith("/"):
-        if not named_last([word]) or is_network(word, usable=False):
-            return None
-        of = str(typed_target(word, [message]) or "")
+    if is_url:
         word = word if "://" in word else f"http://{word}"
-    elif _ON_DISK.match(word):
+    elif not word.startswith("/"):
+        word = "/" + word
+    if word.startswith("//") or (not is_url and _ON_DISK.match(word)):
         return None
     try:
         path = quote(urlsplit(word).path, safe="/%:@!$&'()*+,;=")
     except ValueError:
         return None
-    return None if word.startswith("//") or path in ("", "/") or len(path) > _MAX_PATH else (path, of)
+    return None if path in ("", "/") or len(path) > _MAX_PATH else path
 
 
+def _with_any(word: str) -> str:
+    """`/users/{id}` as `/users/%2A`. Not `**/login**`, where the stars are marks."""
+    at = word.find("/")
+    if len(word) > 2 * _MAX_PATH or word[:at].endswith("*"):
+        return word
+    return word[:at] + _VARIABLE.sub(ANY, word[at:])
+
+
+def _can_be(host: str, site: str) -> bool:
+    """Whether a page in the URL of another site can be one of this run: the owner may leave the port out, and a public site
+    can lead to another one."""
+    try:
+        there, here = parse_site(host), parse_site(site)
+    except HostnameError:
+        return False
+    return (there.name == here.name and None in (there.port, here.port)) or not (there.local or here.local)
+
+
+def _starts_anew(part: Part, either: bool) -> bool:
+    """After `don't open /a`. An order has to say that it is another one: `visit /b or load /c` can still belong to that.
+    `either`: an `or` stands in the rest of the sentence."""
+    if is_order(part):
+        return part.plain[0] in _ANEW or (not either and _OTHER_STEP.match(part.text) is not None)
+    return is_about_a_site(part) and (part.asks or part.plain[0] not in ("which", "who"))      # `, which mails everyone,`
