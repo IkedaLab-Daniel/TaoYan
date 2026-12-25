@@ -7,7 +7,7 @@ from conftest import read_audit
 from fakes import NOW
 from taoyan.scope.models import Reason
 from taoyan.tools.run import open_core
-from web_server import Page, redirect
+from web_server import Page, closed_port, redirect
 
 HOST = "a.example.com"
 FILES = ["/robots.txt", "/sitemap.xml", "/.well-known/security.txt"]
@@ -328,3 +328,252 @@ def test_password_in_a_redirect_is_not_kept(site):
     r = site.recon()
     assert r.data.pages[0].redirect_to.value == f"https://{HOST}/in"
     assert "s3cret" not in r.model_dump_json() and "s3cret" not in json.dumps(read_audit(site.root))
+
+
+# --- machines of the owner's own ---
+
+VM = "192.168.64.5"
+
+
+@pytest.fixture
+def lab(tmp_path, clock, resolver):
+    """Maps an app that really runs on this computer: lab(app) opens a run, lab.recon() checks it."""
+    with open_core(tmp_path, create=True, clock=clock, resolver=resolver) as core:
+        core.add_local_target("localhost")
+
+        def start(port, name="localhost"):
+            lab.run = core.start_run(f"{name}:{port}", "none")
+            lab.recon = lambda **params: core.run_check(lab.run, "url_recon", params)
+            return lab.recon()
+        lab = start
+        lab.core = core
+        yield lab
+
+
+def test_lab_app_on_a_port(lab, lab_server):
+    app = lab_server()
+    base = f"http://localhost:{app.port}"
+    app.pages["/"] = Page(200, f'''<title>Shop</title><a href="/login?x=a b">x</a><a href="{base}/abs">x</a>
+        <a href="http://127.0.0.1:{app.port}/alias">x</a><a href="http://localhost/other-port">x</a>
+        <a href="http://localhost:1/x">x</a><a href="https://a.example.com/y">x</a>''', HTML)
+    app.pages["/robots.txt"] = Page(200, "User-agent: *\nDisallow: /abs", TEXT)
+    app.pages["/login"] = Page(200, "<title>Log in</title>", HTML)
+    r = lab(app.port)
+    assert (r.status, r.data.base) == ("ok", base)
+    assert [(p.url, p.status, p.title.value) for p in r.data.pages] == [(f"{base}/", 200, "Shop")]
+    assert [path for _, _, path, _ in app.seen] == ["/", *FILES]
+    assert lab.run.known_paths == {"/login", "/alias"}
+    page = lab.recon(path="/login").data.pages[0]
+    assert (page.url, page.title.value) == (f"{base}/login", "Log in")
+    assert lab.core.store.candidates(lab.run.id) == []
+
+
+@pytest.mark.parametrize("host", ["127.0.0.1", "::1"])
+def test_lab_app_over_https(lab, lab_server, host):
+    app = lab_server(host, secure=True)
+    app.pages["/"] = Page(200, '<a href="/login">x</a>', HTML)
+    app.pages["/login"] = Page(200, "<title>Log in</title>", HTML)
+    r = lab(app.port)
+    assert (r.status, r.data.base) == ("ok", f"https://localhost:{app.port}")
+    assert [(p.url, p.status) for p in r.data.pages] == [(f"https://localhost:{app.port}/", 200)]
+    assert lab.recon(path="/login").data.pages[0].status == 200
+
+
+def test_lab_app_that_answers_400_itself(lab, lab_server):
+    app = lab_server()
+    app.default = Page(400, "bad")
+    r = lab(app.port)
+    assert (r.status, r.data.base, r.data.pages[0].status) == ("ok", f"http://localhost:{app.port}", 400)
+
+
+def test_nothing_listens(lab):
+    r = lab(closed_port())
+    assert (r.status, r.detail) == ("failed", "the site did not answer: could not connect")
+    assert len(r.data.pages) == 1 and lab.run.known_paths == set()
+    assert lab.core.finish_run(lab.run) is None
+
+
+def test_lab_redirect_to_a_disallowed_page(lab, lab_server):
+    app = lab_server()
+    app.pages["/"] = Page(200, '<a href="/go">x</a>', HTML)
+    app.pages["/robots.txt"] = Page(200, "User-agent: *\nDisallow: /admin", TEXT)
+    app.pages["/go"] = redirect(f"http://127.0.0.1:{app.port}/admin")
+    lab(app.port)
+    assert lab.recon(path="/go").data.pages[0].redirect_disallowed
+    assert app.seen[-1][2] == "/go"
+
+
+def test_lab_redirect_to_another_port_is_reported_not_visited(lab, lab_server):
+    app, other = lab_server(), lab_server()
+    app.pages["/"] = redirect(f"http://localhost:{other.port}/admin")
+    r = lab(app.port)
+    [page] = r.data.pages
+    assert (page.redirect_refused, page.redirect_to.value) == (Reason.outside_run, f"http://localhost:{other.port}/admin")
+    assert r.status == "ok" and other.seen == [] and r.data.blocked_redirects == []
+
+
+def test_public_site_that_leads_to_a_lab_machine(site):
+    site.core.add_local_target("localhost")
+    site.core.add_local_target(VM)
+    site.pages["https", "/"] = redirect("http://localhost:9200/")
+    site.pages["http", "/"] = redirect(f"http://{VM}/")
+    r = site.recon()
+    assert [p.redirect_refused for p in r.data.pages] == [Reason.outside_run] * 2
+    assert r.data.blocked_redirects == [] and {a for a, _ in site.connected} == {"93.184.215.14"}
+
+
+@pytest.mark.parametrize("port, asked", [(None, ["https", "http"]), (80, ["http"]), (443, ["https"]), (8443, ["https"])])
+def test_which_scheme_is_asked_first(site, port, asked):
+    site.ports[8443] = site.ports[443]
+    site.core.add_local_target(VM)
+    site.run = site.core.start_run(VM if port is None else f"{VM}:{port}", "none")
+    r = site.recon()
+    assert r.status == "ok" and [scheme for scheme, _, path, _ in site.seen if path == "/"] == asked
+    assert len(site.connected) == len(asked) + len(FILES)       # none was wasted on the wrong scheme
+    assert {a for a, _ in site.connected} == {VM}
+
+
+def test_ipv6_lab_machine(site):
+    site.core.add_local_target("fd00::5")
+    site.pages["/"] = Page(200, '<a href="/x">x</a>', HTML)
+    site.run = site.core.start_run("[fd00::5]:80", "none")
+    assert site.recon().data.base == "http://[fd00::5]:80" and site.run.known_paths == {"/x"}
+    assert site.seen[0][1] == "[fd00::5]" and site.recon(path="/x").status == "ok"
+
+
+@pytest.mark.parametrize("name", ["127.0.0.1", "[::1]"])
+def test_lab_app_is_asked_by_the_name_that_was_typed(lab, lab_server, name):
+    app = lab_server(name.strip("[]"))
+    app.pages["/"] = Page(200, '<a href="/x">x</a>', HTML)
+    r = lab(app.port, name)
+    lab.recon(path="/x")
+    assert {host for _, host, _, _ in app.seen} == {f"{name}:{app.port}"} and len(app.seen) == 5
+    assert r.data.base == f"http://{name}:{app.port}" and str(lab.run.site) == f"localhost:{app.port}"
+
+
+def test_port_that_answers_400_to_http_and_speaks_https(lab, lab_server):
+    app = lab_server(both=True)
+    app.pages["http", "/"] = Page(400, "The plain HTTP request was sent to HTTPS port")
+    app.pages["/"] = Page(200, "<title>Hi</title>", HTML)
+    r = lab(app.port)
+    assert r.data.base.startswith("https:") and [p.status for p in r.data.pages] == [200]
+
+
+def test_port_that_sends_http_to_https(lab, lab_server):
+    app = lab_server(both=True)
+    app.pages["http", "/"] = redirect(f"https://localhost:{app.port}/")
+    app.pages["/"] = Page(200, '<a href="/x">x</a>', HTML)
+    r = lab(app.port)
+    assert [p.status for p in r.data.pages] == [301, 200] and r.data.base == f"https://localhost:{app.port}"
+    lab.recon(path="/x")
+    assert [scheme for scheme, *_ in app.seen] == ["http"] + ["https"] * 5
+
+
+def test_robots_rules_are_only_for_the_site_that_wrote_them(site):
+    site.core.add_target("www.example.com", "I own it", NOW.date())
+    site.pages["/"] = Page(200, '<a href="/go">x</a>', HTML)
+    site.pages["/robots.txt"] = Page(200, "User-agent: *\nDisallow: /home", TEXT)
+    site.pages["/go"] = redirect("https://www.example.com/home")
+    site.recon()
+    assert [p.status for p in site.recon(path="/go").data.pages] == [301, 404]
+
+
+def test_certificate_of_another_site_is_not_taken_as_this_one(site):
+    site.core.add_target("www.example.com", "I own it", NOW.date())
+    site.pages["http", "/"] = redirect("https://www.example.com/")
+    closed = [("127.0.0.1", 1)]             # only the first connection, to this site over https, fails
+    site.core._site._connector = lambda ip, port: closed.pop() if closed else site.connector(ip, port)
+    r = site.recon()
+    assert [p.status for p in r.data.pages] == [None, 301, 404] and r.data.certificate is None
+
+
+# --- forms and links ---
+
+def forms_of(site, html, path="/"):
+    site.pages[path] = Page(200, html, HTML)
+    return [(f.action.value, f.method, f.elsewhere, [(x.name.value, x.type) for x in f.fields])
+            for f in site.recon().data.pages[0].forms]
+
+
+def test_form_and_its_fields(site):
+    html = '''<form action="/save.php?token=s3cret" method="POST"><input name=msg value="s3cret">
+        <input type=hidden name=csrf value=s3cret><input type=FILE name=doc><input type=password name=pw>
+        <select name=kind><option value=s3cret>a</select><textarea name=note>s3cret</textarea>
+        <input type=submit value=Send><button>Go</button><button name=act value=s3cret>x</button></form>'''
+    assert forms_of(site, html) == [(f"https://{HOST}/save.php", "post", False, [
+        ("msg", "text"), ("csrf", "hidden"), ("doc", "file"), ("pw", "password"), ("kind", "select"),
+        ("note", "textarea"), ("act", "button")])]
+    saved = site.core.store.results(site.run.id)[0].data_json
+    assert "s3cret" not in saved and "s3cret" not in str(read_audit(site.root))
+
+
+@pytest.mark.parametrize("attributes, action, method, elsewhere", [
+    ("", f"https://{HOST}/", "get", False), ("action=''", f"https://{HOST}/", "get", False),
+    ("action=sub/x method=post", f"https://{HOST}/sub/x", "post", False), ("method=PUT", f"https://{HOST}/", "get", False),
+    ("method=dialog", f"https://{HOST}/", "dialog", False), ("action=//b.example.com/x", "https://b.example.com/x", "get", True),
+    ("action=https://u:pw@b.example.com/x", "https://b.example.com/x", "get", True),
+    (f"action=http://{HOST}/x", f"http://{HOST}/x", "get", False), (f"action=https://{HOST}:8443/x", f"https://{HOST}:8443/x", "get", True),
+    ("action=http://[bad", "not a valid address", "get", False), ("action=javascript:void(0)", "a script", "get", False),
+    ("action=mailto:me@x.example", "mailto:me@x.example", "get", False),
+])
+def test_where_a_form_sends_to(site, attributes, action, method, elsewhere):
+    assert forms_of(site, f"<form {attributes}><input name=a></form>") == [(action, method, elsewhere, [("a", "text")])]
+
+
+def test_broken_forms(site):
+    # A browser ignores a form that starts inside another one, so the fields belong to the first.
+    a, c = forms_of(site, "<input name=outside><form action=/a><input name=x><form action=/b/><input name=y type=nonsense></form>"
+                             "<input name=after><form action=/c /><input id=z><input><textarea>")
+    assert a[0].endswith("/a") and a[3] == [("x", "text"), ("y", "text")]
+    assert c[3] == [("z", "text"), ("", "text"), ("", "textarea")]
+
+
+def test_form_limits(site):
+    got = forms_of(site, "<form>" + "<input name=a>" * 500 + "</form>" + f"<form><input name={'n' * 999}></form>" * 500)
+    assert len(got) == 10 and len(got[0][3]) == 30 and len(got[1][3][0][0]) == 256
+
+
+def test_links_are_kept_with_the_result(site):
+    site.pages["/"] = Page(200, '<a href="/b">x</a><a href="/a?t=1">x</a><a href="/admin">x</a><a href="https://b.example.com/x">x</a>', HTML)
+    site.pages["/robots.txt"] = Page(200, "User-agent: *\nDisallow: /admin", TEXT)
+    assert [x.value for x in site.recon().data.links] == ["/b", "/a", "/admin"]
+    assert site.run.known_paths == {"/a", "/b"}
+    site.pages["/a"] = Page(200, "".join(f"<a href=/n{i}>x</a>" for i in range(200)), HTML)
+    assert len(site.recon(path="/a").data.links) == 50
+
+
+@pytest.mark.parametrize("html", [
+    "<title>Shop<form method=post><input type=hidden name=csrf value=s3cret></form>",
+    "<title>Shop <!-- s3cret --></title>", "<title>Shop</titel><textarea>s3cret</textarea>",
+    "<title>Shop<input value=s3cret><svg><title>Icon</title></svg>"])
+def test_unclosed_title_keeps_no_field_value(site, html):
+    site.default = Page(200, html, HTML)
+    data = site.recon().data
+    assert data.pages[0].title.value == "Shop" and "s3cret" not in data.model_dump_json()
+
+
+def test_title_with_a_less_than_sign(site):
+    site.default = Page(200, "<title>Prices < 5 & more</title>", HTML)
+    assert site.recon().data.pages[0].title.value == "Prices < 5 & more"
+
+
+@pytest.mark.parametrize("action, shown", [
+    ("HTTP://evil.example.org/collect", "HTTP://evil.example.org/collect, another site"),
+    ("hTTps://evil.example.org/collect", "https://evil.example.org/collect, another site"),
+    ("JavaScript:send('s3cret')", "a script"), ("data:text/html,s3cret", "a data: address"),
+    ("mailto:me@example.org?body=s3cret", "mailto:me@example.org")])
+def test_form_line_names_where_it_goes(site, action, shown):
+    site.default = Page(200, f'<form action="{action}" method=post><input name=pw type=password></form>', HTML)
+    data = site.recon().data
+    assert data.pages[0].forms[0].line() == f"POST to {shown}: pw (password)" and "s3cret" not in data.model_dump_json()
+
+
+@pytest.mark.parametrize("html", [
+    '<form action="/save><input name=csrf value=s3cret><p class="x"><input name=msg></form>',
+    '<a href="/save><input name=csrf value=s3cret><p class="x">x</a>',
+    '<form action=/save><input name="msg><input name=csrf value=s3cret><p class="></form>',
+    '<meta name=generator content="msg><input name=csrf value=s3cret><p class=">'])
+def test_unclosed_quote_keeps_no_field_value(site, html):
+    site.default = Page(200, html, HTML)
+    data = site.recon().data.model_dump_json()
+    assert "s3cret" not in data and ("/save" in data or "msg" in data)

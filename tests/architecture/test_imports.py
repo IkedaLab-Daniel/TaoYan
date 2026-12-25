@@ -9,6 +9,8 @@ PKG = Path(__file__).resolve().parents[2] / "src" / "taoyan"
 CORE = {"scope", "audit", "tools", "store", "state.py"}
 AI = {"langgraph", "langchain", "langchain_core", "langchain_groq", "groq", "langsmith"}
 NETWORK = {"socket", "ssl", "http", "urllib.request", "asyncio", "httpx", "httpcore", "requests", "dns"}
+# Only this file may import it: it runs in a process of its own, and TaoYan works without the package.
+ONLY_IN = {"playwright": "tools/browser_process.py", "subprocess": "tools/browser.py"}
 TOOLS_FOR_ALL = {"taoyan.tools.run", "taoyan.tools.results"}
 
 
@@ -46,6 +48,8 @@ def check_source(path: str, source: str) -> list[str]:
             found.append(f"{path}: imports the tool {name}")
         if part not in ("tools", "llm") and under(name, NETWORK):
             found.append(f"{path}: network import {name}")
+        if any(under(name, {package}) and path != place for package, place in ONLY_IN.items()):
+            found.append(f"{path}: {name} is only for one file")
     return found
 
 
@@ -71,6 +75,8 @@ def test_core_never_imports_ai():
     ("agents/xun/x.py", "from taoyan.tools.site_client import SiteClient"),
     ("cli/x.py", "def f():\n    import httpx"),
     ("cli/x.py", "from ..tools import http"),
+    ("tools/browser.py", "from playwright.sync_api import sync_playwright"),
+    ("tools/x.py", "import subprocess"),
     ("agents/x.py", "import importlib\nimportlib.import_module('httpx')"),
 ])
 def test_checker_catches(path, source):
@@ -83,6 +89,8 @@ def test_checker_catches(path, source):
     ("agents/xun/graph.py", "from langgraph.graph import StateGraph\nfrom taoyan.tools.run import Core"),
     ("cli/recon.py", "from taoyan.tools.results import CheckResult\nfrom taoyan.agents import fixed"),
     ("scope/x.py", "from urllib.parse import urlsplit"),
+    ("tools/browser_process.py", "from playwright.sync_api import sync_playwright"),
+    ("tools/browser.py", "import subprocess"),
 ])
 def test_checker_allows(path, source):
     assert check_source(path, source) == []

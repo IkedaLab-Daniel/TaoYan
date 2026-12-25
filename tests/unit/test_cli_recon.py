@@ -1,4 +1,5 @@
 import json
+import sqlite3
 import subprocess
 import sys
 from functools import partial
@@ -10,9 +11,10 @@ from taoyan.agents.xun.state import NextStep
 from taoyan.cli import common, recon, target
 from taoyan.cli.main import app
 from taoyan.llm.provider import ModelUnavailable
-from taoyan.tools.results import Summary, SummaryPoint
+from taoyan.tools.browser import Asked, BrowserError, NotInstalled
+from taoyan.tools.results import NO_CHROME, NO_PLAYWRIGHT, Summary, SummaryPoint
 from taoyan.tools.run import open_core
-from web_server import Page, redirect
+from web_server import Page, closed_port, redirect
 
 HOST = "a.example.com"
 HTML = [("Content-Type", "text/html")]
@@ -24,7 +26,7 @@ def cli(tmp_path, clock, resolver, web, monkeypatch):
     monkeypatch.setenv("TAOYAN_ROOT", str(tmp_path))
     monkeypatch.setattr(common, "open_core", partial(
         open_core, clock=clock, resolver=resolver, connector=web.connector, ssl_context=web.client_context))
-    monkeypatch.setattr(target, "_is_interactive", lambda: True)
+    monkeypatch.setattr(target, "is_interactive", lambda: True)
     runner = CliRunner()
 
     def run(*args, answers=""):
@@ -164,7 +166,7 @@ def test_works_without_ai_packages():
             "    sys.modules[name] = None\n"
             "from taoyan.cli.main import app\n"
             "from typer.testing import CliRunner\n"
-            "sys.exit(CliRunner().invoke(app, ['recon', '--help']).exit_code)\n")
+            "sys.exit(CliRunner().invoke(app, ['chat', '--help']).exit_code)\n")
     assert subprocess.run([sys.executable, "-c", code], timeout=30).returncode == 0
 
 
@@ -182,7 +184,7 @@ class ScriptedModel:
 
 
 def with_model(monkeypatch, model):
-    monkeypatch.setattr(recon, "_load_model", lambda: (model, None))
+    monkeypatch.setattr(recon, "load_model", lambda: (model, None))
 
 
 def test_recon_shows_ai_summary_apart(cli, monkeypatch):
@@ -195,7 +197,7 @@ def test_recon_shows_ai_summary_apart(cli, monkeypatch):
 
 
 def test_no_ai_never_loads_a_model(cli, monkeypatch):
-    monkeypatch.setattr(recon, "_load_model", lambda: 1 / 0)
+    monkeypatch.setattr(recon, "load_model", lambda: 1 / 0)
     r = cli("recon", HOST, "--no-ai")
     assert r.exit_code == 0 and "AI" not in r.output
 
@@ -228,3 +230,163 @@ def test_recon_without_the_ai_packages(cli, monkeypatch):
     monkeypatch.setitem(sys.modules, "langchain_groq", None)
     r = cli("recon", HOST)
     assert r.exit_code == 0 and "not installed" in r.output
+
+
+# --- machines of the owner's own ---
+
+VM = "192.168.64.5"
+
+
+@pytest.fixture
+def lab(cli):
+    """These tests connect for real, on this computer."""
+    common.open_core.keywords["connector"] = None
+    assert cli("target", "add", "localhost", answers="y\n").exit_code == 0
+    return cli
+
+
+def test_recon_of_a_lab_app(lab, lab_server):
+    app = lab_server()
+    app.pages["/"] = Page(200, "<title>Lab shop</title>", HTML)
+    r = lab("recon", f"127.0.0.1:{app.port}", "--no-ai")
+    assert r.exit_code == 0, r.output
+    assert "Lab shop" in r.output and f"localhost:{app.port}" in r.output and "own entry" not in r.output
+    assert "dns_lookup" not in r.output and "certificate" not in r.output
+    [row] = runs(lab)
+    assert row.endswith(f"localhost:{app.port}") and "completed" in row
+    for name in ("localhost", "127.0.0.1", f"localhost:{app.port}"):
+        assert lab("runs", name).output == row + "\n"
+    assert lab("runs", "localhost:1").output == lab("runs", HOST).output == "No runs yet.\n"
+
+
+def test_lab_certificate_is_said_to_be_unchecked(lab, lab_server):
+    r = lab("recon", f"localhost:{lab_server(secure=True).port}", "--no-ai")
+    assert r.exit_code == 0 and "certificate: not checked" in r.output
+
+
+def test_lab_redirect_to_another_port_says_how_to_go_on(lab, lab_server):
+    app, other = lab_server(), lab_server()
+    app.pages["/"] = redirect(f"http://localhost:{other.port}/admin")
+    r = lab("recon", f"localhost:{app.port}", "--no-ai")
+    assert "not followed: it leads away from this machine and port" in r.output and "outside_run" not in r.output
+    assert r.output.count(f"taoyan recon localhost:{other.port}\n") == 1 and other.seen == []
+
+
+def test_lab_alias_is_not_shown_as_another_site(lab, lab_server):
+    app = lab_server()
+    app.pages["/"] = redirect(f"http://127.0.0.1:{app.port}/home")
+    app.pages["/home"] = Page(200, "x", HTML)
+    r = lab("recon", f"localhost:{app.port}", "--no-ai")
+    assert f"127.0.0.1:{app.port}/home  200" in r.output and "own entry" not in r.output
+
+
+def test_public_site_that_leads_to_a_lab_machine_is_explained(cli):
+    cli("target", "add", "localhost", answers="y\n")
+    cli.web.pages["/"] = redirect("http://localhost:9200/")
+    r = cli("recon", HOST, "--no-ai")
+    assert "not followed: a public site may not lead to a machine of your own" in r.output
+    assert "taoyan recon localhost" not in r.output and "target add localhost" not in r.output
+
+
+def test_nothing_on_the_port(lab):
+    r = lab("recon", f"localhost:{closed_port()}", "--no-ai")
+    assert r.exit_code == 0 and "could not connect" in r.output and "add the port" not in r.output
+
+
+def test_no_port_given_and_nothing_there(cli):
+    cli("target", "add", VM, answers="y\n")
+    cli.web.ports.update({80: 1, 443: 1})
+    r = cli("recon", VM, "--no-ai")
+    assert "could not connect" in r.output and f"add the port, such as {VM}:8000" in r.output
+
+
+@pytest.mark.parametrize("raw, hint", [("http://localhost:8000/", "use localhost:8000"), ("localhost:8000", "target add localhost\n")])
+def test_recon_of_a_wrong_or_new_lab_name(cli, raw, hint):
+    r = cli("recon", raw, "--no-ai")
+    assert r.exit_code == 3 and hint in r.output
+
+
+def test_ipv6_machine_in_the_commands(cli):
+    r = cli("target", "add", "fd00::5", answers="y\n")
+    assert "taoyan recon '[fd00::5]:8000'" in r.output      # zsh reads bare brackets as a pattern
+    cli("recon", "[fd00::5]:80", "--no-ai")
+    for name in ("fd00::5", "[fd00::5]", "[fd00::5]:80"):
+        assert cli("runs", name).output.endswith("[fd00::5]:80\n")
+    assert cli("runs", "[fd00::5]:81").output == "No runs yet.\n"
+
+
+def test_old_redirecting_port_says_that_the_certificate_is_unchecked(lab, lab_server):
+    app = lab_server(both=True)
+    app.pages["http", "/"] = redirect(f"https://localhost:{app.port}/")
+    assert "certificate: not checked" in lab("recon", f"localhost:{app.port}", "--no-ai").output
+
+
+def test_forms_and_links_are_shown(cli):
+    cli.web.pages["/"] = Page(200, "".join(f'<a href="/{c}">x</a>' for c in "gfedcba") + '<a href="/robots.txt">x</a><form method=post action=/save?x=1><input name="[red]m"></form>', HTML)
+    out = cli("recon", HOST, "--no-ai").output
+    assert "form: POST to /save: [red]m (text)" in out
+    assert "Linked pages that were not opened: /g, /f\n" in out
+
+
+def test_a_run_saved_before_forms_can_be_shown(cli):
+    cli("recon", HOST, "--no-ai")
+    db = sqlite3.connect(cli.root / "var" / "taoyan.db")
+    [[text]] = db.execute("SELECT data_json FROM results WHERE check_name = 'url_recon'").fetchall()
+    data = json.loads(text)
+    del data["links"]
+    for page in data["pages"]:
+        del page["forms"]
+    with db:
+        db.execute("UPDATE results SET data_json = ? WHERE check_name = 'url_recon'", [json.dumps(data)])
+    db.close()
+    r = cli("show", runs(cli)[0].split()[2])
+    assert r.exit_code == 0 and "My shop" in r.output and "form" not in r.output
+
+
+# --- pages with scripts ---
+
+SHELL = '<title>App</title><script src="/app.js"></script>'
+BUILT = '<form method=post action=/save><input name=msg></form>'
+
+
+def shown_by(lab, lab_server, browser):
+    """What recon says about an app whose page has scripts, and that `show` says the same."""
+    app = lab_server()
+    app.pages.update({"/": Page(200, SHELL, HTML), "/app.js": Page(200, "1")})
+    common.open_core.keywords["browser"] = lambda url, give: browser(url.rstrip("/"), give)
+    out = lab("recon", f"localhost:{app.port}", "--no-ai").output
+    assert out.split("\n\n", 1)[1].split("\n\nSaved.")[0] in lab("show", runs(lab)[0].split()[2]).output
+    return out
+
+
+def test_what_the_browser_found_is_shown(lab, lab_server):
+    def browser(url, give):
+        for asked in (Asked(url + "/", "GET", "document", True), Asked(url + "/app.js", "GET", "script", False),
+                      Asked("https://cdn.example.com/x.js", "GET", "script", False), Asked("http://localhost:1/api", "GET", "fetch", False),
+                      Asked(url + "/save", "POST", "fetch", False), Asked(url + "/gone.js?big", "GET", "script", False)):
+            give(asked)
+        return BUILT
+    out = shown_by(lab, lab_server, browser)
+    assert "form: POST to /save: msg (text), built by a script\n" in out and "opened in a browser, with 2 of its files" in out
+    assert "Files of other sites were not loaded, so parts of a page can be missing: cdn.example.com, localhost:1" in out
+    assert "/ tried to send something when it opened. TaoYan does not allow that." in out and "pip install" not in out
+
+
+@pytest.mark.parametrize("error, text", [
+    (BrowserError("the page did not finish in time"), "/: its scripts gave no result, because the page did not finish in time."),
+    (NotInstalled(NO_PLAYWRIGHT), "because Playwright is not installed. To see it too: .venv/bin/pip install -r requirements-browser.lock"),
+    (NotInstalled(NO_CHROME), "because Chrome is not installed. To see it too: .venv/bin/playwright install chromium")])
+def test_when_the_scripts_did_not_run(lab, lab_server, error, text):
+    def browser(url, give):
+        raise error
+    out = shown_by(lab, lab_server, browser)
+    assert out.count(text) == 1 and "opened in a browser" not in out
+
+
+def test_files_that_were_not_loaded(lab, lab_server):
+    def browser(url, give):
+        give(Asked(url + "/", "GET", "document", True))
+        for i in range(42):
+            give(Asked(f"{url}/app.js?{i}", "GET", "script", False))
+        return BUILT
+    assert "/: 2 of its files were not loaded (a limit, robots.txt or an error), so parts can be missing." in shown_by(lab, lab_server, browser)

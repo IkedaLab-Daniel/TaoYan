@@ -1,9 +1,9 @@
 # TaoYan
 
 A personal, authorization-aware security-testing project. The first part is Xún, a recon agent that maps
-websites you have registered as your own and never contacts anything else.
+websites and lab machines you have registered as your own and never contacts anything else.
 
-Use it only on sites you own.
+Use it only on sites and machines you own.
 
 ## Setup
 
@@ -19,10 +19,38 @@ cp example.env .env && chmod 600 .env
 Get a Groq key at <https://console.groq.com/keys> and paste it after `GROQ_API_KEY=` in `.env`. Git ignores
 `.env`. Never put a key in `example.env`, which is committed.
 
+To also see forms and links that a page builds with JavaScript, install the browser part. It uses your Chrome. If
+you have none, `.venv/bin/playwright install chromium` downloads a browser.
+
+```sh
+.venv/bin/pip install -r requirements-browser.lock
+```
+
 Commands below are written as `taoyan`. Either run `source .venv/bin/activate` first, or type
 `.venv/bin/taoyan`. Run them from this folder, or set `TAOYAN_ROOT` to it: the data is in its `var/` folder.
 
-## Use
+## Chat
+
+```sh
+taoyan chat
+```
+
+Talk to it in your own words, for example:
+
+> Recon test, the php site I built at localhost:8000. I hid a form there, see if you can find it.
+
+- It maps the target you name, lists the forms it found, and answers questions about the results or earlier runs.
+- It only looks at a target that you typed yourself, with its port, in one message.
+- If a local machine is not registered yet, it asks you first. A public site has to be registered with
+  `taoyan target add`.
+- It cannot test for vulnerabilities, scan ports or detect versions yet.
+- Runs made with `--no-ai` stay on your computer: the chat does not list or open them.
+- The conversation is not saved. Runs and the audit log are. Ctrl-C stops a recon, and `/quit` ends the chat.
+
+It needs a Groq key. Each message takes one request, a question about an earlier run takes two, and a recon takes
+up to eight more, so a free plan's limit per day allows only a few recons.
+
+## Commands
 
 Register a site you own. TaoYan asks why you may test it, until when (at most 90 days), and for the name again:
 
@@ -32,10 +60,19 @@ taoyan target add my-site.example.com
 
 One entry covers one exact hostname: `example.com` does not cover `www.example.com`.
 
+An app on your own computer or in a local VM is registered once, by `localhost` or its private IP. TaoYan
+asks only for a yes. The entry has no end date and covers every port. Name the port when you map it:
+
+```sh
+taoyan target add localhost
+taoyan recon localhost:8000
+```
+
 | Command | What it does |
 |---|---|
+| `taoyan chat` | Talk to TaoYan |
 | `taoyan recon my-site.example.com` | Recon, planned by Groq |
-| `taoyan recon my-site.example.com --no-ai` | The same checks in a fixed order, without a model |
+| `taoyan recon my-site.example.com --no-ai` | The same checks in a fixed order and up to five linked pages, without a model |
 | `taoyan check my-site.example.com` | Says whether TaoYan may contact it, without contacting it |
 | `taoyan target list` | Every entry, including expired and removed ones |
 | `taoyan target remove my-site.example.com` | Withdraws the permission |
@@ -51,6 +88,7 @@ rm var/STOP
 ```
 
 If there is no key, or Groq fails or its quota is used up, `recon` goes on in the fixed order and says so.
+The limits per run are 12 checks, 20 requests and 5 minutes spent in checks.
 When a run reaches one of its limits, it still finishes with what it has, and a note names the limit.
 
 ## What it does and does not do
@@ -59,10 +97,24 @@ Recon makes at most 20 requests per run to the site, one per second, all of them
 signing in. Every request is checked against your entries first and recorded in `var/audit.jsonl`. Other
 hostnames it finds, and redirects to them, are listed but never contacted.
 
+It shows what an app answers to any visitor: status, titles, headers, cookies, redirects and forms of the
+home page and of some pages that the site links to. The other links are listed. It does not guess pages that
+nothing links to, send forms, click, scan for open ports, detect versions or test for vulnerabilities.
+
+With the browser part, a page that has scripts is also opened in a browser. That browser has no network access:
+TaoYan fetches up to 40 scripts and data files per run for it, each one checked and recorded like every request,
+without the pause on your own machines. Files of other sites, such as a CDN, are not loaded but named. Whatever a
+page tries to send is not sent.
+
+A run of a local machine stays on that machine and port, and a public site can never lead TaoYan to a local
+machine, even a registered one. The certificate of a local machine is not checked, because lab apps sign their
+own. The DNS, RDAP and crt.sh lookups are skipped there.
+
 Others see some of this:
 
 - **DNS, RDAP (rdap.org and the domain's registry) and crt.sh** see the name being looked up.
-- **Groq** gets shortened results, but never cookie values. Use `--no-ai` to keep results on your computer.
+- **Groq** gets what you type in the chat and shortened results, also of local machines, but never the values of
+  cookies or form fields. Use `--no-ai` to keep results on your computer.
 
 Pages that your `robots.txt` disallows for every visitor, or for `TaoYan` by name, are not opened. If
 `robots.txt` cannot be read, only the home page is.
@@ -79,7 +131,9 @@ in another file and stay as they are. If nothing crashed, first find out what ch
   you can go around it. Do not let one run `taoyan target` or change `var/`.
 - The audit log shows edits, but not whether its newest records were removed.
 - crt.sh is often slow or down. The check is then marked unavailable.
-- Public addresses only: no local, private-network or bare-IP targets.
+- A public server is registered by its hostname, never by its IP. Local machines are `localhost` and private
+  addresses (`10.x`, `172.16.x` to `172.31.x`, `192.168.x`, `fc00::/7`). Names such as `myvm.local` are not
+  accepted; use the IP.
 
 ## Tests
 

@@ -210,3 +210,16 @@ def test_make_chat():
     chat = make_chat(SETTINGS, 500)
     assert (chat.max_tokens, chat.max_retries, chat.model_name) == (500, 0, "openai/gpt-oss-120b")
     assert "gsk_secret" not in repr(chat)
+
+
+def test_fresh_counts_anew_but_shares_the_limit_per_minute(model, clock):
+    m, chat = model(Pick(action="x"), settings=LlmSettings("k", "m", 2, 3, 1_000_000))
+    ask(m), ask(m)
+    with pytest.raises(ModelUnavailable):
+        ask(m)
+    other = m.fresh()
+    assert (m.calls_left, other.calls_left) == (0, 2)
+    ask(other)
+    assert clock.slept == []
+    ask(other)                              # the fourth within a minute
+    assert clock.slept == [pytest.approx(60)] and len(chat.asked) == 4

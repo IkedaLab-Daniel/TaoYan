@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 import ssl
 from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from html import unescape
 from html.parser import HTMLParser
@@ -12,11 +13,16 @@ from urllib.parse import urljoin, urlsplit
 from taoyan.scope.budget import Budget
 from taoyan.scope.hostname import HostnameError, parse_hostname, registered_domain
 from taoyan.scope.models import Reason
+from taoyan.scope.site import Site
 from taoyan.scope.url import without_secrets
-from taoyan.tools.exchange import REDIRECTS
+from taoyan.tools.browser import Asked, BrowserError, Given, open_page
+from taoyan.tools.exchange import NO_CONNECTION, REDIRECTS
+from taoyan.tools.rendering import PageFiles
 from taoyan.tools.results import (
     CertificateFact,
     CookieFact,
+    FieldFact,
+    FormFact,
     PageFact,
     ToolOutcome,
     UntrustedText,
@@ -37,9 +43,19 @@ _LOC = re.compile(r"<loc>\s*(?:<!\[CDATA\[\s*)?([^<\s\]]{1,2000})\s*(?:\]\]>\s*)
 _CONTACT = re.compile(r"^[ \t]*contact[ \t]*:[ \t]*\S", re.IGNORECASE | re.MULTILINE)
 _MAX_PATHS, _MAX_PATH_LENGTH, _MAX_RULES, _MAX_COOKIES, _MAX_NAMES = 50, 200, 100, 30, 100
 _MAX_FILE_HOPS = 3
+_TAG = re.compile(r"<[a-zA-Z/!?]")
+_MAX_FORMS, _MAX_FIELDS = 10, 30
+_INPUT_TYPES = frozenset("""button checkbox color date datetime-local email file hidden image month number password
+                            radio range reset search submit tel text time url week""".split())
+_SCRIPT_TYPES = frozenset({"", "module", "text/javascript", "application/javascript"})     # others are data
+_BUTTONS = frozenset({"button", "image", "reset", "submit"})
 # These end the whole check. Any other refusal of a redirect only ends that redirect.
 _ENDS_CHECK = frozenset({Reason.stop_file, Reason.not_active, Reason.budget_spent, Reason.audit_failed,
                          Reason.internal_error})
+
+
+# Opens a page: `browser.open_page`, or a stand-in for tests.
+OpenPage = Callable[[str, Callable[[Asked], Given | None]], str]
 
 
 class _Refused(Exception):
@@ -47,11 +63,14 @@ class _Refused(Exception):
         self.decision = fetched.refused
 
 
-def url_recon(client: SiteClient, run_id: str, hostname: str, path: str | None, budget: Budget,
-              earlier: UrlData | None = None) -> ToolOutcome:
-    """The home page over https and http and three well-known files, or one page if `path` is given.
-    `earlier` is this run's first result: it says which scheme works and what robots.txt disallows."""
-    visit = _Visit(client, run_id, hostname, budget)
+def url_recon(client: SiteClient, run_id: str, site: Site, path: str | None, budget: Budget,
+              earlier: UrlData | None = None, browser: OpenPage = open_page,
+              files: dict[str, Fetched | None] | None = None) -> ToolOutcome:
+    """The home page and three well-known files, or one page if `path` is given. The home page is asked
+    for over https and http, or on a given port over the one that it speaks.
+    `earlier` is this run's first result: it says which scheme works and what robots.txt disallows.
+    A page with scripts is then opened in `browser`. `files` are those that its pages got in this run."""
+    visit = _Visit(client, run_id, site, budget, browser, {} if files is None else files)
     try:
         if path is None:
             visit.home()
@@ -62,14 +81,19 @@ def url_recon(client: SiteClient, run_id: str, hostname: str, path: str | None, 
                            reason=e.decision.reason)
     data = visit.data()
     if not any(p.status for p in data.pages):
-        return ToolOutcome("failed", f"the site did not answer: {data.pages[0].error}", data)
+        hint = f"; if it uses another port, add the port, such as {Site(site.name, 8000)}" if (
+            site.local and site.port is None) else ""
+        return ToolOutcome("failed", f"the site did not answer: {data.pages[0].error}{hint}", data)
     return ToolOutcome("ok", "", data, visit.known_paths(), visit.candidates())
 
 
 class _Visit:
-    def __init__(self, client: SiteClient, run_id: str, hostname: str, budget: Budget) -> None:
-        self._client, self._run_id, self._hostname, self._budget = client, run_id, hostname, budget
-        self._base = f"https://{hostname}"
+    def __init__(self, client: SiteClient, run_id: str, site: Site, budget: Budget, browser: OpenPage,
+                 files: dict[str, Fetched | None]) -> None:
+        self._client, self._run_id, self._site, self._budget = client, run_id, site, budget
+        self._browser, self._files = browser, files
+        self._with_scripts: list[tuple[PageFact, Fetched]] = []
+        self._base = site.origin("https")
         self._links: list[str] = []         # paths, in the order found
         self._certificate: dict | None = None
         self._set_robots([], [])
@@ -82,12 +106,8 @@ class _Visit:
     # --- requests ---
 
     def home(self) -> None:
-        secure = self._open(f"https://{self._hostname}/")
-        insecure = self._open(f"http://{self._hostname}/", lambda url: url == f"https://{self._hostname}/")
-        if not secure:
-            if not insecure:
-                return
-            self._base = f"http://{self._hostname}"
+        if not (self._both_schemes() if self._site.port is None else self._one_port()):
+            return
         self._set_robots(*rules_for_us(self._file(_ROBOTS) or ""))
         sitemap = self._file(_SITEMAP)
         locations = [unescape(x) for x in _LOC.findall(sitemap or "")]
@@ -99,12 +119,38 @@ class _Visit:
                                        (_SECURITY_TXT, security_txt, self._security_txt)):
             if text is not None and not understood:
                 self._unread.append(_file_name(path))
+        self._show_in_browser()
+
+    def _both_schemes(self) -> bool:
+        home = self._site.origin("https") + "/"
+        secure = self._open(home)
+        insecure = self._open(self._site.origin("http") + "/", lambda url: url == home)
+        if insecure and not secure:
+            self._base = self._site.origin("http")
+        return secure or insecure
+
+    def _one_port(self) -> bool:
+        """One port speaks http or https. A server that is asked in the wrong one gives an error or a 400."""
+        first, other = ("https", "http") if self._site.port in (443, 8443) else ("http", "https")
+        self._base = self._site.origin(first)
+        answered = self._open(self._base + "/")
+        if self.pages[0].error == NO_CONNECTION or self.pages[0].status not in (None, 400):
+            if any(p.status and p.url.startswith(other + ":") and self._site.covers(p.url) for p in self.pages):
+                self._base = self._site.origin(other)       # it sent us there, so ask there from now on
+            return answered
+        wrong = len(self.pages)
+        if self._open(self._site.origin(other) + "/"):
+            self._base = self._site.origin(other)
+            del self.pages[:wrong]
+            return True
+        return answered
 
     def page(self, path: str, earlier: UrlData | None) -> None:
         if earlier is not None:
             self._base = earlier.base
             self._set_robots([d.value for d in earlier.robots_disallowed], [a.value for a in earlier.robots_allowed])
         self._open(self._base + path, self._is_disallowed)
+        self._show_in_browser()
 
     def _set_robots(self, disallowed: list[str], allowed: list[str]) -> None:
         self._disallowed, self._allowed = disallowed[:_MAX_RULES], allowed[:_MAX_RULES]
@@ -112,14 +158,11 @@ class _Visit:
 
     def _is_disallowed(self, url: str) -> bool:
         """robots.txt of this site asks visitors like TaoYan not to open this page."""
-        try:
-            return urlsplit(url).hostname == self._hostname and not self._rules.allow(url)
-        except ValueError:                  # not a URL: the gate refuses and records it
-            return False
+        return self._site.covers(url) and not self._rules.allow(url)
 
     def _open(self, url: str, stop_at: Callable[[str], bool] = lambda url: False) -> bool:
         """Visit a page and its redirects. True if the first request was answered."""
-        got = self._client.follow(self._run_id, url, self._budget, stop_at=stop_at)
+        got = self._client.follow(self._run_id, url, self._budget, stop_at=stop_at, site=self._site)
         for i, fetched in enumerate(got):
             if fetched.refused is not None:
                 if i == 0 or fetched.refused.reason in _ENDS_CHECK:
@@ -132,7 +175,7 @@ class _Visit:
     def _file(self, path: str) -> str | None:
         """The text of a well-known file. None, and a note, if it is absent or could not be read. Many
         single-page apps answer every path with their home page and status 200, so HTML is not a file."""
-        got = self._client.follow(self._run_id, self._base + path, self._budget, _MAX_FILE_HOPS)
+        got = self._client.follow(self._run_id, self._base + path, self._budget, _MAX_FILE_HOPS, site=self._site)
         last = got[-1]
         if last.refused is not None:
             if len(got) == 1 or last.refused.reason in _ENDS_CHECK:
@@ -145,6 +188,46 @@ class _Visit:
         (self._absent if absent else self._unread).append(_file_name(path))
         return None
 
+    # --- the browser ---
+
+    def _show_in_browser(self) -> None:
+        """Add what the last page with scripts shows after they have run."""
+        if not self._with_scripts:
+            return
+        scheme = urlsplit(self._base).scheme        # the site may answer on both
+        preferred = [p for p in self._with_scripts if urlsplit(p[1].url).scheme == scheme]
+        fact, fetched = (preferred or self._with_scripts)[-1]
+        files = PageFiles(fetched, self._site, self._page_file)
+        seen: dict[str, object] = {}
+        try:
+            shown = self._browser(fetched.url, files)
+        except BrowserError as e:
+            seen["browser"] = files.fact(str(e))
+        else:
+            html = _Html()
+            html.read(shown)
+            self._add_links(fetched.url, [*html.links, *files.moves])
+            seen = {"browser": files.fact(), "title": clean(html.title) if html.title else fact.title,
+                    "forms": _together(fact.forms, [self._form(fetched.url, form) for form in html.forms])}
+        self.pages[next(i for i, p in enumerate(self.pages) if p is fact)] = fact.model_copy(update=seen)
+
+    def _page_file(self, url: str) -> Fetched | None:
+        """A file of this site that the page in the browser needs. None if it cannot be had."""
+        if url not in self._files:
+            self._files[url] = self._fetch_file(url)
+        return self._files[url]
+
+    def _fetch_file(self, url: str) -> Fetched | None:
+        def leads_away(to: str) -> bool:
+            return not self._site.covers(to) or self._is_disallowed(to)
+        if self._is_disallowed(url) or _file_name(_ROBOTS) in self._unread:
+            return None
+        last = self._client.follow(self._run_id, url, self._budget, stop_at=leads_away, site=self._site,
+                                   files=True)[-1]
+        if last.refused is not None and last.refused.reason in _ENDS_CHECK - {Reason.budget_spent}:
+            raise _Refused(last)
+        return None if last.status is None or last.status in REDIRECTS or last.truncated else last
+
     # --- notes ---
 
     def _note_page(self, f: Fetched) -> None:
@@ -152,7 +235,7 @@ class _Visit:
         if f.status is None:
             self.pages.append(PageFact(url=url, error=f.error, address=str(f.address)))
             return
-        if self._certificate is None and urlsplit(f.url).hostname == self._hostname:
+        if self._certificate is None and self._site.covers(f.url):
             self._certificate = f.certificate
         html = _Html()
         if _is_html(f):
@@ -160,6 +243,7 @@ class _Visit:
             self._add_links(f.url, html.links)
         location = f.header("location") if f.status in REDIRECTS else None
         target = _join(f.url, location) if location else ""
+        opens = html.scripts and f.status in range(200, 300) and not f.truncated and self._site.covers(f.url)
         technologies = [t for t in (f.header("server"), f.header("x-powered-by"), html.generator) if t]
         self.pages.append(PageFact(
             url=url, status=f.status, address=str(f.address),
@@ -167,8 +251,21 @@ class _Visit:
             redirect_disallowed=self._is_disallowed(target),
             headers={name: clean(value) for name in _KEPT_HEADERS if (value := f.header(name)) is not None},
             missing_security_headers=_missing_headers(f), cookies=_cookies(f),
-            title=clean(html.title) if html.title else None,
+            title=clean(html.title) if html.title else None, forms=[self._form(f.url, form) for form in html.forms],
             technologies=[clean(t) for t in technologies], truncated=f.truncated))
+        if opens:
+            self._with_scripts.append((self.pages[-1], f))
+
+    def _form(self, page_url: str, form: _Form) -> FormFact:
+        target = _join(page_url, form.action)
+        scheme = urlsplit(target).scheme            # in lower case, however the page writes it
+        if not target:
+            target = "not a valid address"
+        elif scheme not in ("http", "https", "mailto"):         # the rest is code or content, which can hold values
+            target = "a script" if scheme == "javascript" else f"a {scheme}: address"
+        target = without_secrets(target)
+        return FormFact(action=clean(target), method=form.method, fields=form.fields,
+                        elsewhere=scheme in ("http", "https") and not self._site.covers(target))
 
     def _note_refused_redirect(self, f: Fetched) -> None:
         self.pages[-1] = self.pages[-1].model_copy(update={"redirect_refused": f.refused.reason})
@@ -180,7 +277,7 @@ class _Visit:
 
     def _add_links(self, page_url: str, links: Iterable[str]) -> None:
         for link in links:
-            path = _path_on_site(_join(page_url, link), self._hostname)
+            path = _path_on_site(_join(page_url, link), self._site)
             if path is not None and path not in self._links:
                 self._links.append(path)
 
@@ -191,7 +288,7 @@ class _Visit:
                        robots_disallowed=[clean(d) for d in self._disallowed],
                        robots_allowed=[clean(a) for a in self._allowed], sitemap_found=self._sitemap,
                        security_txt_found=self._security_txt, absent_files=self._absent, unread_files=self._unread,
-                       blocked_redirects=self._blocked)
+                       blocked_redirects=self._blocked, links=[clean(p) for p in self._links[:_MAX_PATHS]])
 
     def known_paths(self) -> frozenset[str]:
         """The pages that may be visited next: none if robots.txt could not be read."""
@@ -201,31 +298,44 @@ class _Visit:
 
     def candidates(self) -> tuple[tuple[str, str], ...]:
         """Other names in the certificate that belong to the same registered domain."""
+        if self._site.local:
+            return ()
         found = []
-        domain = registered_domain(self._hostname).name
+        domain = registered_domain(self._site.name).name
         for raw in _certificate_names(self._certificate):
             try:
                 name = parse_hostname(raw)
             except HostnameError:       # a wildcard, for example
                 continue
-            if name != self._hostname and (name == domain or name.endswith("." + domain)):
+            if name != self._site.name and (name == domain or name.endswith("." + domain)):
                 found.append(("certificate", name))
         return tuple(found)
 
 
+@dataclass
+class _Form:
+    action: str
+    method: str
+    fields: list[FieldFact] = field(default_factory=list)
+
+
 class _Html(HTMLParser):
-    """The first title, the generator and the links. Never fails on broken HTML."""
+    """The first title, the generator, the links and the forms. Never fails on broken HTML."""
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
         self.links: list[str] = []
+        self.forms: list[_Form] = []
+        self._form: _Form | None = None
+        self.scripts = False
         self.generator: str | None = None
         self._title: list[str] = []
         self._in_title = self._title_done = False
 
     @property
     def title(self) -> str:
-        return " ".join("".join(self._title).split())
+        """Up to the first tag: if the title is not closed, the page goes on in it, with the values of its fields."""
+        return " ".join(_TAG.split("".join(self._title), maxsplit=1)[0].split())
 
     def read(self, text: str) -> None:
         try:
@@ -235,21 +345,55 @@ class _Html(HTMLParser):
             pass
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        values = dict(attrs)
+        # Up to the first tag: if a quote is not closed, the page goes on in the attribute, as in the title.
+        values = {name: value and _TAG.split(value, maxsplit=1)[0] for name, value in attrs}
         if tag == "title" and not self._title_done:
             self._in_title = True
         elif tag == "a" and values.get("href") and len(self.links) < 1000:
             self.links.append(values["href"].strip())
+        elif tag == "script" and (values.get("type") or "").strip().lower() in _SCRIPT_TYPES:
+            self.scripts = True
         elif tag == "meta" and (values.get("name") or "").lower() == "generator" and self.generator is None:
             self.generator = values.get("content")
+        elif tag == "form" and self._form is None and len(self.forms) < _MAX_FORMS:     # a form in a form is ignored
+            method = (values.get("method") or "").strip().lower()
+            self._form = _Form((values.get("action") or "").strip(), method if method in ("post", "dialog") else "get")
+            self.forms.append(self._form)
+        elif tag in ("input", "select", "textarea", "button") and self._form is not None:
+            self._add_field(tag, values)
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag == "form":                   # browsers ignore the slash, so its fields still follow
+            self.handle_starttag(tag, attrs)
+        else:
+            super().handle_startendtag(tag, attrs)
+
+    def _add_field(self, tag: str, values: dict[str, str | None]) -> None:
+        kind = (values.get("type") or "").strip().lower()
+        kind = tag if tag != "input" else kind if kind in _INPUT_TYPES else "text"
+        name = (values.get("name") or values.get("id") or "").strip()
+        if len(self._form.fields) < _MAX_FIELDS and (kind not in _BUTTONS or values.get("name")):
+            self._form.fields.append(FieldFact(name=clean(name), type=kind))
 
     def handle_endtag(self, tag: str) -> None:
         if tag == "title" and self._in_title:
             self._in_title, self._title_done = False, True
+        elif tag == "form":
+            self._form = None
 
     def handle_data(self, data: str) -> None:
         if self._in_title:
             self._title.append(data)
+
+
+def _together(served: list[FormFact], shown: list[FormFact]) -> list[FormFact]:
+    """The forms that the server sent and those that the scripts built. A form that they changed is one form.
+    The browser itself moves fields out of a form that starts in a table, so one with fewer fields is not new."""
+    def in_any(form: FormFact, others: list[FormFact]) -> bool:
+        return any((form.action, form.method) == (other.action, other.method)
+                   and all(f in other.fields for f in form.fields) for other in others)
+    built = [form.model_copy(update={"scripted": True}) for form in shown if not in_any(form, served)]
+    return ([form for form in served if not in_any(form, built)] + built)[:_MAX_FORMS]
 
 
 # --- small readers ---
@@ -269,7 +413,9 @@ def _text(f: Fetched) -> str:
 
 def _join(page_url: str, link: str) -> str:
     try:
-        return urljoin(page_url, link)
+        joined = urljoin(page_url, link)
+        urlsplit(joined)
+        return joined
     except ValueError:
         return ""
 
@@ -278,17 +424,15 @@ def _file_name(path: str) -> str:
     return path.rpartition("/")[2]
 
 
-def _path_on_site(url: str, hostname: str) -> str | None:
+def _path_on_site(url: str, site: Site) -> str | None:
     """The path of a link to another page of the same site, without its query."""
     try:
-        parts = urlsplit(url)
+        parts = urlsplit(url)._replace(query="", fragment="")
     except ValueError:
         return None
     path = parts.path
-    if (parts.scheme not in ("http", "https") or parts.netloc.lower() != hostname or path in ("", "/")
-            or len(path) > _MAX_PATH_LENGTH or not path.isascii() or not path.isprintable()
-            or " " in path or "\\" in path):
-        return None
+    if (not site.covers(parts.geturl()) or path in ("", "/") or len(path) > _MAX_PATH_LENGTH or not path.isascii()):
+        return None                         # `covers` also refuses spaces, backslashes and control characters
     return path
 
 

@@ -14,10 +14,11 @@ import typer
 from taoyan.audit.log import AuditError, verify
 from taoyan.scope.models import Decision, Denied, Reason
 from taoyan.state import EngineLocked, StateDir, StateDirError
-from taoyan.store.db import StoreError
+from taoyan.store.db import RunRow, StoreError
 from taoyan.tools.run import Core, NoDataError, open_core
 
 FAILED, USAGE, REFUSED = 1, 2, 3
+NO_MODEL = "none"           # the planner of a run made without AI
 
 
 def data_root() -> Path:
@@ -44,6 +45,16 @@ def opened(*, create: bool = False) -> Iterator[Core]:
         fail(f"the audit log cannot be used: {e}\n{log_help(StateDir(data_root()).audit_path)}")
     except (StateDirError, StoreError) as e:
         fail(str(e))
+
+
+def recent_runs(count: int) -> list[RunRow]:
+    """The newest runs that may go to a model, or none if the data cannot be opened now. The caller can do
+    without them. Runs made without AI stay on this computer."""
+    try:
+        with open_core(data_root()) as core:
+            return [r for r in core.store.runs() if r.planner != NO_MODEL][:count]
+    except (NoDataError, EngineLocked, AuditError, StateDirError, StoreError):
+        return []
 
 
 def log_help(path: Path) -> str:

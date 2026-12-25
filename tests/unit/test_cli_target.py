@@ -18,7 +18,7 @@ HOST = "a.example.com"
 def cli(tmp_path, clock, resolver, monkeypatch):
     monkeypatch.setenv("TAOYAN_ROOT", str(tmp_path))
     monkeypatch.setattr(common, "open_core", partial(open_core, clock=clock, resolver=resolver))
-    monkeypatch.setattr(target, "_is_interactive", lambda: True)
+    monkeypatch.setattr(target, "is_interactive", lambda: True)
     runner = CliRunner()
 
     def run(*args, answers=""):
@@ -52,7 +52,7 @@ def test_add_needs_a_terminal(cli):
 
 def test_remove_needs_a_terminal(cli):
     add(cli)
-    cli.monkeypatch.setattr(target, "_is_interactive", lambda: False)
+    cli.monkeypatch.setattr(target, "is_interactive", lambda: False)
     assert cli("target", "remove", HOST).exit_code == 1
     assert names(cli) == ["target_added"]
 
@@ -168,3 +168,57 @@ def test_other_log_problems_do_not_suggest_moving_it(cli):
     (cli.root / "var" / "audit.jsonl").chmod(0o644)
     r = cli("runs")
     assert r.exit_code == 1 and "private" in r.output and "mv " not in r.output
+
+
+# --- machines of the owner's own ---
+
+@pytest.mark.parametrize("raw, name", [("localhost", "localhost"), ("127.0.0.1", "localhost"), ("192.168.64.5", "192.168.64.5"),
+                                       ("localhost:8000", "localhost")])
+def test_add_lab_machine_asks_once(cli, raw, name):
+    r = cli("target", "add", raw, answers="y\n")
+    assert r.exit_code == 0, r.output
+    assert f"Registered {name}" in r.output and "every port" in r.output and "Groq" in r.output
+    assert "Why" not in r.output and "Valid until" not in r.output
+    assert names(cli) == ["target_added"]
+    [line] = cli("target", "list").output.splitlines()
+    assert line.startswith(name) and "active" in line and "no end date" in line
+
+
+@pytest.mark.parametrize("answer", ["n\n", "\n", ""])
+def test_lab_machine_needs_a_yes(cli, answer):
+    assert cli("target", "add", "localhost", answers=answer).exit_code == 1
+    assert names(cli) == []
+
+
+def test_add_lab_machine_needs_a_terminal(cli):
+    cli.monkeypatch.setattr(target, "is_interactive", lambda: False)
+    r = cli("target", "add", "localhost", answers="y\n")
+    assert r.exit_code == 1 and "terminal" in r.output and names(cli) == []
+
+
+def test_add_lab_machine_twice(cli):
+    cli("target", "add", "localhost", answers="y\n")
+    r = cli("target", "add", "127.0.0.1", answers="y\n")
+    assert r.exit_code == 1 and "already registered" in r.output and "[y/N]" not in r.output
+
+
+@pytest.mark.parametrize("raw, hint", [("http://localhost:8000/", "use localhost:8000"), ("0.0.0.0", "use localhost"),
+                                       ("8.8.8.8", "hostname"), ("myvm.local", "use its IP")])
+def test_wrong_lab_name_gets_a_hint(cli, raw, hint):
+    r = cli("target", "add", raw, answers="y\n")
+    assert r.exit_code == 2 and hint in r.output and names(cli) == []
+
+
+def test_remove_lab_machine(cli):
+    cli("target", "add", "localhost", answers="y\n")
+    assert cli("target", "remove", "127.0.0.1", answers="y\n").exit_code == 0
+    assert "removed" in cli("target", "list").output and cli("check", "localhost:8000").exit_code == 3
+
+
+def test_check_lab_machine(cli):
+    add(cli)
+    no = cli("check", "localhost:8000")
+    assert no.exit_code == 3 and "taoyan target add localhost\n" in no.output
+    cli("target", "add", "localhost", answers="y\n")
+    assert cli("check", "localhost:8000").output == "allowed: localhost at 127.0.0.1 or ::1, port 8000\n"
+    assert cli("check", "localhost").output == "allowed: localhost at 127.0.0.1 or ::1\n"

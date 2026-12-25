@@ -6,7 +6,8 @@ from fakes import NOW
 from taoyan.agents.xun.graph import run_xun
 from taoyan.agents.xun.state import NextStep
 from taoyan.llm.provider import InvalidAnswer, ModelUnavailable
-from taoyan.tools.results import Summary, SummaryPoint
+from taoyan.scope.models import Check
+from taoyan.tools.results import Summary, SummaryPoint, ToolOutcome
 from taoyan.tools.run import open_core
 from web_server import Page, redirect
 
@@ -98,7 +99,7 @@ def test_invalid_choice_told_once(xun, bad):
 def test_second_invalid_choice_uses_fixed_order(xun):
     model = Script(step("page", "/secret"))
     out = xun(model)
-    assert checks(xun) == ["dns_lookup", "url_recon", "osint_recon", "subdomain_enum"]
+    assert checks(xun) == ["dns_lookup", "url_recon", "osint_recon", "subdomain_enum", "url_recon", "url_recon"]
     assert len(model.planned) == 2 and "fixed order" in out.note and out.summary == SUMMARY
 
 
@@ -110,7 +111,7 @@ def test_a_finished_check_is_not_offered_again(xun):
 def test_model_failure_uses_fixed_order(xun):
     model = Script(ModelUnavailable("Groq could not be reached"), summary=ModelUnavailable("unused"))
     out = xun(model)
-    assert checks(xun) == ["dns_lookup", "url_recon", "osint_recon", "subdomain_enum"]
+    assert checks(xun) == ["dns_lookup", "url_recon", "osint_recon", "subdomain_enum", "url_recon", "url_recon"]
     assert "Groq could not be reached" in out.note and out.summary is None and out.complete
     assert len(model.asked) == 1        # not asked again for a summary
 
@@ -198,9 +199,43 @@ def test_checks_used_up_still_gives_a_summary(xun):
 
 
 def test_time_used_up_still_gives_a_summary(xun, clock):
+    xun.core._tools[Check.osint_recon] = lambda run, params: clock.sleep(400) or ToolOutcome("ok", "")
+    out = xun(Script(step("osint_recon"), step("subdomain_enum")))
+    assert checks(xun) == ["dns_lookup", "url_recon", "osint_recon"]
+    assert (out.complete, out.summary) == (True, SUMMARY) and "5 minutes" in out.note
+
+
+def test_a_slow_model_uses_no_time_of_the_run(xun, clock):
     class Slow(Script):
         def ask(self, *a):
             clock.sleep(400)
             return super().ask(*a)
-    out = xun(Slow(step("osint_recon")))
-    assert (out.complete, out.summary) == (True, SUMMARY) and "5 minutes" in out.note
+    out = xun(Slow(step("osint_recon"), step("subdomain_enum"), step("finish")))
+    assert checks(xun) == ["dns_lookup", "url_recon", "osint_recon", "subdomain_enum"] and out.note is None
+
+
+def test_lab_app(tmp_path, clock, resolver, lab_server):
+    app = lab_server()
+    app.pages["/"] = Page(200, '<title>Shop</title><a href="/about">x</a>', HTML)
+    app.pages["/about"] = Page(200, "<title>About</title>", HTML)
+    model = Script(step("page", "/about"), step("finish"))
+    with open_core(tmp_path, create=True, clock=clock, resolver=resolver) as core:
+        core.add_local_target("localhost")
+        run = core.start_run(f"localhost:{app.port}", "groq")
+        out = run_xun(core, run, model, lambda r: None)
+        assert [r.check for r in run.results] == ["url_recon", "url_recon"] and out.complete
+    [(_, _, user, _)] = model.planned       # nothing was left to choose after the only linked page
+    assert user.count("\n- ") == 2 and "- page /about" in user and "- finish" in user
+    assert f"localhost:{app.port}" in user and "not on the internet" in user
+
+
+def test_fixed_order_does_not_open_a_page_again(xun):
+    xun(Script(step("page", "/about"), ModelUnavailable("Groq could not be reached")))
+    assert [path for _, _, path, _ in xun.web.seen][-2:] == ["/about", "/news"]
+
+
+def test_goal_reaches_the_model_each_time(xun):
+    model = Script(step("page", "/about"), step("finish"))
+    run = xun.core.start_run(HOST, "groq")
+    run_xun(xun.core, run, model, lambda r: None, goal="find the login")
+    assert len(model.asked) == 3 and all("find the login" in user for _, _, user, _ in model.asked)

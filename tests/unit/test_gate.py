@@ -11,6 +11,7 @@ from taoyan.scope.budget import Budget
 from taoyan.scope.gate import Gate
 from taoyan.scope.models import Reason
 from taoyan.scope.registry import Registry
+from taoyan.scope.site import LOOPBACK, parse_site
 from taoyan.state import StateDir
 from taoyan.store.db import Store
 
@@ -27,7 +28,7 @@ def g(tmp_path, clock, resolver):
     registry.add(HOST, "I own it", (NOW + timedelta(days=1)).date())
     audit = AuditLog(state.audit_path, clock.now)
     gate = Gate(registry, resolver, audit, state, clock.now)
-    yield SimpleNamespace(gate=gate, state=state, registry=registry, audit=audit, clock=clock, resolver=resolver,
+    yield SimpleNamespace(gate=gate, state=state, registry=registry, audit=audit, clock=clock, resolver=resolver, store=store,
                           root=tmp_path, budget=Budget(clock.monotonic))
     store.close()
 
@@ -36,8 +37,8 @@ def check(g, hostname=HOST, name="dns_lookup", params=None, known=()):
     return g.gate.authorize_check("r1", hostname, name, params or {}, known, g.budget)
 
 
-def request(g, url=URL):
-    return g.gate.authorize_request("r1", url, g.budget)
+def request(g, url=URL, site=None):
+    return g.gate.authorize_request("r1", url, g.budget, None if site is None else parse_site(site))
 
 
 def last(g):
@@ -169,7 +170,7 @@ def test_unusual_urls_are_refused(g, url):
     refused(g, request(g, url), Reason.params_invalid, "request_denied")
 
 
-@pytest.mark.parametrize("url", ["https://93.184.215.14/", "https://[::1]/", "https:///", "https://localhost/"])
+@pytest.mark.parametrize("url", ["https://93.184.215.14/", "https://[::2]/", "https:///", "https://localhost./"])
 def test_urls_without_a_hostname_are_refused(g, url):
     refused(g, request(g, url), Reason.hostname_invalid, "request_denied")
 
@@ -216,3 +217,103 @@ def test_audit_failure_keeps_budget(g, monkeypatch):
         for _ in range(30):
             assert not request(g).allowed
     assert request(g).allowed
+
+
+# --- machines of the owner's own ---
+
+VM = "192.168.64.5"
+
+
+@pytest.fixture
+def lab(g):
+    g.registry.add_local("localhost")
+    g.registry.add_local(VM)
+    return g
+
+
+@pytest.mark.parametrize("raw, name, port", [("localhost:8000", "localhost", 8000), ("127.0.0.1:8000", "localhost", 8000),
+                                             (VM, VM, None)])
+def test_lab_run_allowed(lab, raw, name, port):
+    d = lab.gate.authorize_run("r1", raw)
+    assert (d.allowed, d.hostname, d.port, d.addresses) == (True, name, port, ())
+    assert (last(lab)["event"], last(lab)["hostname"], last(lab).get("port")) == ("run_allowed", name, port)
+    assert check(lab, raw, "url_recon").allowed
+
+
+@pytest.mark.parametrize("site, url, addresses, port", [
+    ("localhost:8000", "http://localhost:8000/x", LOOPBACK, 8000), ("localhost:8000", "https://localhost:8000/", LOOPBACK, 8000),
+    ("localhost:8000", "http://127.0.0.1:8000/", LOOPBACK, 8000), ("localhost:8000", "http://[::1]:8000/", LOOPBACK[::-1], 8000), ("localhost", "http://localhost/", LOOPBACK, 80),
+    (VM, f"https://{VM}/", (ip_address(VM),), 443), (f"{VM}:8080", f"http://{VM}:8080/", (ip_address(VM),), 8080),
+])
+def test_lab_request_allowed_in_its_own_run(lab, site, url, addresses, port):
+    d = request(lab, url, site)
+    assert (d.allowed, d.addresses, d.address, d.port) == (True, addresses, addresses[0], port)
+    assert last(lab)["address"] == ", ".join(map(str, addresses))
+    assert lab.resolver.asked == []         # DNS has no say in where a lab name leads
+
+
+def test_public_request_gives_its_port(g):
+    assert request(g).port == 443 and request(g, f"http://{HOST}/", HOST).port == 80
+
+
+@pytest.mark.parametrize("site", [None, HOST])
+@pytest.mark.parametrize("url", ["http://localhost/", "https://localhost/", "http://127.0.0.1:9200/", "http://[::1]/",
+                                 f"http://{VM}/", f"https://{VM}:8443/", "http://10.0.0.1/"])
+def test_a_public_run_never_reaches_a_lab_machine(lab, site, url):
+    d = request(lab, url, site)
+    refused(lab, d, Reason.outside_run, "request_denied")
+    assert d.hostname == ""                 # so nothing suggests registering it
+
+
+@pytest.mark.parametrize("url", ["http://localhost:9200/", "http://localhost/", f"http://{VM}:8000/", "http://10.0.0.1:8000/",
+                                 URL, "https://nope.example.com/", "https://nope.example.com:8000/"])
+def test_a_lab_run_stays_on_its_machine_and_port(lab, url):
+    refused(lab, request(lab, url, "localhost:8000"), Reason.outside_run, "request_denied")
+
+
+def test_public_sites_may_still_lead_to_each_other(g):
+    g.registry.add("b.example.com", "mine", NOW.date())
+    assert request(g, "https://b.example.com/", HOST).allowed
+    refused(g, request(g, "https://www.example.com/", HOST), Reason.not_registered, "request_denied")
+
+
+def test_lab_machine_must_be_registered(g):
+    d = g.gate.authorize_run("r1", "localhost:8000")
+    refused(g, d, Reason.not_registered, "run_denied")
+    assert d.hostname == "localhost"
+    refused(g, request(g, "http://localhost:8000/", "localhost:8000"), Reason.not_registered, "request_denied")
+
+
+def test_removed_lab_machine_is_refused_mid_run(lab):
+    assert request(lab, "http://localhost:8000/", "localhost:8000").allowed
+    lab.registry.remove("localhost")
+    refused(lab, request(lab, "http://localhost:8000/", "localhost:8000"), Reason.not_registered, "request_denied")
+
+
+def test_stop_file_and_budget_apply_to_a_lab_machine(lab):
+    assert all(request(lab, "http://localhost:8000/", "localhost:8000").allowed for _ in range(20))
+    refused(lab, request(lab, "http://localhost:8000/", "localhost:8000"), Reason.budget_spent, "request_denied")
+    lab.state.stop_path.touch()
+    refused(lab, lab.gate.authorize_run("r1", "localhost:8000"), Reason.stop_file, "run_denied")
+
+
+def test_only_a_lab_machine_may_have_no_end_date(lab):
+    lab.clock.elapsed = 1000 * 86400
+    assert lab.gate.authorize_run("r1", "localhost:8000").allowed
+    lab.store._write("UPDATE targets SET valid_until = ''", ())     # damaged data
+    lab.clock.elapsed = 0
+    assert lab.gate.authorize_run("r1", "localhost:8000").allowed
+    refused(lab, lab.gate.authorize_run("r1", HOST), Reason.not_active, "run_denied")
+
+
+def test_dry_run_of_a_lab_machine(lab):
+    d = lab.gate.dry_run("localhost:8000")
+    assert (d.allowed, d.addresses, d.port) == (True, LOOPBACK, 8000)
+
+
+@pytest.mark.parametrize("raw, hint", [("http://localhost:8000/", "localhost:8000"), ("0.0.0.0:8000", "localhost"),
+                                       (f"{HOST}:8080", "port")])
+def test_a_wrong_name_gets_a_hint(lab, raw, hint):
+    d = lab.gate.authorize_run("r1", raw)
+    refused(lab, d, Reason.hostname_invalid, "run_denied")
+    assert hint in d.detail

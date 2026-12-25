@@ -6,6 +6,8 @@ from datetime import datetime
 from enum import StrEnum
 from ipaddress import IPv4Address, IPv6Address
 
+from taoyan.scope.site import is_local
+
 IPAddress = IPv4Address | IPv6Address
 
 
@@ -22,6 +24,7 @@ class Reason(StrEnum):
     hostname_invalid = "hostname_invalid"
     not_registered = "not_registered"
     not_active = "not_active"
+    outside_run = "outside_run"
     check_unknown = "check_unknown"
     params_invalid = "params_invalid"
     budget_spent = "budget_spent"
@@ -32,7 +35,7 @@ class Reason(StrEnum):
 
 
 class Denied(Exception):
-    """The scope check refused. `detail` is short fixed text, never raw input. `hostname` is set
+    """The scope check refused. `detail` is short text that never holds raw input. `hostname` is set
     for a valid name, so that the caller can suggest registering it."""
 
     def __init__(self, reason: Reason, detail: str, hostname: str = "") -> None:
@@ -49,9 +52,14 @@ class Target:
     hostname: str
     statement: str
     valid_from: datetime
-    valid_until: datetime
+    valid_until: datetime | None    # None only for a machine of the owner's own
     created_at: datetime
     revoked_at: datetime | None
+
+    def active(self, now: datetime) -> bool:
+        if now < self.valid_from:
+            return False
+        return is_local(self.hostname) if self.valid_until is None else now < self.valid_until
 
 
 @dataclass(frozen=True)
@@ -60,4 +68,9 @@ class Decision:
     reason: Reason
     detail: str
     hostname: str
-    address: IPAddress | None = None
+    addresses: tuple[IPAddress, ...] = ()   # the only ones that this request may connect to
+    port: int | None = None
+
+    @property
+    def address(self) -> IPAddress | None:
+        return self.addresses[0] if self.addresses else None

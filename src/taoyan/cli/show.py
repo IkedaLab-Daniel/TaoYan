@@ -2,14 +2,21 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator
+import shlex
+from collections.abc import Iterable, Iterator
 from urllib.parse import urlsplit
 
 import typer
 
-from taoyan.cli.common import fail, opened
+from taoyan.cli.common import USAGE, fail, opened
+from taoyan.scope.hostname import HostnameError
+from taoyan.scope.models import Reason
+from taoyan.scope.site import Site, parse_site, site_of
 from taoyan.store.db import ResultRow, RunRow
 from taoyan.tools.results import (
+    NO_CHROME,
+    NO_PLAYWRIGHT,
+    Data,
     DnsData,
     OsintData,
     PageFact,
@@ -21,11 +28,20 @@ from taoyan.tools.results import (
 )
 from taoyan.tools.run import Core
 
+_MAX_SHOWN = 30
+_INSTALL = {NO_PLAYWRIGHT: "pip install -r requirements-browser.lock", NO_CHROME: "playwright install chromium"}
+_FILES = {"/robots.txt", "/sitemap.xml", "/.well-known/security.txt"}      # looked at in every run
 
-def runs(hostname: str = typer.Argument(None, help="Only runs of this hostname.")) -> None:
+
+def runs(name: str = typer.Argument(None, help="Only runs of this site or machine.")) -> None:
     """List past runs, newest first."""
+    try:
+        site = None if name is None else parse_site(name)
+    except HostnameError as e:
+        fail(str(e), USAGE)
     with opened() as core:
-        rows = core.store.runs(hostname)
+        rows = (core.store.runs() if site is None
+                else core.store.runs(str(site), site.name if site.port is None else None))
     for r in rows:
         typer.echo(f"{r.started_at:%Y-%m-%d %H:%M}  {r.id}  {r.status:<11}  {r.planner:<5}  {r.hostname}")
     if not rows:
@@ -61,23 +77,58 @@ def render_run(core: Core, run_id: str) -> str:
     lines = [f"{run.hostname}  {run.started_at:%Y-%m-%d %H:%M}  {run.status}"]
     if run.note:
         lines.append(f"Note: {run.note}")
-    for result in core.store.results(run_id):
-        lines += ["", *_result(result)]
+    results = [(r, load_data(r.data_json) if r.data_json else None) for r in core.store.results(run_id)]
+    for result, data in results:
+        lines += ["", *_result(result, data)]
+    left = _not_opened([d for _, d in results if isinstance(d, UrlData)])
+    if left:
+        more = f" and {len(left) - _MAX_SHOWN} more" if len(left) > _MAX_SHOWN else ""
+        lines += ["", f"Linked pages that were not opened: {', '.join(left[:_MAX_SHOWN])}{more}"]
+    notes = browser_notes([data for _, data in results])
+    lines += ["", *notes] if notes else []
     found = core.store.candidates(run_id)
     if found:
         lines += ["", "Other hostnames found, not contacted. Add one only if it is yours: taoyan target add NAME"]
         lines += [f"  {c.hostname}  ({c.source})" for c in found]
     if run.summary_json:
-        lines += ["", "AI-written summary. Check it against the numbered results above."]
-        lines += [f"  - {p.text} [{', '.join(map(str, p.results))}]"
-                  for p in Summary.model_validate_json(run.summary_json).points]
+        lines += ["", *summary_lines(Summary.model_validate_json(run.summary_json))]
     return "\n".join(lines)
 
 
-def _result(r: ResultRow) -> Iterator[str]:
+def summary_lines(summary: Summary) -> list[str]:
+    return ["AI-written summary. Check it against the numbered results.",
+            *(f"  - {p.text} [{', '.join(map(str, p.results))}]" for p in summary.points)]
+
+
+def browser_notes(results: Iterable[Data | None]) -> list[str]:
+    """What the scripts of the pages may have shown to a visitor, but not to TaoYan."""
+    pages = [(urlsplit(p.url).path or "/", p.browser) for d in results if isinstance(d, UrlData)
+             for p in d.pages if p.browser]
+    notes = [f"Some pages build their content with scripts. Those did not run, because {problem}. "
+             f"To see it too: .venv/bin/{command}"
+             for problem, command in _INSTALL.items() if any(b.problem == problem for _, b in pages)]
+    elsewhere = list(dict.fromkeys(name for _, b in pages for name in b.elsewhere))
+    if elsewhere:
+        notes.append(f"Files of other sites were not loaded, so parts of a page can be missing: {', '.join(elsewhere)}")
+    for path, b in pages:
+        if b.problem and b.problem not in _INSTALL:
+            notes.append(f"{path}: its scripts gave no result, because {b.problem}.")
+        elif b.missing:
+            notes.append(f"{path}: {b.missing} of its files were not loaded (a limit, robots.txt or an error), so "
+                         "parts can be missing.")
+        if b.sends:
+            notes.append(f"{path} tried to send something when it opened. TaoYan does not allow that.")
+    return notes
+
+
+def _not_opened(results: list[UrlData]) -> list[str]:
+    opened = _FILES | {urlsplit(p.url).path for d in results for p in d.pages}
+    return [path for path in dict.fromkeys(x.value for d in results for x in d.links) if path not in opened]
+
+
+def _result(r: ResultRow, data: Data | None) -> Iterator[str]:
     page = f" {r.params['path']}" if r.params.get("path") else ""
     yield f"[{r.number}] {r.check}{page}: {r.status}" + (f" ({r.detail})" if r.detail else "")
-    data = load_data(r.data_json) if r.data_json else None
     if isinstance(data, DnsData):
         yield from _dns(data)
     elif isinstance(data, UrlData):
@@ -108,12 +159,22 @@ def _dns(data: DnsData) -> Iterator[str]:
             yield f"      {kind:<4} {_joined(records)}"
 
 
+def _there(url: str) -> Site | None:
+    try:
+        return site_of(url)
+    except HostnameError:
+        return None
+
+
 def _url(data: UrlData) -> Iterator[str]:
+    here = _there(data.base)
     for page in data.pages:
         yield from _page(page)
     if data.certificate:
         c = data.certificate
         yield f"    certificate: from {c.issuer.value}, valid until {c.not_after[:10]}, for {', '.join(c.names)}"
+    elif here and here.local and data.base.startswith("https:"):
+        yield "    certificate: not checked, because this is a machine of your own"
     if data.robots_disallowed:
         yield f"    robots.txt disallows: {_joined(data.robots_disallowed)}"
     files = [name for name, found in (("sitemap.xml", data.sitemap_found),
@@ -127,14 +188,30 @@ def _url(data: UrlData) -> Iterator[str]:
                + (". Without robots.txt, no linked pages are visited" if "robots.txt" in data.unread_files else ""))
     for host in data.blocked_redirects:
         yield f"    It redirects to {host}, which is not registered. If it is yours: taoyan target add {host}"
-    for host in sorted({urlsplit(p.url).hostname for p in data.pages} - {urlsplit(data.base).hostname}):
+    others = {there.name for p in data.pages if (there := _there(p.url))} - {here.name if here else None}
+    for host in sorted(others):
         yield f"    It redirects to {host}, which has its own entry. To map that site: taoyan recon {host}"
+    if here and here.local:
+        away = {there for p in data.pages if p.redirect_refused is Reason.outside_run
+                and (there := _there(p.redirect_to.value))}
+        for name in sorted(str(there if there.local else there.name) for there in away):
+            yield f"    It redirects to {name}. To map that: taoyan recon {shlex.quote(name)}"
+
+
+def _why_refused(p: PageFact) -> str | None:
+    if p.redirect_disallowed:
+        return "robots.txt disallows it"
+    if p.redirect_refused is Reason.outside_run:
+        here = _there(p.url)
+        return ("it leads away from this machine and port" if here and here.local
+                else "a public site may not lead to a machine of your own")
+    return p.redirect_refused and p.redirect_refused.value
 
 
 def _page(p: PageFact) -> Iterator[str]:
     yield f"    {p.url}  {p.error if p.status is None else p.status}" + (f"  {p.title.value}" if p.title else "")
     if p.redirect_to:
-        why = "robots.txt disallows it" if p.redirect_disallowed else p.redirect_refused and p.redirect_refused.value
+        why = _why_refused(p)
         refused = f"  (not followed: {why})" if why else ""
         yield f"      redirects to {p.redirect_to.value}{refused}"
     if p.technologies:
@@ -145,6 +222,10 @@ def _page(p: PageFact) -> Iterator[str]:
         flags = [name for name, on in (("Secure", c.secure), ("HttpOnly", c.http_only),
                                        (f"SameSite={c.same_site}", c.same_site)) if on]
         yield f"      cookie {c.name.value}: {', '.join(flags) or 'no protection flags'}"
+    if p.browser and not p.browser.problem:
+        yield f"      opened in a browser, with {p.browser.files} of its files"
+    for form in p.forms:
+        yield f"      form: {form.line()}"
 
 
 def _joined(texts: list[UntrustedText]) -> str:

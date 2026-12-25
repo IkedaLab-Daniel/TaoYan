@@ -10,17 +10,16 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from typing import Protocol
-from urllib.parse import urlsplit
 
 from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel
 
-from taoyan.agents.fixed import ends_run, run_fixed
+from taoyan.agents.fixed import ends_run, run_fixed, unvisited
 from taoyan.agents.xun.prompts import plan_prompt, summary_prompt
 from taoyan.agents.xun.state import NextStep, XunOutcome, XunState
 from taoyan.llm.provider import InvalidAnswer, ModelUnavailable
 from taoyan.scope.models import Check
-from taoyan.tools.results import CheckResult, Summary, UrlData
+from taoyan.tools.results import CheckResult, Summary
 from taoyan.tools.run import Core, Run
 
 MAX_PATHS_OFFERED = 10
@@ -39,21 +38,19 @@ def offered(run: Run) -> list[NextStep]:
     """Every step that makes sense and is within the limits now, without `finish`. Can be empty."""
     if not run.budget.has_check():
         return []
-    visited = {urlsplit(p.url).path for r in run.results if isinstance(r.data, UrlData) for p in r.data.pages}
-    paths = sorted(run.known_paths - visited, key=lambda p: (p.count("/"), len(p), p))[:MAX_PATHS_OFFERED]
-    if not run.budget.has_request():
-        paths = []
+    paths = unvisited(run)[:MAX_PATHS_OFFERED] if run.budget.has_request() else []
     done = {r.check for r in run.results}
     return ([NextStep(action="page", path=p) for p in paths]
-            + [NextStep(action=check.value) for check in _ONCE if check not in done])
+            + [NextStep(action=check.value) for check in _ONCE if check not in done and run.applies(check)])
 
 
 def _label(step: NextStep) -> str:
     return f"{step.action} {step.path}" if step.action == "page" else step.action
 
 
-def run_xun(core: Core, run: Run, model: Planner, on_result: Callable[[CheckResult], None]) -> XunOutcome:
-    """Do the recon. The caller finishes the run with what this returns."""
+def run_xun(core: Core, run: Run, model: Planner, on_result: Callable[[CheckResult], None],
+            goal: str | None = None) -> XunOutcome:
+    """Do the recon, for the owner's `goal` if there is one. The caller finishes the run with what this returns."""
 
     def do(check: Check, params: dict | None = None) -> XunState:
         result = core.run_check(run, check, params)
@@ -61,7 +58,7 @@ def run_xun(core: Core, run: Run, model: Planner, on_result: Callable[[CheckResu
         return {"stopped": result.detail} if ends_run(result) else {}
 
     def baseline(state: XunState) -> XunState:
-        return do(Check.dns_lookup) or do(Check.url_recon)
+        return run.applies(Check.dns_lookup) and do(Check.dns_lookup) or do(Check.url_recon)
 
     def plan(state: XunState) -> XunState:
         steps = {_label(s): s for s in offered(run)}
@@ -69,7 +66,7 @@ def run_xun(core: Core, run: Run, model: Planner, on_result: Callable[[CheckResu
         if not steps or model.calls_left <= 1:      # the last call is kept for the summary
             return {"step": finish}
         try:
-            choice = model.ask(*plan_prompt(run, [*steps, "finish"], state.get("corrected", False)),
+            choice = model.ask(*plan_prompt(run, [*steps, "finish"], state.get("corrected", False), goal),
                                NextStep, PLAN_OUTPUT)
         except ModelUnavailable as e:
             return {"fallback": str(e), "model_down": True}
@@ -94,7 +91,7 @@ def run_xun(core: Core, run: Run, model: Planner, on_result: Callable[[CheckResu
         end: XunState = {"limit": run.budget.reached()}
         if not state.get("model_down"):
             try:
-                end["summary"] = model.ask(*summary_prompt(run), Summary, SUMMARY_OUTPUT)
+                end["summary"] = model.ask(*summary_prompt(run, goal), Summary, SUMMARY_OUTPUT)
             except (ModelUnavailable, InvalidAnswer) as e:
                 end["summary_problem"] = str(e)
         return end
