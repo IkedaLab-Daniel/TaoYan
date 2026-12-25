@@ -16,12 +16,23 @@ _WITH_SLASH = frozenset({"w/o", "and/or"})
 _NEW_PART = re.compile(r"(?<!\s)\s+(?=(?:but|except|excluding|without|because|since|whose|where|and\s+(?:please\s+)?(?:do\s+not|"
                        r"dont|never|skip|avoid|leave|stay|keep|ignore|exclude|omit))\b)", re.IGNORECASE)
 
+# How somebody can speak of an app before its address.
+APP = frozenset("""test of on at in for the my our a an this please i attack check inspect map again php python django flask
+    laravel wordpress node react vue web site website app apps application webapp server service shop store blog api page
+    project backend frontend local running built made hosted deployed live dev new old own""".split())
 # What can stand before the first word that matters.
 LEAD = (r"(?:(?:and|but|so|then|also|please|pls|now|just|only|ok|okay|well|hi|hey|hello|yes|btw|first|again|"
         r"(?:can|could) (?:you|u)) )*")
 _QUESTION = re.compile(LEAD + r"(?:(?:is|are|do|does|did|was|were|has|have|can|could|will|would)(?! not\b)|"
                               r"(?:is|are|does|did|was|were|has)nt|whats?|which|whos?|wheres|(?:where|when) (?:is|are|do|does|did|"
                               r"can|was|were)|why|hows?)\b")
+
+# About something that comes later, or only under a condition.
+LATER = (r"\b(?:when|once(?! more)|after|before|until|later|tomorrow|tonight|soon|wait|hold|eventually|someday|"
+         r"(?:another|some|some other|next) (?:day|time|week|month|year)|"
+         r"(?<!see )(?<!check )(?<!me )(?<!know )(?<!out )(?<!test )if)\b")
+POLITE = re.compile(r"(?:(?:and|again|now|right now|too|also|as well|please|pls|plz|thanks|thank you|thx|for (?:me|us)|ok|okay|"
+                    r"quickly|asap|once more|hi|hey|hello|yes)(?: |$))+")
 
 _NO = (r"\b(?:no|not|nto|never|none|nothing|neither|nor|cannot|nope|"
        r"(?:do|does|did|is|are|was|were|ca|wo|should|would|could|must|need|have|has|had|may|might)nt)\b")

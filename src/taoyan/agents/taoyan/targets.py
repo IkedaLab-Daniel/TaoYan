@@ -145,3 +145,11 @@ def why_not(proposed: str | None, messages: Sequence[str]) -> str | None:
             except HostnameError as e:
                 return str(e)
     return None
+
+
+def is_network(word: str, usable: bool = True) -> bool:
+    """With `usable=False` also one that cannot be scanned, such as `10.0.0.0/8`."""
+    try:
+        return as_network(word) is not None
+    except HostnameError:
+        return not usable

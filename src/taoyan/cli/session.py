@@ -6,7 +6,8 @@ from urllib.parse import urlsplit
 import typer
 
 from taoyan.agents.taoyan.front import AFTER_STEP, EFFORT, Chat, Move, decide, impossible, not_shown
-from taoyan.agents.taoyan.orders import asked_pages, order, orders_scan
+from taoyan.agents.taoyan.orders import order, orders_scan
+from taoyan.agents.taoyan.pages import asked_pages
 from taoyan.agents.taoyan.steps import Impossible, Step, step
 from taoyan.agents.taoyan.targets import asks_for_scan, named_last, typed_target
 from taoyan.agents.taoyan.words import wanted
