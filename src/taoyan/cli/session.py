@@ -6,14 +6,16 @@ from urllib.parse import urlsplit
 import typer
 
 from taoyan.agents.taoyan.front import Chat, decide
-from taoyan.agents.taoyan.targets import typed_target, why_not
+from taoyan.agents.taoyan.targets import asks_for_scan, scan_target, typed_target, why_no_scan, why_not
 from taoyan.cli.common import fail, opened, recent_runs, refusal
-from taoyan.cli.recon import Performed, perform
+from taoyan.cli.devices import device_lines
+from taoyan.cli.recon import PLANNER, Performed, perform
+from taoyan.cli.scan import perform_scan
 from taoyan.cli.show import browser_notes, render_run, summary_lines
-from taoyan.cli.target import register_local
+from taoyan.cli.target import is_yes, register_local, register_network
 from taoyan.llm.provider import Model, ModelUnavailable
 from taoyan.scope.models import Denied
-from taoyan.scope.site import Site
+from taoyan.scope.site import Site, as_network, is_local
 from taoyan.store.db import RunRow
 from taoyan.tools.results import UrlData, plain
 from taoyan.tools.run import Core
@@ -52,6 +54,10 @@ class Session:
             self._say("I did not get that. Can you say it in other words?")
         elif move.action == "reply":
             self._say(move.text)
+        elif move.action == "scan":
+            self._scan(move.target, message)
+            move = decide(self._model.fresh(), self._chat, listed, only_reply=True)
+            self._say(move.text if move else "That is what the scan found.")
         else:
             site = typed_target(move.target, self._chat.typed())
             if site is None and (reason := why_not(move.target, self._chat.typed())):
@@ -64,7 +70,7 @@ class Session:
 
     def _recon(self, site: Site, message: str) -> None:
         with opened(create=site.local) as core:
-            if core.registry.find(site.name) is None:
+            if not core.registry.entries(site.name):    # with one that does not count here and now, the gate says why
                 if not site.local:
                     self._say(f"{site.name} is not registered. If it is yours, register it in another terminal: "
                               f"taoyan target add {site.name}")
@@ -78,6 +84,41 @@ class Session:
         self._chat.about, self._chat.results = str(site), done.run.results
         points = " ".join(p.text for p in done.summary.points) if done.summary else "There is no summary."
         self._note(f"The recon of {site} is done. {points}")
+
+    def _scan(self, proposed: str | None, message: str) -> None:
+        """Scan the owner's network, or a device that they typed. Neither the model nor a website can start it: the
+        owner asked for it in this message, or says yes to it now."""
+        if reason := why_no_scan(proposed, self._chat.typed()):
+            self._say(f"I cannot scan that: {reason}. Give me the address of one device, such as 192.168.254.20, or ask "
+                      "for your whole network.")
+            raise typer.Exit
+        target = scan_target(proposed, self._chat.typed())
+        if target is None:
+            self._say("I only scan a device whose address you typed yourself, such as 192.168.254.20.")
+            raise typer.Exit
+        asked = asks_for_scan(message)
+        with opened(create=True) as core:
+            try:
+                name = target or core.here()
+                if as_network(name) and not core.covered(name):
+                    register_network(core, name)
+                    asked = True
+                elif is_local(name) and not core.registry.entries(name):    # as for a recon
+                    register_local(core, name)
+                    asked = True
+                if not asked and not is_yes(f"Scan {name} now?"):
+                    fail("Nothing was scanned.")
+                done, pressed = perform_scan(core, name, PLANNER)
+            except Denied as e:
+                fail(refusal(e))
+        lines = ["", *device_lines([r.data for r in done.run.results])]
+        if done.note:
+            lines += ["", f"Note: {done.note}"]
+        typer.echo("\n".join([*lines, "", f"Saved. To see it again: taoyan show {done.run.id[:8]}"]))
+        self._chat.about, self._chat.results = name, done.run.results
+        if pressed:
+            raise KeyboardInterrupt
+        self._note(f"The scan of {name} is done.")
 
     def _open(self, row: RunRow) -> None:
         with opened() as core:

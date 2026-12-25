@@ -9,15 +9,18 @@ from urllib.parse import urlsplit
 import typer
 
 from taoyan.cli.common import USAGE, fail, opened
+from taoyan.cli.devices import device_lines
 from taoyan.scope.hostname import HostnameError
 from taoyan.scope.models import Reason
-from taoyan.scope.site import Site, parse_site, site_of
+from taoyan.scope.site import Site, as_network, parse_site, site_of
 from taoyan.store.db import ResultRow, RunRow
 from taoyan.tools.results import (
     NO_CHROME,
     NO_PLAYWRIGHT,
     Data,
+    DeviceData,
     DnsData,
+    NetworkData,
     OsintData,
     PageFact,
     SubdomainData,
@@ -33,14 +36,15 @@ _INSTALL = {NO_PLAYWRIGHT: "pip install -r requirements-browser.lock", NO_CHROME
 _FILES = {"/robots.txt", "/sitemap.xml", "/.well-known/security.txt"}      # looked at in every run
 
 
-def runs(name: str = typer.Argument(None, help="Only runs of this site or machine.")) -> None:
+def runs(name: str = typer.Argument(None, help="Only runs of this site, machine or network.")) -> None:
     """List past runs, newest first."""
     try:
-        site = None if name is None else parse_site(name)
+        network = as_network(name)
+        site = None if name is None or network else parse_site(name)
     except HostnameError as e:
         fail(str(e), USAGE)
     with opened() as core:
-        rows = (core.store.runs() if site is None
+        rows = (core.store.runs(network, network) if site is None
                 else core.store.runs(str(site), site.name if site.port is None else None))
     for r in rows:
         typer.echo(f"{r.started_at:%Y-%m-%d %H:%M}  {r.id}  {r.status:<11}  {r.planner:<5}  {r.hostname}")
@@ -78,8 +82,11 @@ def render_run(core: Core, run_id: str) -> str:
     if run.note:
         lines.append(f"Note: {run.note}")
     results = [(r, load_data(r.data_json) if r.data_json else None) for r in core.store.results(run_id)]
+    scanned = [data for _, data in results if isinstance(data, (NetworkData, DeviceData))]
+    lines += ["", *device_lines(scanned)] if scanned else []
     for result, data in results:
-        lines += ["", *_result(result, data)]
+        if not isinstance(data, (NetworkData, DeviceData)):
+            lines += ["", *_result(result, data)]
     left = _not_opened([d for _, d in results if isinstance(d, UrlData)])
     if left:
         more = f" and {len(left) - _MAX_SHOWN} more" if len(left) > _MAX_SHOWN else ""
@@ -127,7 +134,8 @@ def _not_opened(results: list[UrlData]) -> list[str]:
 
 
 def _result(r: ResultRow, data: Data | None) -> Iterator[str]:
-    page = f" {r.params['path']}" if r.params.get("path") else ""
+    about = r.params.get("path") or r.params.get("address")
+    page = f" {about}" if about else ""
     yield f"[{r.number}] {r.check}{page}: {r.status}" + (f" ({r.detail})" if r.detail else "")
     if isinstance(data, DnsData):
         yield from _dns(data)

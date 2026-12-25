@@ -1,5 +1,5 @@
-"""Which targets the owner typed in the chat. The front model can only choose among these, so neither a
-website nor a mistake of the model decides where TaoYan goes."""
+"""Which targets the owner typed in the chat, and whether they asked for a scan. The front model can only choose among
+these, so neither a website nor a mistake of the model decides where TaoYan goes."""
 from __future__ import annotations
 
 import re
@@ -7,9 +7,10 @@ from collections.abc import Sequence
 from dataclasses import replace
 
 from taoyan.scope.hostname import HostnameError
-from taoyan.scope.site import Site, parse_site, site_of
+from taoyan.scope.site import Site, as_network, parse_site, site_of
 
 _BETWEEN_WORDS = re.compile(r"[\s,;()<>|\"'`“”‘’]+")
+_SCAN = re.compile(r"\b(scan\w*|nmap|networks?|wi-?fi|wlan|lan|devices?|ports)\b", re.IGNORECASE)
 _PORT = re.compile(r"\bport\s*[:#]?\s*([0-9]{1,5})\b", re.IGNORECASE)
 
 
@@ -20,6 +21,8 @@ def _bare(word: str) -> str:
 def _parse(word: str) -> Site:
     """The site in one word: a name, a name with a port, or a URL. HostnameError says why it is none."""
     word = _bare(word)
+    if as_network(word) is not None:
+        raise HostnameError("that is a network, not a site or machine")
     if "/" in word and "://" not in word:
         word = "http://" + word
     if "://" not in word:
@@ -76,6 +79,43 @@ def typed_target(proposed: str | None, messages: Sequence[str]) -> Site | None:
             if site.port == wanted.port:
                 return site
     return None
+
+
+def asks_for_scan(message: str) -> bool:
+    """Whether the message has a word that only a wish for a scan explains. Without one, the owner is asked first."""
+    return _SCAN.search(message) is not None
+
+
+def scan_target(proposed: str | None, messages: Sequence[str]) -> str | None:
+    """What the model wants to scan: a device or network that the owner typed, or "" for the network that this computer
+    is in. None if it names a device that the owner did not type."""
+    network = _network(proposed or "")
+    if network is not None:
+        return network if _typed_network(proposed, messages) else ""
+    if _site(proposed or "") is None:       # such as "my network", or the name that a device gave itself
+        return ""
+    site = typed_target(proposed, messages)
+    return None if site is None else site.name
+
+
+def why_no_scan(proposed: str | None, messages: Sequence[str]) -> str | None:
+    """Why the address that the model wants to scan cannot be scanned although the owner typed it. None for a mere word
+    such as `network` or `MacBook`: that is something to look for in the network."""
+    if not re.search(r"[.:/]", _bare(proposed or "")) or _typed_network(proposed, messages) or _site(proposed):
+        return None
+    return why_not(proposed, messages)
+
+
+def _typed_network(proposed: str, messages: Sequence[str]) -> bool:
+    network = _network(proposed)
+    return network is not None and any(_network(w) == network for m in messages for w in _BETWEEN_WORDS.split(m))
+
+
+def _network(word: str) -> str | None:
+    try:
+        return as_network(_bare(word))
+    except HostnameError:
+        return None
 
 
 def why_not(proposed: str | None, messages: Sequence[str]) -> str | None:

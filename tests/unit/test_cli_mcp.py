@@ -37,7 +37,7 @@ def test_the_setup_text(tmp_path, terminal, monkeypatch):
                                  os.path.join(sys.prefix, "bin", "taoyan"), "mcp"]
     assert os.path.exists(shlex.split(line)[-2])
     rules = json.loads(r.output[r.output.index("{"):r.output.rindex("}") + 1])["permissions"]
-    assert rules["ask"] == ["mcp__taoyan__recon"] and "mcp__taoyan__recon" not in rules["allow"]
+    assert rules["ask"] == ["mcp__taoyan__recon", "mcp__taoyan__scan"] and not set(rules["ask"]) & set(rules["allow"])
     assert {f"Read(/{root}/var/**)", f"Edit(/{root}/var/**)", f"Read(/{root}/.env)"} < set(rules["deny"])
     assert list(root.iterdir()) == []
     warning = f"There is no TaoYan data in {root}"

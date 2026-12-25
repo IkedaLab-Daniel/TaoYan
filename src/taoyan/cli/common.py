@@ -71,5 +71,6 @@ def log_help(path: Path) -> str:
 def refusal(refused: Decision | Denied) -> str:
     text = f"refused ({refused.reason.value}): {refused.detail}"
     if refused.reason is Reason.not_registered:
-        text += f"\nIf it is yours, register it: taoyan target add {refused.hostname}"
+        whose = "every device in it is" if "/" in refused.hostname else "it is"
+        text += f"\nIf {whose} yours, register it: taoyan target add {refused.hostname}"
     return text

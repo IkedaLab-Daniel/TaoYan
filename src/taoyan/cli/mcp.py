@@ -16,7 +16,8 @@ _SETUP = """This is TaoYan's MCP server. An AI app starts it, for example the Cl
 
 {add}
 
-2. Put these rules into .claude/settings.local.json in that folder. Claude then asks you before every recon:
+2. Put these rules into .claude/settings.local.json in that folder. Claude then asks you before every recon
+   and every scan:
 
 {rules}
 
@@ -34,7 +35,7 @@ def _setup(root: Path, program: Path) -> str:
     # `//` starts an absolute path in these rules.
     rules = {"permissions": {
         "allow": [f"mcp__taoyan__{tool}" for tool in ("list_targets", "open_pages", "list_runs", "show_run")],
-        "ask": ["mcp__taoyan__recon"],
+        "ask": ["mcp__taoyan__recon", "mcp__taoyan__scan"],
         "deny": ["Bash(taoyan *)", "Bash(*bin/taoyan *)", f"Read(/{root}/var/**)", f"Edit(/{root}/var/**)",
                  f"Read(/{root}/.env)"]}}
     return _SETUP.format(add=add, rules=json.dumps(rules, indent=2, ensure_ascii=False))

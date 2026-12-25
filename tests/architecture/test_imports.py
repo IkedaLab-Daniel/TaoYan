@@ -9,8 +9,9 @@ PKG = Path(__file__).resolve().parents[2] / "src" / "taoyan"
 CORE = {"scope", "audit", "tools", "store", "state.py"}
 AI = {"langgraph", "langchain", "langchain_core", "langchain_groq", "groq", "langsmith"}
 NETWORK = {"socket", "ssl", "http", "urllib.request", "asyncio", "httpx", "httpcore", "requests", "dns"}
-# Only this file may import it: it runs in a process of its own, and TaoYan works without the package.
-ONLY_IN = {"playwright": "tools/browser_process.py", "subprocess": "tools/browser.py", "mcp": "mcp_server.py"}
+# Only these files may import it: it runs in a process of its own, and TaoYan works without the package.
+ONLY_IN = {"playwright": {"tools/browser_process.py"}, "subprocess": {"tools/browser.py", "tools/neighbours.py"},
+           "mcp": {"mcp_server.py"}}
 TOOLS_FOR_ALL = {"taoyan.tools.run", "taoyan.tools.results"}
 
 
@@ -50,8 +51,8 @@ def check_source(path: str, source: str) -> list[str]:
             found.append(f"{path}: imports the tool {name}")
         if part not in ("tools", "llm") and under(name, NETWORK):
             found.append(f"{path}: network import {name}")
-        if any(under(name, {package}) and path != place for package, place in ONLY_IN.items()):
-            found.append(f"{path}: {name} is only for one file")
+        if any(under(name, {package}) and path not in places for package, places in ONLY_IN.items()):
+            found.append(f"{path}: {name} is not for this file")
     return found
 
 
@@ -72,6 +73,7 @@ def test_core_never_imports_ai():
     ("store/x.py", "from taoyan import agents"),
     ("scope/x.py", "import httpx"),
     ("state.py", "import socket"),
+    ("scope/network.py", "import subprocess"),
     ("agents/x.py", "from taoyan.tools.http import url_recon"),
     ("agents/x.py", "from taoyan.tools import http"),
     ("agents/xun/x.py", "from taoyan.tools.site_client import SiteClient"),
@@ -98,6 +100,7 @@ def test_checker_catches(path, source):
     ("scope/x.py", "from urllib.parse import urlsplit"),
     ("tools/browser_process.py", "from playwright.sync_api import sync_playwright"),
     ("tools/browser.py", "import subprocess"),
+    ("tools/neighbours.py", "import socket, subprocess"),
     ("mcp_server.py", "from mcp.server import MCPServer\nfrom taoyan.agents.facts import facts"),
     ("cli/mcp.py", "from taoyan.mcp_server import make_server"),
 ])

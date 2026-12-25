@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
 from taoyan.scope.models import Reason
+from taoyan.scope.network import ALLOW_IT
 
 MAX_TEXT = 256
 _INPUT_BOUND = 4096
@@ -148,7 +149,78 @@ class SubdomainData(_Strict):
     truncated: bool
 
 
-Data = Annotated[DnsData | UrlData | OsintData | SubdomainData, Field(discriminator="kind")]
+Role = Literal["router", "this computer"]
+_ALONE = ("No other device was found. The Wi-Fi may keep its devices apart (\"client isolation\" in the settings of the "
+          "router), or the other device is off or asleep.")
+_SILENT = ("No port answered. A firewall may keep silent, so this does not mean that nothing runs there. The device may "
+           "also have left or fallen asleep.")
+_NOT_REACHED = f"This computer could not reach it. It may be off. macOS may also keep local devices from TaoYan: {ALLOW_IT}."
+
+
+class FoundFact(_Strict):
+    address: str
+    role: Role | None
+
+
+class NetworkData(_Strict):
+    """The devices that were found in a network. Their hardware addresses are not kept."""
+    kind: Literal["network"] = "network"
+    network: str
+    tried: int                          # addresses, without this computer's own
+    has_router: bool
+    devices: list[FoundFact]
+
+    def note(self) -> str | None:
+        if any(d.role is None for d in self.devices):
+            return None
+        # With a router, its hardware address was seen, so macOS does not keep local devices from TaoYan.
+        return _ALONE if self.has_router else f"{_ALONE} macOS may also keep local devices from TaoYan: {ALLOW_IT}."
+
+
+class PortFact(_Strict):
+    """An open port."""
+    port: int
+    service: str | None                 # what its answer shows, one of a fixed list
+    usual: str | None                   # what usually runs on this port, one of a fixed list
+    said: UntrustedText | None = None   # its own first words, or the title of its page
+    technologies: list[UntrustedText] = []
+    secure: bool = False                # the page came over https
+
+    def line(self) -> str:
+        """`22 SSH OpenSSH_10.2`, `80 web "Home Gateway" (nginx)` or `5900 screen sharing (usually)`"""
+        said = self.said.value if self.said else ""
+        if self.service == "web":
+            return (f"{self.port} web" + (" over https" if self.secure else "") + (f' "{said}"' if said else "")
+                    + (f" ({', '.join(t.value for t in self.technologies)})" if self.technologies else "")
+                    + (f", usually {self.usual}" if self.usual not in (None, "web") else ""))
+        if self.service:
+            return f"{self.port} {self.service}" + (f" {said}" if said else "")
+        what = f"{self.usual} (usually)" if self.usual else "unknown"
+        return f"{self.port} {what}" + (f', says "{said}"' if said else "")
+
+
+class DeviceData(_Strict):
+    kind: Literal["device"] = "device"
+    address: str                        # or `localhost`
+    name: UntrustedText | None          # as the device gives it
+    role: Role | None
+    ports: list[PortFact]               # the open ones
+    more: int                           # open ports that are not in the list
+    tried: int
+    refused: int                        # ports that said no: the device is there
+    reachable: bool
+
+    def label(self) -> str:
+        """Its name, or what it is."""
+        return " ".join(x for x in (self.name and self.name.value, self.role and f"({self.role})" if self.name else self.role) if x)
+
+    def note(self) -> str | None:
+        if self.ports or self.refused:
+            return None
+        return _SILENT if self.reachable else _NOT_REACHED
+
+
+Data = Annotated[DnsData | UrlData | OsintData | SubdomainData | NetworkData | DeviceData, Field(discriminator="kind")]
 
 
 _DATA = TypeAdapter(Data)

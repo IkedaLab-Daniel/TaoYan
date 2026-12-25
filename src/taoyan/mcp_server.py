@@ -24,13 +24,14 @@ from taoyan.agents.facts import DATA_RULE, cut, facts
 from taoyan.agents.fixed import ends_run, run_baseline, unvisited
 from taoyan.audit.log import AuditError
 from taoyan.scope.models import Check, Denied, Reason
+from taoyan.scope.site import as_network
 from taoyan.state import EngineLocked, StateDirError
 from taoyan.store.db import RunRow, StoreError
 from taoyan.tools.results import CheckResult, Summary, plain
-from taoyan.tools.run import NO_MODEL, Core, NoDataError, Run, open_core
+from taoyan.tools.run import NO_MODEL, Core, NoDataError, Run, Watcher, open_core
 
 PLANNER = "mcp"
-MAX_RECONS = 10             # in an hour: the client names the target, and `localhost` covers every port
+MAX_RECONS = 10             # and scans, in an hour: the client names the target, and `localhost` covers every port
 MAX_PAGES = 10              # in one call
 _KEPT, _LISTED = 10, 20     # runs that can go on, and runs in a list
 _MAX_WRONG = 20             # pages in a run that the site did not link to
@@ -39,11 +40,12 @@ _WAIT = 10.0                # seconds for another TaoYan command to end
 _SHOWN = 8                  # characters of a run's id
 
 INSTRUCTIONS = (
-    "TaoYan does harmless recon of websites and machines that its owner registered. Start a recon only when the owner "
-    "asks for one, and only of the target they named, with its port. Call recon first, then open_pages for the linked "
-    "pages that fit what they want to know. " + DATA_RULE + " TaoYan only looks at pages and tests nothing, so never "
-    "say that something is or is not vulnerable. Only the owner can register a target, in a terminal of their own: do "
-    "not run taoyan commands and do not change its files.")
+    "TaoYan does harmless recon of websites, machines and networks that its owner registered. Start a recon only when "
+    "the owner asks for one, and only of the target they named, with its port. Call recon first, then open_pages for "
+    "the linked pages that fit what they want to know. Start a scan only when the owner asks which devices are in "
+    "their network, or what runs on a machine that they named. " + DATA_RULE + " TaoYan only looks and tests nothing, "
+    "so never say that something is or is not vulnerable. Only the owner can register a target, in a terminal of their "
+    "own: do not run taoyan commands and do not change its files.")
 
 _ONLY_OWNER = "Only the owner can register one, in a terminal of their own, and only if it is theirs: taoyan target add"
 _PROBLEMS = {
@@ -61,6 +63,9 @@ _PROBLEMS = {
 type Opener = Callable[[Path], AbstractContextManager[Core]]
 Target = Annotated[str, Field(
     description="What the owner named, such as localhost:8000, 192.168.64.5:8080 or a.example.com.")]
+ScanTarget = Annotated[str | None, Field(
+    description="The address of one machine, as the owner named it, such as 192.168.254.20. Leave it out for the "
+                "network.")]
 RunId = Annotated[str, Field(description="The run's id, as another tool gave it.")]
 Paths = Annotated[list[str], Field(min_length=1, max_length=MAX_PAGES, description=(
     "Paths from the linked pages of that run, those that fit the owner's question first."))]
@@ -136,13 +141,16 @@ class _Session:
     # --- the work of the tools that do something ---
 
     def recon(self, core: Core, target: str) -> str:
-        since = core.now() - timedelta(hours=1)
-        if sum(r.planner == PLANNER and r.started_at > since for r in core.store.runs()) >= MAX_RECONS:
-            raise _Refused(f"There were {MAX_RECONS} recons in an hour, which is the limit. Try again later. The owner "
-                           "can still use TaoYan in a terminal.")
+        _check_rate(core)
         run = core.start_run(target, PLANNER)
         done = run_baseline(core, run, lambda result: None)
         return self._finish(core, run, run.results, done)
+
+    def scan(self, core: Core, target: str | None) -> str:
+        _check_rate(core)
+        done = core.scan(target or None, PLANNER, Watcher())
+        return "\n".join([f"Scan {done.run.id[:_SHOWN]} of {done.run.site}: {done.note or 'completed'}.",
+                          _data(facts(done.run.results, _FACTS))])
 
     def open_pages(self, core: Core, run_id: str, paths: Sequence[str]) -> str:
         run = self._known(core, run_id)
@@ -188,13 +196,22 @@ class _Session:
             _data(facts(results, _FACTS, names=_MANY, links=0), *refused, *(cut(line, _FACTS) for line in more))])
 
 
+def _check_rate(core: Core) -> None:
+    since = core.now() - timedelta(hours=1)
+    if sum(r.planner == PLANNER and r.started_at > since for r in core.store.runs()) >= MAX_RECONS:
+        raise _Refused(f"There were {MAX_RECONS} recons and scans in an hour, which is the limit. Try again later. The "
+                       "owner can still use TaoYan in a terminal.")
+
+
 # --- the work of the tools that only read ---
 
 def _targets(core: Core) -> str:
-    now = core.now()
-    lines = [f"{t.hostname}: " + (f"a site, until {t.valid_until:%Y-%m-%d %H:%M}" if t.valid_until
-                                  else "a machine of the owner's own, every port. Name the port of the app")
-             for t in core.registry.all() if t.revoked_at is None and t.active(now)]
+    lines = []
+    for t in filter(core.counts, core.registry.all()):
+        what = "the owner's network" if as_network(t.hostname) else "a site"
+        lines.append(f"{t.hostname}: " + (
+            f"{what}, until {t.valid_until:%Y-%m-%d %H:%M}" if t.valid_until else
+            "a machine of the owner's own, every port. For a recon, name the port of the app"))
     return "\n".join(lines) or f"No target may be looked at now. {_ONLY_OWNER} NAME"
 
 
@@ -258,6 +275,12 @@ def make_server(root: Path, opener: Opener = open_core) -> MCPServer:
         """Start a recon of one registered target: open its home page and, for a public site, look up its DNS,
         registration and certificates. Names the linked pages that open_pages can open next."""
         return await session.use(lambda core: session.recon(core, target))
+
+    @server.tool(annotations=acts, structured_output=False)
+    async def scan(target: ScanTarget = None) -> str:
+        """Find the devices in the owner's network, with their open ports and what the services say about themselves.
+        With a target, every port of that one machine, which can take minutes."""
+        return await session.use(lambda core: session.scan(core, target))
 
     @server.tool(annotations=acts, structured_output=False)
     async def open_pages(run: RunId, paths: Paths) -> str:

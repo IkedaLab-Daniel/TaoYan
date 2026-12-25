@@ -19,12 +19,13 @@ from taoyan.tools.run import NO_MODEL, Core, Run
 if TYPE_CHECKING:
     from taoyan.llm.provider import Model
 
-_MARKS = {"ok": "✓", "unavailable": "-", "failed": "✗", "refused": "✗"}
+PLANNER = "groq"
+MARKS = {"ok": "✓", "unavailable": "-", "failed": "✗", "refused": "✗"}
 
 
 def _progress(result: CheckResult) -> None:
     path = urlsplit(result.data.pages[0].url).path if isinstance(result.data, UrlData) else "/"
-    typer.echo("  ".join([f"{_MARKS[result.status]} [{result.number}] {result.check}", *([path] if path != "/" else []),
+    typer.echo("  ".join([f"{MARKS[result.status]} [{result.number}] {result.check}", *([path] if path != "/" else []),
                           *([result.detail] if result.detail else [])]))
 
 
@@ -63,7 +64,7 @@ def perform(core: Core, name: str, model: Model | None, problem: str | None = No
     scope check does not allow it. `problem` is why there is no model."""
     notes = [f"ran without AI: {problem}"] if problem else []
     summary = None
-    run = core.start_run(name, "groq" if model else NO_MODEL)
+    run = core.start_run(name, PLANNER if model else NO_MODEL)
     if model is None:
         complete = run_fixed(core, run, _progress)
         limit = run.budget.reached()

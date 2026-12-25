@@ -1,8 +1,9 @@
 import json
+import signal
 
 import pytest
 
-from fakes import PUBLIC, FakeClock, FakeResolver
+from fakes import PUBLIC, FakeClock, FakeNetwork, FakeResolver
 from taoyan.tools import run
 from taoyan.tools.browser import NotInstalled
 from taoyan.tools.results import NO_PLAYWRIGHT
@@ -54,6 +55,20 @@ def no_real_browser(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_real_network(monkeypatch):
+    """No test learns or uses the network that this computer is really in."""
+    monkeypatch.setattr(run, "SystemNetwork", FakeNetwork)
+
+
+@pytest.fixture(autouse=True)
 def no_real_key(monkeypatch):
     """No test may use the owner's Groq quota."""
     monkeypatch.delenv("GROQ_API_KEY", raising=False)
+
+
+@pytest.fixture
+def ctrl_c():
+    """Presses it. Programs in the background of a script start with it ignored, also the tests."""
+    before = signal.signal(signal.SIGINT, signal.default_int_handler)
+    yield lambda: signal.raise_signal(signal.SIGINT)
+    signal.signal(signal.SIGINT, before)

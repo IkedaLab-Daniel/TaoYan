@@ -31,7 +31,7 @@ def _unchecked() -> ssl.SSLContext:
 
 
 # Only for machines of the owner's own: apps there sign their own certificates, and practice VMs are old.
-_UNCHECKED = _unchecked()
+UNCHECKED = _unchecked()
 
 
 @dataclass(frozen=True)
@@ -77,7 +77,7 @@ class SiteClient:
         name, context = decision.hostname, self._ssl_context
         if is_local(name):
             # Asked by the name in the URL: an app can treat localhost and 127.0.0.1 as two sites.
-            name, context = urlsplit(url).hostname, _UNCHECKED
+            name, context = urlsplit(url).hostname, UNCHECKED
         failed = None
         for address in decision.addresses:
             try:

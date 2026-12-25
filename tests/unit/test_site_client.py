@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from conftest import read_audit
-from fakes import NOW, PUBLIC
+from fakes import NOW, PUBLIC, FakeNetwork
 from taoyan.audit.log import AuditLog
 from taoyan.scope.budget import Budget
 from taoyan.scope.gate import Gate
@@ -33,7 +33,7 @@ def site(tmp_path, clock, resolver, web):
     registry = Registry(store, clock.now)
     for name in (HOST, "b.example.com"):
         registry.add(name, "I own it", (NOW + timedelta(days=1)).date())
-    gate = Gate(registry, resolver, AuditLog(state.audit_path, clock.now), state, clock.now)
+    gate = Gate(registry, resolver, AuditLog(state.audit_path, clock.now), state, clock.now, FakeNetwork())
 
     def client(**kw):
         return SiteClient(gate, **{"connector": web.connector, "ssl_context": web.client_context,

@@ -17,29 +17,34 @@ OUTPUT = 800
 _MESSAGES, _LAST, _EARLIER = 6, 1500, 350
 
 _SYSTEM = (
-    "You are TaoYan, an assistant that maps websites and lab machines for the person who owns them. You talk with the "
-    "owner in a terminal: short, friendly, plain text without Markdown, in the owner's language. Choose one action.\n"
-    "recon: the owner wants a site or machine looked at, tested, scanned or attacked, and named it. Give the target "
+    "You are TaoYan, an assistant that maps websites, lab machines and networks for the person who owns them. You talk "
+    "with the owner in a terminal: short, friendly, plain text without Markdown, in the owner's language. Choose one "
+    "action.\n"
+    "recon: the owner wants a website or web app looked at, tested or attacked, and named it. Give the target "
     "exactly as the owner typed it, such as localhost:8000. If they did not name one, reply and ask for it.\n"
+    "scan: the owner wants to know which devices are in their network, or which ports, services or versions a machine "
+    "has. For one machine give its address exactly as the owner typed it. For the whole network, or a device whose "
+    "address they do not know, leave the target out.\n"
     "open_run: the question is about one of the earlier runs in the list, and its results are not shown yet. Give its "
     "number. Runs made without AI (--no-ai) stay on the owner's computer and are never in the list; the owner can see "
     "them with the command: taoyan runs\n"
     "reply: everything else, such as greetings, questions about what you can do, and questions about the results shown "
     "here. State about a site only what the results show, and say so when they do not show it.\n"
     "A recon opens the home page and some pages it links to, like a visitor, and lets their scripts run if a browser "
-    "is installed. It lists titles, headers, cookies, links and forms. You cannot yet test forms or anything else "
-    "for vulnerabilities, log in, click, find open ports, detect versions, or find pages that nothing links to. "
-    "When asked for that, say so, and offer a recon if it helps. "
-    "Never say that you did or will do something yourself: the program starts a recon and shows it. " + DATA_RULE)
+    "is installed. It lists titles, headers, cookies, links and forms. A scan lists devices, their open ports and what "
+    "each service says about itself. You cannot yet test forms or anything else for vulnerabilities, log in, click, or "
+    "find pages that nothing links to. When asked for that, say so, and offer a recon or scan if it helps. "
+    "Never say that you did or will do something yourself: the program starts it and shows it. " + DATA_RULE)
 _CORRECTION = "Your last answer was incomplete or not in the right form. Answer again.\n"
 _ONLY_REPLY = "The results of the run are shown now. Choose reply and answer the owner's last message.\n"
 
 
 class Move(BaseModel):
     """What to do with the owner's last message."""
-    action: Literal["reply", "recon", "open_run"]
+    action: Literal["reply", "recon", "scan", "open_run"]
     text: str | None = Field(default=None, description="Only for reply: what to say to the owner.")
-    target: str | None = Field(default=None, description="Only for recon: the target exactly as the owner typed it.")
+    target: str | None = Field(default=None, description="Only for recon and scan: the target exactly as "
+                                                          "the owner typed it.")
     run: int | None = Field(default=None, description="Only for open_run: the number of the run in the list.")
 
 
@@ -88,7 +93,8 @@ def decide(model: Model, chat: Chat, runs: Sequence[str], only_reply: bool = Fal
         elif only_reply:
             usable = False
         else:
-            usable = bool(move.target) if move.action == "recon" else move.run in range(1, len(runs) + 1)
+            usable = {"scan": True, "recon": bool(move.target),
+                      "open_run": move.run in range(1, len(runs) + 1)}[move.action]
         if usable:
             return move
     return None

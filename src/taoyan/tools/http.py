@@ -13,7 +13,8 @@ from urllib.parse import urljoin, urlsplit
 from taoyan.scope.budget import Budget
 from taoyan.scope.hostname import HostnameError, parse_hostname, registered_domain
 from taoyan.scope.models import Reason
-from taoyan.scope.site import Site
+from taoyan.scope.network import ALLOW_IT
+from taoyan.scope.site import LOCALHOST, Site
 from taoyan.scope.url import without_secrets
 from taoyan.tools.browser import Asked, BrowserError, Given, open_page
 from taoyan.tools.exchange import NO_CONNECTION, REDIRECTS
@@ -83,6 +84,8 @@ def url_recon(client: SiteClient, run_id: str, site: Site, path: str | None, bud
     if not any(p.status for p in data.pages):
         hint = f"; if it uses another port, add the port, such as {Site(site.name, 8000)}" if (
             site.local and site.port is None) else ""
+        if site.local and site.name != LOCALHOST and data.pages[0].error == NO_CONNECTION:
+            hint += f". If it is running: macOS may also keep local devices from TaoYan: {ALLOW_IT}"
         return ToolOutcome("failed", f"the site did not answer: {data.pages[0].error}{hint}", data)
     return ToolOutcome("ok", "", data, visit.known_paths(), visit.candidates())
 
@@ -244,7 +247,6 @@ class _Visit:
         location = f.header("location") if f.status in REDIRECTS else None
         target = _join(f.url, location) if location else ""
         opens = html.scripts and f.status in range(200, 300) and not f.truncated and self._site.covers(f.url)
-        technologies = [t for t in (f.header("server"), f.header("x-powered-by"), html.generator) if t]
         self.pages.append(PageFact(
             url=url, status=f.status, address=str(f.address),
             redirect_to=clean(without_secrets(target)) if location else None,
@@ -252,7 +254,7 @@ class _Visit:
             headers={name: clean(value) for name in _KEPT_HEADERS if (value := f.header(name)) is not None},
             missing_security_headers=_missing_headers(f), cookies=_cookies(f),
             title=clean(html.title) if html.title else None, forms=[self._form(f.url, form) for form in html.forms],
-            technologies=[clean(t) for t in technologies], truncated=f.truncated))
+            technologies=_technologies(f, html), truncated=f.truncated))
         if opens:
             self._with_scripts.append((self.pages[-1], f))
 
@@ -397,6 +399,18 @@ def _together(served: list[FormFact], shown: list[FormFact]) -> list[FormFact]:
 
 
 # --- small readers ---
+
+def front(f: Fetched) -> tuple[UntrustedText | None, list[UntrustedText]]:
+    """What a home page says about itself: its title and its technology."""
+    html = _Html()
+    if _is_html(f):
+        html.read(_text(f))
+    return clean(html.title) if html.title else None, _technologies(f, html)
+
+
+def _technologies(f: Fetched, html: _Html) -> list[UntrustedText]:
+    return [clean(t) for t in (f.header("server"), f.header("x-powered-by"), html.generator) if t]
+
 
 def _is_html(f: Fetched) -> bool:
     return ("html" in (f.header("content-type") or "").lower()
