@@ -64,6 +64,9 @@ class Look:
         """How often a recon asked the model."""
         typer.echo(f"  requests to Groq: {used} of {allowed}")
 
+    def returned(self, run: Run, complete: bool) -> None:
+        """A recon has ended, `complete` or stopped before its end."""
+
     @contextmanager
     def scan(self) -> Iterator[Watcher]:
         """While a scan runs."""

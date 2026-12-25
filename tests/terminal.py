@@ -147,11 +147,12 @@ def lab_console(width=80, height=24, file=None, **env):
 
 
 class Stage:
-    """A lab at a terminal of its own. `sleep` is what it does instead of waiting."""
+    """A lab at a terminal of its own. `sleep` is what it does instead of waiting. Of the fixed lines it says the first,
+    and the second if that was the last one."""
 
     def __init__(self, width=80, height=24, sleep=None, **env):
         self.console, self.slept = lab_console(width, height, **env), []
-        self.lab = Lab(self.console, sleep or self.slept.append)
+        self.lab = Lab(self.console, sleep or self.slept.append, choose=lambda lines: lines[0])
 
     @property
     def raw(self):

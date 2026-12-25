@@ -1,8 +1,9 @@
-"""The lab: what `look.py` prints, shown with the crew. It adds faces, colors and movement, but no facts, and leaves
-none out. All text goes through `Text`: what a site, a device or a model wrote is never read as markup."""
+"""The lab: what `look.py` prints, shown with the crew. It adds faces, colors, movement and what they say, but no facts, and
+leaves none out. All text goes through `Text`: what a site, a device or a model wrote is never read as markup."""
 from __future__ import annotations
 
 import os
+import random
 import re
 import signal
 import threading
@@ -19,12 +20,12 @@ from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
-from taoyan.cli.crew import ASLEEP, CREW, DAISY, DANDELION, TAOYAN, Member
+from taoyan.cli.crew import ASLEEP, CREW, DAISY, DANDELION, TAOYAN, Member, Says
 from taoyan.cli.devices import count, devices_of, missing, ports
 from taoyan.cli.keyboard import in_front, unseen
 from taoyan.cli.look import Look, Report, checked, scanned, starting
 from taoyan.scope.models import Check
-from taoyan.tools.results import CheckResult, DeviceData, NetworkData, plain
+from taoyan.tools.results import CheckResult, DeviceData, NetworkData, UrlData, plain
 from taoyan.tools.run import Run, Watcher
 
 _PER_SECOND = 8             # how often moving lines are drawn
@@ -56,9 +57,12 @@ _FLASK_WIDTH = 11
 
 
 class Lab(Look):
-    def __init__(self, console: Console, sleep: Callable[[float], None] = time.sleep) -> None:
+    def __init__(self, console: Console, sleep: Callable[[float], None] = time.sleep,
+                 choose: Callable[[Sequence[str]], str] = random.choice) -> None:
         self._console = console
         self._sleep = sleep
+        self._choose = choose
+        self._last: dict[Says, str] = {}        # the line of each that was said last
         self._doing = ""            # what the moving line says
 
     def welcome(self) -> None:
@@ -100,8 +104,13 @@ class Lab(Look):
             self.tell(DANDELION, result, checked(result))
         run.on_check = begins
         self._console.print()
+        self.speak(DANDELION, DANDELION.begins)
         with self._working(DANDELION):
             yield ended
+
+    def returned(self, run: Run, complete: bool) -> None:
+        if complete and any(r.status == "ok" and isinstance(r.data, UrlData) for r in run.results):
+            self.speak(DANDELION, DANDELION.ends)
 
     def asked(self, used: int, allowed: int) -> None:
         self._print(DANDELION, DANDELION.calm, [f"requests to Groq: {used} of {allowed}"])
@@ -157,6 +166,15 @@ class Lab(Look):
     def tell(self, who: Member, result: CheckResult, text: str) -> None:
         """One result, by the agent that got it."""
         self._print(who, who.glad if result.status == "ok" else who.trouble, [text])
+
+    def speak(self, who: Member, says: Says | None) -> str:
+        """One of these lines, which is returned. It is another one than the last time, if there are several."""
+        if says is None or not says.lines:
+            return ""
+        line = self._choose([line for line in says.lines if line != self._last.get(says)] or says.lines)
+        self._last[says] = line
+        self._print(who, says.face, [line])
+        return line
 
     def _print(self, who: Member, face: str, lines: Sequence[str]) -> None:
         self._console.print(Trimmed(self._line(who, face, lines, self._console.width)))
@@ -257,9 +275,11 @@ class Experiment(Watcher):
         self._who, self._doing = DAISY, ""
         self._done, self._total, self._open, self._what = 0, 0, 0, ""
         self._left: list[str] = []          # the devices of a network that were not looked at yet
+        self._fine = True                   # until something is refused or fails
 
     def started(self, name: str) -> None:
         self._who, self._doing = DANDELION if "/" in name else DAISY, starting(name)
+        self._lab.speak(self._who, self._who.begins)
 
     def progress(self, done: int, total: int, found: int) -> None:
         self._done, self._total, self._open = done, total, found
@@ -268,16 +288,21 @@ class Experiment(Watcher):
 
     def found(self, result: CheckResult) -> None:
         d = result.data
+        self._fine = self._fine and result.status == "ok"
         self._lab.tell(self._who, result, scanned(result))
         if isinstance(d, NetworkData):
             self._who, self._left = DAISY, [x.address for x in d.devices]
             self._total, self._what = len(d.devices), " device" if len(d.devices) == 1 else " devices"
+            if self._left and self._fine:
+                self._lab.speak(DAISY, DAISY.begins)
         elif self._left:                    # also a device that could not be looked at
             self._left.pop(0)
             self._done += 1
             self._open += len(d.ports) + d.more if isinstance(d, DeviceData) else 0
         if self._left:
             self._doing = f"Looking at {self._left[0]}"
+        elif self._fine and isinstance(d, DeviceData):
+            self._lab.speak(DAISY, DAISY.ends)
 
     def draw(self) -> RenderableType:
         if not self._doing:                 # the scope check still decides whether there is a scan

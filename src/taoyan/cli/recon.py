@@ -71,6 +71,7 @@ def perform(core: Core, name: str, model: Model | None, look: Look, problem: str
         summary, complete = outcome.summary, outcome.complete
         notes += [outcome.note] if outcome.note else []
         look.asked(allowed - model.calls_left, allowed)
+    look.returned(run, complete)
     notes += _left_alone(run)
     note = "; ".join(notes) or None
     summary = core.finish_run(run, summary, status="completed" if complete else "interrupted", note=note)

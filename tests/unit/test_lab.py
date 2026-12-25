@@ -11,8 +11,8 @@ import pytest
 from rich.cells import cell_len
 from rich.color import Color
 
-from taoyan.cli.crew import CREW, DAISY, DANDELION, TAOYAN
-from taoyan.cli.lab import flask
+from taoyan.cli.crew import CREW, DAISY, DANDELION, TAOYAN, Says
+from taoyan.cli.lab import Lab, flask
 from taoyan.cli.look import Look, Report
 from taoyan.scope.models import Check
 from taoyan.tools.results import (
@@ -25,7 +25,7 @@ from taoyan.tools.results import (
     UrlData,
     clean,
 )
-from terminal import Screen, Stage, Terminal, bare
+from terminal import Screen, Stage, Terminal, bare, lab_console
 
 COPY = "taoyan target add my-site.example.com"
 CHINESE = re.compile(r"[\u3400-\u9fff\uf900-\ufaff]")
@@ -41,7 +41,7 @@ def stage():
 
 @pytest.mark.parametrize("who", [TAOYAN, *CREW], ids=lambda who: who.name)
 def test_faces_have_the_same_width_everywhere(who):
-    faces = [who.calm, who.glad, who.trouble, *who.works]
+    faces = [who.calm, who.glad, who.trouble, *who.works, *(says.face for says in (who.begins, who.ends) if says)]
     for face in faces:
         assert cell_len(face) == len(face) <= 6
         assert all(unicodedata.category(c)[0] in "LNPSZ" and unicodedata.category(c) != "Lm" and ord(c) < 0x1F000 for c in face
@@ -62,6 +62,42 @@ def test_colors_can_be_read_on_black_and_on_white():
     assert len({who.color for who in (TAOYAN, DANDELION, DAISY)}) == 3
     for who in (TAOYAN, DANDELION, DAISY):
         assert 1.05 / (light(who.color) + 0.05) >= 2.8 and (light(who.color) + 0.05) / 0.05 >= 2.8
+
+
+# --- what they say ---
+
+OFF, BACK = DANDELION.begins.lines[0], DANDELION.ends.lines[0]
+COUNT, COUNTED = DAISY.begins.lines[0], DAISY.ends.lines[0]
+FIXED = [(who, says, line) for who in (TAOYAN, DANDELION, DAISY) for says in (who.begins, who.ends) for line in says.lines]
+
+
+@pytest.mark.parametrize("who, says, line", FIXED, ids=[line for _, _, line in FIXED])
+def test_a_fixed_line_claims_nothing(who, says, line):
+    """It is said whatever was found. So it has no number, no page and no result, and fits beside the name."""
+    assert not re.search(r"[\d/]", line) and line == line.strip() and 5 < cell_len(line) <= 80 - 22
+    assert not any(word in line.lower() for word in ("found", "safe", "secure", "vulnerab", "port", "everything", "nothing"))
+    assert who is TAOYAN or says is who.begins or "?" not in line      # nobody would understand the answer
+
+
+def test_everyone_who_is_awake_has_something_to_say():
+    for who in CREW:
+        assert (who.begins is not None, who.ends is not None) == (who.awake, who.awake)
+    for says in (who_says for who in (TAOYAN, DANDELION, DAISY) for who_says in (who.begins, who.ends)):
+        assert len(set(says.lines)) == len(says.lines) == 5
+    assert len({line for _, _, line in FIXED}) == 30
+
+
+def test_nobody_says_the_same_twice_in_a_row():
+    lab = Lab(lab_console())        # with real chance
+    said = [(who.name, lab.speak(who, who.begins)) for _ in range(100) for who in (DANDELION, DAISY)]
+    for name in ("Dandelion", "Daisy"):
+        lines = [line for who, line in said if who == name]
+        assert len(set(lines)) == 5 and all(a != b for a, b in zip(lines, lines[1:]))
+
+
+@pytest.mark.parametrize("says, said", [(Says("(^▽^)", ("Hi!",)), ["Hi!", "Hi!"]), (Says("(^▽^)", ()), ["", ""]), (None, ["", ""])])
+def test_the_owner_can_shorten_the_lists(stage, says, said):
+    assert [stage.lab.speak(DAISY, says) for _ in range(2)] == said and len(stage.lines) == len("".join(said)) // 3
 
 
 # --- the boot-up ---
@@ -177,8 +213,9 @@ def checked(number, path="/", status="ok", detail=""):
 
 
 def test_a_recon(stage):
-    run = SimpleNamespace()
+    run = SimpleNamespace(results=[checked(1)])
     with stage.lab.recon(run, planned=True) as on_result:
+        assert stage.lines[:2] == ["", f"  ❋ Dandelion (^▽^)   {OFF}"]
         run.on_check(Check.url_recon, {})
         stage.until("❋ Dandelion (o_O)?  Opening the home page")
         on_result(checked(1))
@@ -187,11 +224,21 @@ def test_a_recon(stage):
         stage.until("Following /products.php")
         on_result(checked(2, "/products.php"))
         on_result(checked(3, status="failed", detail="the site did not answer"))
-        stage.lab.asked(3, 8)
-    assert stage.lines == ["", "  ❋ Dandelion (^▽^)   ✓ [1] url_recon",
+    stage.lab.asked(3, 8)
+    stage.lab.returned(run, complete=True)
+    assert stage.lines == ["", f"  ❋ Dandelion (^▽^)   {OFF}", "  ❋ Dandelion (^▽^)   ✓ [1] url_recon",
                            "  ❋ Dandelion (^▽^)   ✓ [2] url_recon  /products.php",
                            "  ❋ Dandelion (x_x)   ✗ [3] url_recon  the site did not answer",
-                           "  ❋ Dandelion (･ω･)   requests to Groq: 3 of 8"]
+                           "  ❋ Dandelion (･ω･)   requests to Groq: 3 of 8", f"  ❋ Dandelion (^▽^)   {BACK}"]
+
+
+@pytest.mark.parametrize("complete, results", [
+    (False, [checked(1), checked(2, "/a", "refused", "STOP file")]), (True, [checked(1, status="failed", detail="the site did not answer")]),
+    (True, [CheckResult(number=1, check="dns_lookup", status="ok", detail="", data=None)]), (True, [])],
+    ids=["stopped", "no answer", "no page", "nothing"])
+def test_nobody_is_proud_of_a_recon_without_a_page(stage, complete, results):
+    stage.lab.returned(SimpleNamespace(results=results), complete)
+    assert stage.lines == []
 
 
 # --- the experiment ---
@@ -237,7 +284,8 @@ def test_every_port_of_one_device(stage):
         watcher.progress(65535, 65535, 2)
         stage.until("Asking the open ports")
         watcher.found(step(1, device()))
-    assert stage.lines == ["", "  ❁ Daisy     (•ᴗ•)ﾉ  ✓ [1] 192.168.117.128: 2 open ports"] and stage.screen.cursor
+    assert stage.lines == ["", f"  ❁ Daisy     (⌐■_■)  {COUNT}", "  ❁ Daisy     (•ᴗ•)ﾉ  ✓ [1] 192.168.117.128: 2 open ports",
+                           f"  ❁ Daisy     (•ᴗ•)ﾉ  {COUNTED}"] and stage.screen.cursor
 
 
 def test_a_network(stage):
@@ -252,8 +300,45 @@ def test_a_network(stage):
         stage.until("Looking at 10.9.8.4")
         stage.until("1 / 3 devices   7 open")
         watcher.found(step(3, None, "refused", "STOP file"))
-    assert stage.lines == ["", "  ❋ Dandelion (^▽^)   ✓ [1] 3 devices", "  ❁ Daisy     (•ᴗ•)ﾉ  ✓ [2] 10.9.8.1: 7 open ports",
+    assert stage.lines == ["", f"  ❋ Dandelion (^▽^)   {OFF}", "  ❋ Dandelion (^▽^)   ✓ [1] 3 devices",
+                           f"  ❁ Daisy     (⌐■_■)  {COUNT}", "  ❁ Daisy     (•ᴗ•)ﾉ  ✓ [2] 10.9.8.1: 7 open ports",
                            "  ❁ Daisy     (;-_-)  ✗ [3]  STOP file"]
+
+
+NET = "10.9.8.0/24"
+
+
+def found_in(*addresses):
+    return NetworkData(network=NET, tried=253, has_router=True, devices=[FoundFact(address=a, role=None) for a in addresses])
+
+
+@pytest.mark.parametrize("name, results, said", [
+    (NET, [step(1, found_in("10.9.8.1", "10.9.8.4")), step(2, device("10.9.8.1")), step(3, device("10.9.8.4", ()))], [OFF, COUNT, COUNTED]),
+    (NET, [step(1, found_in())], [OFF]),
+    (NET, [step(1, None, "failed", "it stopped unexpectedly")], [OFF]),
+    (NET, [step(1, found_in("10.9.8.1"), "refused", "STOP file")], [OFF]),
+    (NET, [step(1, found_in("10.9.8.1", "10.9.8.4")), step(2, None, "failed", "x"), step(3, device("10.9.8.4"))], [OFF, COUNT]),
+    (NET, [step(1, found_in("10.9.8.1")), step(2, device("10.9.8.1"), "refused", "budget_spent: the time is up")], [OFF, COUNT]),
+    (NET, [step(1, found_in("10.9.8.1", "10.9.8.4")), step(2, device("10.9.8.1"))], [OFF, COUNT]),
+    ("10.9.8.20", [step(1, device("10.9.8.20", ()))], [COUNT, COUNTED]),
+    ("10.9.8.20", [step(1, device("10.9.8.20"), "refused", "STOP file")], [COUNT]),
+    ("10.9.8.20", [step(1, None, "failed", "x")], [COUNT]), ("10.9.8.20", [], [COUNT])],
+    ids=["a network", "nobody", "search failed", "search stopped", "a device failed", "time is up", "one is missing", "a device",
+         "stopped", "failed", "nothing yet"])
+def test_who_speaks_during_a_scan(stage, name, results, said):
+    with stage.lab.scan() as watcher:
+        assert stage.lines == []        # the scope check still decides
+        watcher.started(name)
+        for result in results:
+            watcher.found(result)
+    fixed = [line for _, _, line in FIXED]
+    assert [line[22:] for line in stage.lines if line[22:] in fixed] == said
+
+
+def test_a_scan_that_the_scope_check_refuses(stage):
+    with pytest.raises(KeyError), stage.lab.scan():
+        {}["refused"]
+    assert stage.lines == [] and stage.screen.cursor
 
 
 def test_a_device_that_could_not_be_looked_at(stage):
@@ -456,7 +541,7 @@ def test_a_device_of_a_network_with_twenty_open_ports(stage):
 
 @pytest.mark.parametrize("check", list(Check))
 def test_every_check_has_words(stage, check):
-    run = SimpleNamespace()
+    run = SimpleNamespace(results=[])
     with stage.lab.recon(run, planned=False):
         run.on_check(check, {})
         assert len(stage.lab._doing) > 5

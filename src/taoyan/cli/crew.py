@@ -1,8 +1,16 @@
-"""Who works in the lab. Each agent has the name of a flower that reminds of its job. Their pixel art comes in a later phase,
-and belongs here."""
+"""Who works in the lab: the characters of the agents. Each has the name of a flower that reminds of its job, and a
+personality that comes from that flower. Their pixel art comes in a later phase, and belongs here."""
 from __future__ import annotations
 
 from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Says:
+    """What somebody says at one moment: one of these lines. It is said whatever was found, so it has no number, no page and
+    no result. You can change the lines, or add your own."""
+    face: str
+    lines: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -15,15 +23,50 @@ class Member:
     glad: str = "(^▽^)"
     trouble: str = "(>_<)"
     works: tuple[str, ...] = ()         # shown in turn while it works. An agent that is not built yet has none
+    begins: Says | None = None
+    ends: Says | None = None
 
     @property
     def awake(self) -> bool:
         return bool(self.works)
 
 
-TAOYAN = Member("✿", "TaoYan", "color(169)", glad="(^ω^)", works=("(･_･)", "(･~･)"))        # the Black Rose
-DANDELION = Member("❋", "Dandelion", "color(136)", trouble="(x_x)", works=("(o_O)?", "(O_o)?"))
-DAISY = Member("❁", "Daisy", "color(35)", glad="(•ᴗ•)ﾉ", trouble="(;-_-)", works=("(⌐■_■)", "(⌐■o■)"))
+# The Black Rose: proud and sharp-tongued, and secretly cares.
+TAOYAN = Member("✿", "TaoYan", "color(169)", glad="(^ω^)", works=("(･_･)", "(･~･)"), begins=Says("(¬_¬)", (
+    "You again? Fine. What do you want me to look at?",
+    "Took you long enough. What do you need?",
+    "I wasn't waiting for you. So, what are we looking at?",
+    "The lab is open. Don't touch anything. What do you need?",
+    "Hmph. I suppose I have time. What did you build now?")), ends=Says("(¬_¬)", (
+        "Leaving already? Not that I mind.",
+        "Good. Finally quiet. Come back soon. I mean, whenever.",
+        "Go and fix something. I'll know.",
+        "Fine, go. The flask and I will manage.",
+        "Bye. And install your updates. Not because I care.")))
+# Recon. Cheerful and curious, and never sits still.
+DANDELION = Member("❋", "Dandelion", "color(136)", trouble="(x_x)", works=("(o_O)?", "(O_o)?"), begins=Says("(^▽^)", (
+    "Off I go! Back before you blink!",
+    "Ooh, can I look around? I'm looking around!",
+    "The wind is perfect! Here I come!",
+    "Don't wait up! Actually, do! I'm fast!",
+    "Wheee! Where does this one lead?")), ends=Says("(^▽^)", (
+        "I'm back! Look what stuck to me!",
+        "That was fun! Again, again!",
+        "Landed! You missed me, admit it!",
+        "Back already! I brought you things!",
+        "Phew, what a ride! Half my fluff is gone.")))
+# Port scans. Patient, and counts everything.
+DAISY = Member("❁", "Daisy", "color(35)", glad="(•ᴗ•)ﾉ", trouble="(;-_-)", works=("(⌐■_■)", "(⌐■o■)"), begins=Says("(⌐■_■)", (
+    "Let's count. One petal at a time.",
+    "Open or closed? Open or closed? Let me see.",
+    "Shh. I'm counting.",
+    "No rush. Good counting takes calm.",
+    "A fresh flower. Hold still, please.")), ends=Says("(•ᴗ•)ﾉ", (
+        "Done. Petals everywhere. Sorry about the floor.",
+        "Finished. I do love a tidy list.",
+        "That was the last petal. I'll sweep up.",
+        "Counted. My fingers smell of flowers now.",
+        "There. Now I need a new flower.")))
 CREW = (DANDELION, DAISY, Member("✾", "Violet"), Member("❃", "Snapdragon"), Member("✻", "Spider Lily"),
         Member("❀", "Forget-me-not"))
 ASLEEP = "(-_-) zzz"
