@@ -11,6 +11,7 @@ from ipaddress import IPv4Address, IPv4Network, IPv6Address, IPv6Network, ip_add
 from urllib.parse import urlsplit
 
 from taoyan.scope.hostname import HostnameError, parse_hostname
+from taoyan.scope.left_alone import LeftAlone
 
 LOCALHOST = "localhost"
 LOOPBACK = (ip_address("127.0.0.1"), ip_address("::1"))
@@ -118,6 +119,7 @@ class Site:
     port: int | None = None         # None: 80 for http and 443 for https
     # `127.0.0.1` or `::1` if localhost was written that way. An app can answer only one of the spellings.
     spelling: str = field(default="", compare=False)
+    left_alone: LeftAlone = field(default=LeftAlone(), compare=False)       # pages that a run may not ask for
 
     def __str__(self) -> str:
         return self._with_port(self.name)

@@ -26,6 +26,7 @@ class Reason(StrEnum):
     not_active = "not_active"
     wrong_network = "wrong_network"
     outside_run = "outside_run"
+    left_alone = "left_alone"
     check_unknown = "check_unknown"
     params_invalid = "params_invalid"
     budget_spent = "budget_spent"
