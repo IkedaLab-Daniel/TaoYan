@@ -49,6 +49,7 @@ def test_when_in_doubt_the_model_is_asked(message):
     (["look at localhost:8000/a/b.php?x=s3cret#top and `/admin/`."], ["/a/b.php", "/admin/"]),
     (["(/one) /two, /three /four /one"], ["/one", "/two", "/three"]), (["localhost:8000/ and / and //x and /"], []),
     (["forms and/or cookies, 24/12/2026, 192.168.8.0/24, https://"], []), (["/" + "x" * 300], []), (["Hello"], []), ([], []),
+    (["is /café/à%20la safe?"], ["/caf%C3%A9/%C3%A0%20la"]),       # as a browser asks for it
     # a page of another message counts only for words such as `yes, do that`
     (["is /login safe on localhost:8000?", "yes, do that"], ["/login"]), (["is /login safe?", "hm", "proceed"], ["/login"]),
     (["is /login safe?", "and /shop?"], ["/shop"]), (["is /login safe?", "recon localhost:9000"], []),
@@ -61,3 +62,13 @@ def test_when_in_doubt_the_model_is_asked(message):
 ])
 def test_pages_that_the_owner_asks_for(messages, pages):
     assert asked_pages(messages) == pages
+
+
+def test_a_page_of_another_site_is_not_asked_for_at_this_one():
+    messages = ["look at localhost:8000/admin and http://localhost:9000/login, and is /shop safe?"]
+    assert asked_pages(messages) == ["/admin", "/login", "/shop"]
+    assert asked_pages(messages, "localhost:8000") == ["/admin", "/shop"]
+    assert asked_pages(messages, "localhost:9000") == ["/login", "/shop"]
+    assert asked_pages(["is https://a.example.com/shop safe?", "yes"], "a.example.com") == ["/shop"]
+    assert asked_pages(["is https://a.example.com/shop safe?", "yes"], "b.example.com") == []
+    assert asked_pages(["is myvm.local:8000/shop safe?"], "localhost:8000") == []

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from taoyan.agents.taoyan.front import Move
 from taoyan.agents.taoyan.targets import asks_for_scan, named_last, split_words, typed_target
@@ -51,25 +51,26 @@ def order(message: str) -> Move | None:
     return None
 
 
-def asked_pages(messages: Sequence[str]) -> list[str]:
+def asked_pages(messages: Sequence[str], site: str | None = None) -> list[str]:
     """The paths in the last of the owner's messages. If it names neither a path nor a target, as in `yes, do that`,
-    those of the one before it."""
+    those of the one before it. With `site`, such as `localhost:8000`, not those in the URL of another one."""
     for message in reversed(messages[-_MESSAGES:]):
-        wanted, named = _paths(message)
+        wanted, named = _paths(message, site)
         if named or named_last([message]):
             return wanted[:_PAGES] if len(message) <= _LONGEST else []
     return []
 
 
-def _paths(message: str) -> tuple[list[str], bool]:
+def _paths(message: str, site: str | None) -> tuple[list[str], bool]:
     """The paths that are asked for, and whether there are any others. After `not` or `except`, those in the rest of
     the sentence are not asked for."""
     wanted, named, unwanted = {}, False, False
     for raw, word in split_words(_APOSTROPHE.sub("", message)):
-        path = _path(word)
-        if path is not None:
+        found = _path(word, message)
+        if found is not None:
+            path, of = found
             named = True
-            if not unwanted:
+            if not unwanted and (None in (site, of) or site == of):
                 wanted[path] = None
         elif _NOT.search(word):
             unwanted = True
@@ -78,16 +79,19 @@ def _paths(message: str) -> tuple[list[str], bool]:
     return list(wanted), named
 
 
-def _path(word: str) -> str | None:
+def _path(word: str, message: str) -> tuple[str, str | None] | None:
+    """The path in a word as a browser asks for it, and its site if the word is a URL."""
+    of = None
     if not word.startswith("/"):
         if not named_last([word]) or _is_network(word):
             return None
+        of = str(typed_target(word, [message]) or "")
         word = word if "://" in word else f"http://{word}"
     try:
-        path = urlsplit(word).path
+        path = quote(urlsplit(word).path, safe="/%:@!$&'()*+,;=")
     except ValueError:
         return None
-    return None if word.startswith("//") or path in ("", "/") or len(path) > _MAX_PATH else path
+    return None if word.startswith("//") or path in ("", "/") or len(path) > _MAX_PATH else (path, of)
 
 
 def _is_network(word: str) -> bool:

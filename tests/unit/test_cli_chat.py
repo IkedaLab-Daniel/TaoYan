@@ -322,6 +322,16 @@ def test_a_page_of_another_target_was_not_opened(app_with_login):
     assert "TaoYan: Yes." not in r.output and "I do not know." in r.output
 
 
+def test_a_page_of_one_site_is_not_opened_at_another(talk, lab_server):
+    second = lab_server()
+    second.pages["/"] = second.pages["/login"] = Page(200, "<title>Second</title>", HTML)
+    register(talk)
+    model = Talker(look(talk.at), look(f"localhost:{second.port}"), steps=[NextStep(action="finish")] * 2)
+    talk(model, f"compare http://{talk.at}/products.php with http://localhost:{second.port}/login")
+    assert talk.opened() == ["/", "/products.php"]
+    assert [path for _, _, path, _ in second.seen if not path.endswith((".txt", ".xml"))] == ["/", "/login"]
+
+
 def test_yes_opens_the_page_that_was_talked_about(app_with_login):
     talk = app_with_login
     talk(Talker(reply("Shall I look?"), reply("Shall I look?"), look(None)), f"hm, {talk.at}, {QUESTION}", "yes, do that")
@@ -592,6 +602,15 @@ def test_a_scan_and_a_recon_in_one_message(talk, lan):
     r = talk(model, "check the open ports of 10.9.8.20 and look at 10.9.8.20:8000")
     assert "1 open port" in r.output or "2 open ports" in r.output
     assert "/" in talk.opened() and "AI-written summary" in r.output and "[y/N]" not in r.output
+
+
+def test_a_reply_after_a_recon_and_a_scan_is_not_sent_back(talk, lan):
+    """The results of the scan do not show the page, but the recon of the same message opened it."""
+    register_network(talk)
+    lan.devices["10.9.8.20"].ports[8000] = talk.site.port
+    model = Talker(look("10.9.8.20:8000"), sweep("10.9.8.20"), reply("SSH and your site."))
+    r = talk(model, "look at 10.9.8.20:8000, is /products.php safe? And which ports of 10.9.8.20 are open?")
+    assert talk.opened()[:2] == ["/", "/products.php"] and "TaoYan: SSH and your site." in r.output
 
 
 def test_find_my_other_macbook(talk, lan):

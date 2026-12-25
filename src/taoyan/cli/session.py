@@ -93,13 +93,13 @@ class Session:
 
     def _not_opened(self, message: str) -> list[str]:
         """The pages that the owner asks for in this message and that the results do not show."""
-        named = named_last(self._chat.typed())
-        if not named:               # there is nothing to open them at
+        if not named_last(self._chat.typed()):      # there is nothing to open them at
             return []
-        there = typed_target(named[0], self._chat.typed()) if named_last([message]) else None
-        opened = set() if there and str(there) != self._chat.about else {
-            urlsplit(page.url).path for r in self._chat.results if isinstance(r.data, UrlData) for page in r.data.pages}
-        return [path for path in asked_pages([message]) if path not in opened]
+        sites = [str(typed_target(word, [message])) for word in named_last([message])]
+        if sites and self._chat.about not in sites:
+            return asked_pages([message])
+        opened = {urlsplit(p.url).path for r in self._chat.results if isinstance(r.data, UrlData) for p in r.data.pages}
+        return [path for path in asked_pages([message], self._chat.about) if path not in opened]
 
     def _more(self, message: str, done: list[Step]) -> bool:
         """Whether the message asks for a scan too, or names another target that nothing was done with."""
@@ -120,7 +120,7 @@ class Session:
                 register_local(core, site.name)
             try:
                 done = perform(core, site.typed, self._model.fresh(), self._look, goal=self._goal(message),
-                               pages=asked_pages(self._chat.typed()))
+                               pages=asked_pages(self._chat.typed(), str(site)))
             except Denied as e:
                 fail(refusal(e))
             self._look.report(_report(core, done), f"Saved. To see everything: taoyan show {done.run.id[:8]}")
