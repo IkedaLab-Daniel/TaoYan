@@ -1,6 +1,6 @@
 # The flower crew: design
 
-Status: waiting for the owner's approval
+Status: approved by the owner on 2026-12-26. Points marked `(Plan)` were settled while writing the build plan.
 Needs: the chat and the lab look
 
 `(Owner)` marks what the owner decided. `(Call)` marks a choice made while designing, which the owner can still
@@ -164,7 +164,8 @@ The program shows a remark only below a reply, and only if it
 - is one line of at most 90 characters,
 - has no digit and no `/`, so that it cannot look like a finding,
 - is written in letters that you use, as for an answer,
-- was not made before in this chat.
+- was not made before in this chat, and is not already part of the answer, (Plan)
+- does not stand below a question to you. (Plan)
 
 Otherwise the answer stands alone. Nothing is asked again because of a remark.
 
@@ -182,8 +183,9 @@ What the model is told, at the end of the fixed part and only when the character
 > recons, Daisy scans ports, and Violet, Snapdragon, Spider Lily and Forget-me-not sleep until they are built. Talk about
 > that only if asked.
 
-This text has at most 800 characters, and the three remarks take at most 300 more. The limit of 7,500 for the whole
-request stays, so in a long talk the results have that much less room.
+This text has at most 800 characters, and the three remarks take at most 330 more. The limit of 7,500 for the whole
+request stays, so in a long talk the results have that much less room. If less than 1,000 characters are left for them, the
+earlier messages are shortened first. (Plan)
 
 ## The fixed lines
 
@@ -251,7 +253,8 @@ two can be chance. (Call)
 - Earlier remarks go into the conversation, like everything that the model wrote, and never into the fixed part. A website
   can influence what the model writes, and that must not become an instruction.
 - `cli/session.py` hands the character over, checks the remark and shows it.
-- `agents/taoyan/orders.py` accepts the name of an agent that is awake at the beginning of an order, as it accepts TaoYan's.
+- The rules read a message without the name at its beginning, so it means what it means without it. The model sees the name.
+  (Plan)
 - The code names an agent by its job: `agents/xun` becomes `agents/recon`. A character can change again, the job stays.
   (Call)
 - The README and the project's plan (`TheTaoYanProject.md`: the table of the cast, the headings and the roadmap) get the new
@@ -268,7 +271,7 @@ Left to the builder: how a remark is kept beside its answer, and how a line is p
 - No remark gets into the fixed part of a request.
 - With `--plain` neither the output nor the request changes by one character.
 - The request stays within 7,500 characters, and a chat needs as many requests as before.
-- An order that begins with an agent's name does what it does without it.
+- A message that begins with an agent's name does what it does without it. `daisy.local` is no name of an agent.
 - No Chinese character is left on the screen or in the README.
 
 ## Known gaps
