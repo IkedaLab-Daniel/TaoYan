@@ -57,7 +57,7 @@ def asked_pages(messages: Sequence[str]) -> list[str]:
     for message in reversed(messages[-_MESSAGES:]):
         wanted, named = _paths(message)
         if named or named_last([message]):
-            return wanted[:_PAGES]
+            return wanted[:_PAGES] if len(message) <= _LONGEST else []
     return []
 
 

@@ -462,7 +462,7 @@ from taoyan.cli.main import app
 keyboard._QUIET = 1.0
 class Model:
     calls_left = 8
-    def fresh(self):
+    def fresh(self, effort='low'):
         return self
     def ask(self, system, user, schema, max_output):
         said = user.rpartition("Owner: ")[2]

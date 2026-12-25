@@ -27,10 +27,11 @@ class FakeChat:
     """Answers with each item of `script` in turn; an exception is raised."""
 
     def __init__(self, *script, tokens=100):
-        self.script, self.tokens, self.asked, self.sizes = list(script), tokens, [], []
+        self.script, self.tokens, self.asked, self.sizes, self.efforts = list(script), tokens, [], [], []
 
-    def __call__(self, max_tokens):
+    def __call__(self, max_tokens, effort):
         self.sizes.append(max_tokens)
+        self.efforts.append(effort)
         return self
 
     def with_structured_output(self, schema, *, method, include_raw):
@@ -207,7 +208,7 @@ def test_real_client_rejected_key(groq_api, clock):
 
 
 def test_make_chat():
-    chat = make_chat(SETTINGS, 500)
+    chat = make_chat(SETTINGS, 500, "medium")
     assert (chat.max_tokens, chat.max_retries, chat.model_name) == (500, 0, "openai/gpt-oss-120b")
     assert "gsk_secret" not in repr(chat)
 
@@ -223,3 +224,10 @@ def test_fresh_counts_anew_but_shares_the_limit_per_minute(model, clock):
     assert clock.slept == []
     ask(other)                              # the fourth within a minute
     assert clock.slept == [pytest.approx(60)] and len(chat.asked) == 4
+
+
+def test_the_reasoning_effort_of_a_new_count(model):
+    m, chat = model(Pick(action="go"))
+    for one in (m, m.fresh("medium"), m.fresh("medium").fresh()):
+        ask(one)
+    assert chat.efforts == ["low", "medium", "low"]

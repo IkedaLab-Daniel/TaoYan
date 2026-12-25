@@ -25,26 +25,28 @@ class InvalidAnswer(Exception):
     """The model answered, but not in the form that was asked for."""
 
 
-def make_chat(settings: LlmSettings, max_tokens: int) -> BaseChatModel:
+def make_chat(settings: LlmSettings, max_tokens: int, effort: str) -> BaseChatModel:
     return ChatGroq(model=settings.model, api_key=settings.api_key, max_tokens=max_tokens, temperature=0,
-                    reasoning_effort="low", max_retries=0, timeout=_TIMEOUT)
+                    reasoning_effort=effort, max_retries=0, timeout=_TIMEOUT)
 
 
 class Model:
     """Asks for typed answers, within the limits per run and per minute."""
 
-    def __init__(self, settings: LlmSettings, chat_factory: Callable[[int], BaseChatModel] | None = None,
+    def __init__(self, settings: LlmSettings, chat_factory: Callable[[int, str], BaseChatModel] | None = None,
                  sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.monotonic,
-                 throttle: Throttle | None = None) -> None:
+                 throttle: Throttle | None = None, effort: str = "low") -> None:
         self._settings = settings
-        self._chat = chat_factory or (lambda max_tokens: make_chat(settings, max_tokens))
+        self._chat = chat_factory or (lambda max_tokens, effort: make_chat(settings, max_tokens, effort))
         self._sleep = sleep
+        self._effort = effort
         self._throttle = throttle or Throttle(settings.requests_per_minute, settings.tokens_per_minute, sleep, clock)
         self.calls_left = settings.calls_per_run
 
-    def fresh(self) -> Model:
-        """The same model for another run: a new count of calls, and still the same limits per minute."""
-        return Model(self._settings, self._chat, self._sleep, throttle=self._throttle)
+    def fresh(self, effort: str = "low") -> Model:
+        """The same model for another run: a new count of calls, and still the same limits per minute. `effort` is how
+        long it thinks."""
+        return Model(self._settings, self._chat, self._sleep, throttle=self._throttle, effort=effort)
 
     def ask[T: BaseModel](self, system: str, user: str, schema: type[T], max_output: int) -> T:
         try:
@@ -67,7 +69,7 @@ class Model:
         self.calls_left -= 1
         used = estimate
         try:
-            chat = self._chat(max_output).with_structured_output(schema, method="function_calling", include_raw=True)
+            chat = self._chat(max_output, self._effort).with_structured_output(schema, method="function_calling", include_raw=True)
             answer = chat.invoke([("system", system), ("user", user)])
             used = (getattr(answer["raw"], "usage_metadata", None) or {}).get("total_tokens") or estimate
         except groq.RateLimitError:

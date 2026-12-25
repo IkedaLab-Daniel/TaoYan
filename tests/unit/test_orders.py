@@ -53,6 +53,7 @@ def test_when_in_doubt_the_model_is_asked(message):
     (["is /login safe on localhost:8000?", "yes, do that"], ["/login"]), (["is /login safe?", "hm", "proceed"], ["/login"]),
     (["is /login safe?", "and /shop?"], ["/shop"]), (["is /login safe?", "recon localhost:9000"], []),
     (["is /login safe?", "a", "b", "yes"], []),
+    (["recon localhost:8000\n" + "GET /wp-login.php 404\n" * 40], []), (["is /login safe?", "GET /a\n" * 100], []),      # pasted
     # not these
     (["recon localhost:8000 but do not open /logout"], []), (["everything except /logout"], []), (["don't touch /admin"], []), (["don’t open /a"], []), (["I want /a, a different agent"], ["/a"]),
     (["is /login safe? not /admin", "yes"], ["/login"]), (["is /login not protected?"], ["/login"]),

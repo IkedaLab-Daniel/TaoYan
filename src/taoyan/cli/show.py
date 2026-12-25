@@ -111,6 +111,11 @@ def closed_notes(results: Iterable[Data | None]) -> list[str]:
         isinstance(d, UrlData) and d.closed for d in results) else []
 
 
+def debug_notes(results: Iterable[Data | None]) -> list[str]:
+    """Pages that show an error to every visitor as only the developer should see it."""
+    return [f"{urlsplit(p.url).path}: {p.debug_note()}" for d in results if isinstance(d, UrlData) for p in d.pages if p.debug]
+
+
 def browser_notes(results: Iterable[Data | None]) -> list[str]:
     """What the scripts of the pages may have shown to a visitor, but not to TaoYan."""
     pages = [(urlsplit(p.url).path or "/", p.browser) for d in results if isinstance(d, UrlData)

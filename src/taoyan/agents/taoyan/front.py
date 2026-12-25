@@ -14,16 +14,18 @@ from taoyan.llm.provider import InvalidAnswer
 from taoyan.tools.results import CheckResult, plain
 
 LIMIT = 7500                # characters, system and user text together
-OUTPUT = 800
-_MESSAGES, _LAST, _EARLIER = 6, 1500, 350
+OUTPUT = 1500               # tokens, with those for thinking
+EFFORT = "medium"
+_MESSAGES, _LAST, _EARLIER, _LONGEST_HINT = 6, 1500, 350, 300
 
 _SYSTEM = (
     "You are TaoYan, an assistant that maps websites, lab machines and networks for the person who owns them. You talk "
-    "with the owner in a terminal: short, friendly, plain text without Markdown, in the owner's language. Choose one "
-    "action.\n"
+    "with the owner in a terminal: short, friendly, plain text without Markdown, in the owner's language. First note "
+    "what the owner wants, and what of that the results do not show. Then choose one action.\n"
     "recon: the owner wants a website or web app looked at, tested or attacked, and named it. Give the target "
     "exactly as the owner typed it, such as localhost:8000. Choose it again for a page of that site that the results do "
-    "not show, and when the owner agrees to a recon. If they never named a target, reply and ask for it.\n"
+    "not show, and when the owner agrees to a recon. If the owner asks something that needs a recon of a target they "
+    "named, choose it: do not ask whether you should. If they never named a target, reply and ask for it.\n"
     "scan: the owner wants to know which devices are in their network, or which ports, services or versions a machine "
     "has. For one machine give its address exactly as the owner typed it. For the whole network, or a device whose "
     "address they do not know, leave the target out.\n"
@@ -31,21 +33,37 @@ _SYSTEM = (
     "number. Runs made without AI (--no-ai) stay on the owner's computer and are never in the list; the owner can see "
     "them with the command: taoyan runs\n"
     "reply: everything else, such as greetings, questions about what you can do, and questions about the results shown "
-    "here. State about a site only what the results show, and say so when they do not show it. A form with a hidden field "
-    "such as csrfmiddlewaretoken carries a CSRF token; whether the site checks it was not tested.\n"
+    "here. A reply begins with the answer. State about a site only what the results show, and say so when they do not "
+    "show it. A form with a hidden field such as csrfmiddlewaretoken carries a CSRF token; whether the site checks it "
+    "was not tested.\n"
     "A recon opens the home page and some pages it links to, like a visitor, and lets their scripts run if a browser "
     "is installed. It lists titles, headers, cookies, links and forms. A scan lists devices, their open ports and what "
     "each service says about itself. You cannot yet test forms or anything else for vulnerabilities, log in, click, or "
     "find pages that nothing links to. When asked for that, say so, and offer a recon or scan if it helps. "
     "Never say that you did or will do something yourself: the program starts it and shows it. " + DATA_RULE)
 _CORRECTION = "Your last answer was incomplete or not in the right form. Answer again.\n"
-_ONLY_REPLY = "The results of the run are shown now. Choose reply and answer the owner's last message.\n"
+_ONLY_REPLY = "Choose reply now. Answer the owner's last message from what is known, and say what is still open.\n"
+AFTER_STEP = ("The results above come from a step for the owner's last message. If they answer it, choose reply and answer "
+              "it. If not, choose the step that is still missing.\n")
+
+
+def not_shown(pages: Sequence[str]) -> str:
+    """For a reply that says nothing about pages that the owner asked for."""
+    return (f"The results do not show {cut(' and '.join(pages), _LONGEST_HINT)}: this was not opened. If the owner wants to "
+            "know something about it, choose recon. Otherwise reply again.\n")
+
+
+def impossible(why: str) -> str:
+    """For a step that cannot be done, after others for the same message."""
+    return f"That is not possible: {cut(why, _LONGEST_HINT)}\n"
 
 
 class Move(BaseModel):
     """What to do with the owner's last message."""
+    wants: str = Field(default="", description="First, in a few words: what the owner wants to know or have done.")
+    missing: str = Field(default="", description="What of that the results do not show yet. Empty if nothing is missing.")
     action: Literal["reply", "recon", "scan", "open_run"]
-    text: str | None = Field(default=None, description="Only for reply: what to say to the owner.")
+    text: str | None = Field(default=None, description="Only for reply: what to say to the owner, the answer first.")
     target: str | None = Field(default=None, description="Only for recon and scan: the target exactly as "
                                                           "the owner typed it.")
     run: int | None = Field(default=None, description="Only for open_run: the number of the run in the list.")
@@ -66,13 +84,17 @@ class Chat:
         return [text for who, text in self.messages if who == "owner"]
 
 
-def front_prompt(chat: Chat, runs: Sequence[str], corrected: bool = False, only_reply: bool = False) -> tuple[str, str]:
+def front_prompt(chat: Chat, runs: Sequence[str], corrected: bool = False, only_reply: bool = False,
+                 hint: str = "") -> tuple[str, str]:
     listed = "\n" + "\n".join(f"{i}. {cut(r, 120)}" for i, r in enumerate(runs, 1)) if runs else " none"
     before = f"Earlier runs:{listed}\n"
-    *earlier, last = [f"{'Owner' if who == 'owner' else 'TaoYan'}: {_tidy(text)}"
-                      for who, text in chat.messages[-_MESSAGES:]]
-    after = ("Conversation:\n" + "".join(cut(m, _EARLIER) + "\n" for m in earlier) + cut(last, _LAST) + "\n"
-             + (_ONLY_REPLY if only_reply else "") + (_CORRECTION if corrected else ""))
+    talk = chat.messages[-_MESSAGES:]
+    # What TaoYan noted about its steps can follow it.
+    newest = max((i for i, (who, _) in enumerate(talk) if who == "owner"), default=len(talk) - 1)
+    after = ("Conversation:\n" + "".join(
+        cut(f"{'Owner' if who == 'owner' else 'TaoYan'}: {_tidy(text)}", _LAST if i == newest else _EARLIER) + "\n"
+        for i, (who, text) in enumerate(talk))
+             + hint + (_ONLY_REPLY if only_reply else "") + (_CORRECTION if corrected else ""))
     if chat.results:
         before += f"Results of the run of {chat.about}:\n<data>\n"
         after = "</data>\n" + after
@@ -84,11 +106,12 @@ def _tidy(text: str) -> str:
     return plain(" ".join(text.split()), _LAST)
 
 
-def decide(model: Model, chat: Chat, runs: Sequence[str], only_reply: bool = False) -> Move | None:
-    """The model's answer to the last message, or None if it twice gave none that can be used."""
+def decide(model: Model, chat: Chat, runs: Sequence[str], only_reply: bool = False, hint: str = "") -> Move | None:
+    """The model's answer to the last message, or None if it twice gave none that can be used. `hint` is what it is told
+    about the steps before."""
     for corrected in (False, True):
         try:
-            move = model.ask(*front_prompt(chat, runs, corrected, only_reply), Move, OUTPUT)
+            move = model.ask(*front_prompt(chat, runs, corrected, only_reply, hint), Move, OUTPUT)
         except InvalidAnswer:
             continue
         if move.action == "reply":

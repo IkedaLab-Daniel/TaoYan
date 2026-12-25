@@ -174,6 +174,7 @@ def test_djangos_error_page_is_a_fact():
 
 def test_xun_finishes_when_the_question_is_answered_and_answers_first():
     run = make_run(URL)
-    assert "Choose finish as soon as the results answer it" in plan_prompt(run, ["finish"], goal=GOAL)[0]
+    system = plan_prompt(run, ["finish"], goal=GOAL)[0]
+    assert "choose finish as soon as the results answer it" in system and "a recon in general, go on" in system
     assert "as soon as" not in plan_prompt(run, ["finish"])[0]
-    assert "begins with the answer itself" in summary_prompt(run, GOAL)[0]
+    assert "begins with the answer itself" in summary_prompt(run, GOAL)[0] and "answer itself" not in summary_prompt(run)[0]
