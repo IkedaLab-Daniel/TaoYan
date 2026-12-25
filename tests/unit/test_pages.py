@@ -394,6 +394,11 @@ don't open X ok?
 this time leave X alone
 remember that you must not open X
 What does X do? Do not open it to find out.
+refrain from opening X
+please refrain from visiting X
+don't even think about opening X
+X is not part of this test
+X isn't part of the recon
 """.strip().splitlines()
 
 
@@ -446,6 +451,22 @@ def test_words_between_two_pages_can_mean_both(message):
 
 
 UNCLEAR = """
+any problem with opening X?
+any problems when X is opened?
+anything wrong if you open X?
+anything on X gets wiped?
+any thoughts before X?
+X ok?
+X safe to open?
+the reset button is on X
+the form on X is a trap
+the bug is that X wipes everything
+X is vulnerable to accidents
+problems on X
+anything on X is final
+thoughts on X
+we refrain from opening X
+X is part of the backup
 X wipes everything
 X deletes all users
 careful with X
@@ -638,6 +659,28 @@ I forgot what /login does
 /login is new, check it
 /login is my new page, check it out please
 there is a page /login. Look at it.
+any problems with /login?
+any issues on /login?
+Any forms on /login?
+any csrf token on the page /login?
+anything wrong with /login?
+anything interesting on /login?
+see anything unusual on /login?
+do you notice anything strange on /login?
+problems on /login?
+any thoughts on /login?
+/login safe?
+/login protected?
+the hidden form is on /login
+the bug is in /login.php
+the vulnerable form is at /login
+there is an sql injection on /login
+/login is vulnerable to xss
+I think /login is vulnerable to sql injection
+/login looks vulnerable to csrf
+dig into /login
+dig deeper into /login
+have a look, esp. /login
 """.strip().splitlines())
 def test_a_clear_wish_needs_no_question(words):
     page = "/login.php" if "login.php" in words else "/login"

@@ -27,16 +27,18 @@ OPEN = (r"(?:open|visit|request|load|call|fetch|click(?: on)?|go (?:to|on|into|n
         r"(?:send|make) (?:(?:a|an|any) )?requests? (?:to|for))")
 _DOING = (r"(?:open|touch|visit|request|load|call|hitt|check|scann|test|crawl|access|fetch|us|enter|follow|attack|prob|runn|"
           r"trigger|execut|includ|click|look|go)ing(?: (?:on|at|to|into|near))?")
-DO = (rf"(?:{OPEN}|touch|hit|check|scan|test|crawl|access|trigger|execute|look (?:at|into)|(?:mess|play|bother) with|bother {_DOING}|"
+DO = (rf"(?:{OPEN}|touch|hit|check|scan|test|crawl|access|trigger|execute|look (?:at|into)|(?:mess|play|bother) with|"
+      rf"(?:bother|think (?:of|about)) {_DOING}|"
       r"use|try|enter|follow|attack|probe|run|include|recon|read|press|do anything (?:with|on|at|to|in))")
 _DONE = (r"(?:opened|touched|visited|requested|loaded|called|hit|checked|scanned|tested|crawled|accessed|fetched|used|followed|"
          r"attacked|probed|run|triggered|executed|included|clicked|looked at)")
 _AWAY = r"(?:(?:keep|stay|steer)(?:ing)? (?:away|clear|off|out)(?: (?:from|of))?|(?:keep your )?hands off(?: of)?)"
-_BUT = (r"(?:skip(?:ping)?|avoid(?:ing)?|exclud(?:e|ing)|omit(?:ting)?|ignor(?:e|ing)|without|w/o|minus|except(?: for)?|"
+_BUT = (r"(?:skip(?:ping)?|avoid(?:ing)?|refrain(?:ing)? from|exclud(?:e|ing)|omit(?:ting)?|ignor(?:e|ing)|without|w/o|minus|except(?: for)?|"
         rf"(?:apart|aside) from|other than|save for|with the exception of|forget(?: about)?|never ?mind|{_AWAY})")
 _ALONE = r"(?:alone|out|aside|be|in peace|closed|shut|untouched|unopened|as (?:it )?is|that way|like that|for (?:now|later))"
 _MUST = r"(?:must|should|has to|have to|needs? to)"
-_NO_GO = rf"(?:off[ -]limits|taboo|out of (?:bounds|scope)|not in scope|a no[ -]?go|excluded|left (?:alone|out)|not to be {_DONE})"
+_PART_OF_IT = r"(?:in scope|part of (?:this|the|my|our) (?:test|recon|scan|check|scope))"
+_NO_GO = rf"(?:off[ -]limits|taboo|out of (?:bounds|scope)|not {_PART_OF_IT}|a no[ -]?go|excluded|left (?:alone|out)|not to be {_DONE})"
 _OUT = r"(?:excluded|skipped|avoided|omitted|ignored|left (?:alone|out|closed))"
 _END = r"(?= (?:please|pls|plz|now|ok|okay|at all|ever|today|tonight|for now|this time|either|too|thanks|thx|by you|though)\b|$)"
 _EVERY = rf"(?:everything|anything|all|whatever|(?:every|any|each|all)(?: the)? {KINDS})"
@@ -54,6 +56,7 @@ def _leaving(pages: str, do: str, but: str) -> re.Pattern[str]:
         rf"\b(?:do not|dont|never) (?:want|need) {pages} (?:to (?:be|get) )?{_DONE}\b",
         rf"^{LEAD}{pages}(?: (?:is|are|{_MUST} (?:be|stay|remain)|stays?|remains?))? {_NO_GO}{_END}",
         rf"^{LEAD}{pages} (?:{_MUST} (?:be|stay|remain)|stays?|remains?) (?:closed|shut|untouched|unopened){_END}",
+        rf"^{LEAD}{pages} (?:isnt|arent) {_PART_OF_IT}{_END}",
         rf"^{LEAD}(?:with {pages}|{pages} (?:is to|{_MUST}|can|may) be) {_OUT}{_END}",
         rf"^{LEAD}{pages} (?:(?:is|are|do|does|{_MODAL}) ?(?:not|nt)|(?:is |are |{_MODAL} )?never) (?:(?:to|ever|be|get|need|have) )*{_DONE}{_END}")))
 

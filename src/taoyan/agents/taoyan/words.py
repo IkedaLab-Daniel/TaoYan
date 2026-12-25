@@ -10,7 +10,7 @@ _GAP = re.compile(r"([\s,;()<>|\"'`“”‘’]+)")
 _MARKS = ".:!?*_"
 _SHORT = re.compile(r"(?<=[a-z])['’](?=(?:t|s|m|d|re|ve|ll)\b)", re.IGNORECASE)     # `don't`, `it's`
 _DASHES = frozenset({"-", "–", "—", "--", "→"})
-_ABBREVIATIONS = frozenset({"e.g", "i.e", "etc", "incl", "vs", "cf", "resp"})       # their dot ends no sentence
+_ABBREVIATIONS = frozenset({"e.g", "i.e", "etc", "incl", "esp", "vs", "cf", "resp"})       # their dot ends no sentence
 _WITH_SLASH = frozenset({"w/o", "and/or"})
 FILE = re.compile(r"[\w-]+\.(?:php\d?|phtml|x?html?|aspx?|jspx?|cfm|cgi)", re.IGNORECASE)      # it can only be a page
 # A new part begins before these, also without a comma.

@@ -12,9 +12,9 @@ from taoyan.agents.taoyan.words import APP, LATER, LEAD, POLITE, Part, is_questi
 _ASKING = frozenset("""is are was were does do did has have can could isnt arent doesnt didnt hasnt wasnt what whats which who why
     how where wheres if whether wrong know tell check recheck retest open visit view browse see look test try inspect analyse
     analyze audit review examine explain summarize summarise read show describe find list load fetch request reach access attack
-    recon reconn scan include compare investigate explore crawl go start begin starting beginning verify confirm focus details info
-    information on at in under behind into inside through via including incl especially particularly specifically mainly mostly page
-    pages form forms route endpoint url path""".split())
+    recon reconn scan include compare investigate explore crawl dig go start begin starting beginning verify confirm focus details
+    info information on at in under behind into inside through via including incl especially esp particularly specifically mainly
+    mostly page pages form forms route endpoint url path""".split())
 # apart from these,
 _SKIPPED = frozenset("""the my our a an this that these those its it me us both new and or then also plus now please pls plz just
     only again there too as well thanks to of from for with about more all everything something anything""".split())
@@ -28,10 +28,10 @@ _KNOWN = _ASKING | _SKIPPED | frozenset("""hi hey hello yes btw first ok okay so
     somewhere out figure closer quick deeper better another second most really think say""".split())
 _ASKS = frozenset("if whether what whats which who why how where wheres is are does did has isnt arent doesnt didnt".split())
 _STEPS = frozenset("""tell check open visit see look test try inspect analyse analyze audit review examine explain summarize summarise
-    read show describe find list load fetch attack recon reconn scan include compare investigate explore crawl go start begin verify
-    confirm focus give report""".split())
+    read show describe find list load fetch attack recon reconn scan include compare investigate explore crawl dig go start begin
+    verify confirm focus give report""".split())
 _FILL = _SKIPPED | frozenset("""page pages form forms route endpoint url path on at first next starting beginning including incl
-    especially particularly specifically mainly mostly""".split())
+    especially esp particularly specifically mainly mostly""".split())
 _PARTS = frozenset("""cookie cookies header headers field fields form forms input inputs button buttons title content text errors
     summary security""".split())
 # What can follow a path in an order, apart from another step and from `for ...`.
@@ -39,7 +39,7 @@ _AFTER = (_FILL | APP | frozenset("""in closely carefully thoroughly properly qu
 _ORDER = re.compile(
     LEAD + r"(?:reconn?|scan|(?:double )?check|recheck|retest|open|visit|view|browse|look|see|test|try|inspect|analy[sz]e|audit|"
            r"review|examine|explain|summari[sz]e|read|show|describe|find|figure out|list|tell|give|load|fetch|request|reach|access|attack|include|compare|"
-           r"investigate|explore|crawl|focus|verify|confirm|go|get|start|begin|run|do|perform|"
+           r"investigate|explore|crawl|dig|focus|verify|confirm|go|get|start|begin|run|do|perform|"
            r"(?:take|have) (?:a|another) (?:(?:closer|good|quick|deeper|better|second) )?look)\b")
 _HINT = re.compile(
     LEAD + r"(?:(?:i|ive) (?:(?:just|have|ve|already|also|recently) )*(?:hid|put|added|built|made|wrote|fixed|changed|updated|"
@@ -52,23 +52,30 @@ _HINT = re.compile(
            r"(?:(?:at|on|under) )?/$)")
 
 # What is worth a look on a page, so a sentence about it asks for one: `there is a form on /a`, `/a has a hidden field`.
-_THING = (r"(?:(?:a|an|the|my|no|some|one|two|three|another) )?(?:(?:new|old|second|small|hidden|vulnerable|weird|strange|broken|"
+_THING = (r"(?:(?:a|an|the|my|no|any|some|one|two|three|another) )?(?:(?:new|old|second|small|hidden|vulnerable|weird|strange|broken|"
           r"missing|csrf|xss|sql|contact|login|signup|search|upload|comment|newsletter|password) )*(?:forms?|fields?|inputs?|"
-          r"buttons?|tokens?|cookies?|headers?|errors?|bugs?|issues?|problems?|vulnerabilit(?:y|ies)|[45]\d\d)")
+          r"buttons?|tokens?|cookies?|headers?|errors?|bugs?|issues?|problems?|vulnerabilit(?:y|ies)|injections?|[45]\d\d)")
 _PAGE = r"(?:the |my )?(?:page )?/"
 _FORM = r"(?:(?:the|my|our) (?:\w+ )?(?:form|fields?|inputs?|button|token) (?:on|at|in|of) )"
 _ODD = r"(?:wrong|weird|strange|odd|off|broken|vulnerable|unsafe|insecure|unprotected)"
 _STATE = (r"(?:(?:csrf|xss|still|really|well|properly|now) )*(?:protected|safe|secured?|ok|okay|fine|valid|vulnerable|public|"
           r"reachable|working)")
 _HAS = r"(?:has|have|sets?|uses?|sends?|needs?)"
+_TO = (r"(?: to(?: (?:an?|csrf|xss|sqli?|html|code|command|brute|force|path|directory|traversal|open|redirects?|injections?|idor|ssrf|"
+       r"rce|lfi|attacks?))+)?")
 _TELLS = re.compile(
     LEAD + r"(?:i (?:think|guess|believe|suspect)(?: that)? )?(?:"
-    rf"there(?: is|s| are| may be| might be| must be| should be) {_THING} (?:on|at|in) {_PAGE}|"
+    rf"there(?: is|s| are| may be| might be| must be| should be) {_THING} (?:on|at|in) {_PAGE}|{_THING} (?:is|are) (?:on|at|in) {_PAGE}|"
     rf"something(?: is|s)? {_ODD} (?:with|on|at|in) {_FORM}?{_PAGE}|{_FORM}{_PAGE} (?:is|looks|seems) {_ODD}|"
-    rf"{_PAGE} (?:(?:is|looks|seems|might be|may be|could be) (?:vulnerable|insecure|unprotected|not (?:csrf |xss )?"
+    rf"{_PAGE} (?:(?:is|looks|seems|might be|may be|could be) (?:vulnerable{_TO}|insecure|unprotected|not (?:csrf |xss )?"
     r"(?:protected|secured?))|(?:looks|seems) (?:weird|strange|odd))|"
     rf"{_FORM}?{_PAGE} (?:(?:now )?{_HAS}|(?:may|might|could|must|should) have|shows|g[ai]ves?|returns|throws|is missing)(?: me| us)? {_THING})"
     r"(?: now)?$")
+# Too short to begin like a question, so only with a question mark: `any problems with /x?`, `/x safe?`. Not `/x ok?`
+_IN_SHORT = re.compile(
+    LEAD + rf"(?:(?:(?:(?:do|can) (?:you|u) )?(?:see|notice|find|spot) )?(?:any|some)thing (?:else )?(?:{_ODD}|interesting|unusual|"
+           rf"suspicious|exposed|missing)|{_THING}|(?:any |your )?(?:thoughts|opinions?)) (?:with|on|at|in|about) {_FORM}?{_PAGE}$|"
+    rf"{LEAD}{_FORM}?{_PAGE} (?!(?:ok|okay|fine)$){_STATE}$")
 # `I fixed /x, recon again` wants to know how /x is now.
 _CHANGES = "fixed changed updated added deployed renamed patched repaired improved secured put made built wrote created moved installed".split()
 _CHANGED = re.compile(LEAD + rf"(?:(?:i|ive) (?:(?:just|have|ve|already|also|recently|now) )*(?:{'|'.join(_CHANGES)})|{'|'.join(_CHANGES[:10])})\b")
@@ -105,7 +112,8 @@ _REOPENS = re.compile(rf"(?:^{LEAD}|\b(?:and|then) )(?:{OPEN}|check(?: out)?|rec
 
 
 def is_about_a_site(part: Part) -> bool:
-    return is_question(part) and (not _ABOUT_US.match(part.text) or _WHAT_WE_SEE.match(part.text) is not None)
+    return _asks_in_short(part) or is_question(part) and (
+        not _ABOUT_US.match(part.text) or _WHAT_WE_SEE.match(part.text) is not None)
 
 
 def only_pages(part: Part) -> bool:
@@ -129,7 +137,7 @@ def reopens(part: Part) -> bool:
 
 def asks_for(part: Part, i: int) -> bool:
     """Whether the words around the path at `i` ask about it."""
-    if any(p.match(part.text) for p in (_TELLS, _VERIFIES, _WHY)):
+    if any(p.match(part.text) for p in (_TELLS, _VERIFIES, _WHY)) or _asks_in_short(part):
         return True
     before = _words(part, 0, i)
     question = 0 if is_question(part) and not is_order(part) else next(
@@ -174,6 +182,10 @@ def orders_it(part: Part) -> bool:
 def opens_it(part: Part) -> bool:
     """`open it`. Without a page before it in the message, `check it` is mostly about the site."""
     return _OPEN_IT.match(part.text) is not None
+
+
+def _asks_in_short(part: Part) -> bool:
+    return part.asks and _IN_SHORT.match(part.text) is not None
 
 
 def _words(part: Part, start: int, end: int | None = None) -> list[str]:
