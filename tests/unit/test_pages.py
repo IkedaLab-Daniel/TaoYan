@@ -786,6 +786,15 @@ def test_a_question_that_was_answered_raises_no_doubt_later():
     assert talked(*said, "no") == talked(*said, "yes, recon the rest") == ([], ["/reset-db"], [])
 
 
+def test_more_pages_than_those_that_are_left_alone():
+    leave = "leave /reset alone"
+    assert meant(leave, "careful with /reset*") == ([], ["/reset"], ["/reset%2A"])
+    assert meant(leave, "/reset* is what I meant", "recon localhost:8000") == ([], ["/reset"], ["/reset%2A"])
+    assert meant(leave, "careful with /reset/*, and with /shop/reset") == ([], ["/reset"], [])          # these belong to it
+    assert meant("leave /users/*/delete alone", "careful with /users/{id}/delete") == ([], ["/users/%2A/delete"], [])
+    assert meant("leave /users/*/delete alone", "careful with /users/*") == ([], ["/users/%2A/delete"], ["/users/%2A"])
+
+
 def test_it_is_what_was_named_last():
     leave = "leave /reset-db alone"
     assert talked(leave, ">The site links to /about.", "open it") == ([], ["/reset-db"], [])

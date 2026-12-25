@@ -114,5 +114,6 @@ def _new(offered: Offer, known: Collection[str]) -> Offer:
 
 
 def _covers(left: LeftAlone, path: str) -> bool:
-    """In a list that nobody wrote by hand, to look for each page would take too long. Then it counts as left alone."""
-    return len(left.paths) > _MANY or left.covers(path)
+    """Whether all that a path means is left alone: `/reset` covers `/reset/*`, but not `/reset*`. In a list that nobody
+    wrote by hand, to look for each page would take too long. Then it counts as left alone."""
+    return len(left.paths) > _MANY or left.covers(path.replace(ANY, "anything"))
