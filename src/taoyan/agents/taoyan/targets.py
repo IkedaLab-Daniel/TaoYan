@@ -15,6 +15,9 @@ _BETWEEN_WORDS = re.compile(r"[\s,;()<>|\"'`“”‘’]+")
 _SCAN = re.compile(r"\b(scan\w*|nmap|networks?|wi-?fi|wlan|lan|devices?|ports)\b", re.IGNORECASE)
 # What can only be meant as a target, also if it cannot be used: a URL, a name with a port, an IP or a network.
 _TARGET = re.compile(r"://.|^(?:localhost|[\w-]+(?:\.[\w-]+)+):[0-9]|^[0-9]{1,3}(?:\.[0-9]{1,3}){3}(?:/|$)", re.IGNORECASE)
+# The network that this computer is in, such as `all devices in our home network`.
+NETWORK = (r"(?:(?:my|our|the|this|whole|entire|full|complete|home|local|own|all|every|for|of|in|on|devices?|machines?|"
+           r"computers?|hosts?)\s+)*(?:networks?|(?:wi-?fi|w?lan)(?:\s+network)?)\b")
 _PORT = re.compile(r"\bport\s*[:#]?\s*([0-9]{1,5})\b", re.IGNORECASE)
 # These endings belong to countries too, but in a talk about an app they are files.
 _FILE = re.compile(r"[\w.-]+\.(?:py|sh|md|rs|pl)", re.IGNORECASE)
@@ -100,9 +103,11 @@ def named_last(messages: Sequence[str]) -> list[str]:
 
 
 def asks_for_scan(message: str) -> bool:
-    """Whether the message has a word that only a wish for a scan explains, and that it does not say is unwanted."""
+    """Whether the message has a word that only a wish for a scan explains, such as the address of a network, and that it
+    does not say is unwanted."""
     return not is_pasted(message) and any(
-        _SCAN.search(part.text) and not limits(part) for parts in sentences(message) for part in parts)
+        (_SCAN.search(part.text) or any(map(is_network, part.words))) and not limits(part)
+        for parts in sentences(message) for part in parts)
 
 
 def scan_target(proposed: str | None, messages: Sequence[str]) -> str | None:
@@ -147,6 +152,12 @@ def why_not(proposed: str | None, messages: Sequence[str]) -> str | None:
             except HostnameError as e:
                 return str(e)
     return None
+
+
+def means_network(proposed: str) -> bool:
+    """Whether the model means a network, by its address or in words. A recon of one can only be a scan."""
+    word = bare(proposed)
+    return re.fullmatch(NETWORK, word, re.IGNORECASE) is not None or is_network(word, usable=False)
 
 
 def is_network(word: str, usable: bool = True) -> bool:

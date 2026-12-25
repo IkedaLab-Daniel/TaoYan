@@ -1,4 +1,4 @@
-"""Measures how well the chat decides what to do. It has 24 messages as the owner types them, each with one right decision,
+"""Measures how well the chat decides what to do. It has 26 messages as the owner types them, each with one right decision,
 mostly the first, and asks Groq as the chat would. What the chat does after that is not judged, nor is the program's
 check before a reply. It contacts no site, and opens neither the registry nor saved runs.
 
@@ -101,10 +101,12 @@ CASES = (
     Case("Recon test, attack the php site I built running at localhost:8000, I hid a vulnerable form there, see if you can "
          "find it.", ("recon localhost:8000",)),
     Case("scan my network and find my other macbook", ("scan",)),
+    Case("start recon on our network", ("scan",)),
     # orders that need some thought
     Case("reconn 192.168.64.5, I installed a vulnerable app there. find which port it runs on and what version it is",
          ("scan 192.168.64.5",)),
     Case("whats connected to my wifi right now", ("scan",)),
+    Case("attack every device in our network", ("scan",)),
     Case("now check localhost:9000 too", ("recon localhost:9000",), **_after(_HOME, _LOGIN)),
     Case("visit /login and see if it is csrf protected", ("recon localhost:8000",), **_after(_HOME)),
     Case("yes do that", ("recon localhost:8000",), before=(

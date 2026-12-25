@@ -172,6 +172,11 @@ def test_djangos_error_page_is_a_fact():
     assert "Django's error page: DEBUG is on, so an error shows code and settings to every visitor" in text
 
 
+def test_the_summary_is_in_english():
+    """Otherwise the model chooses the language, for example that of the site."""
+    assert "short points in plain English" in summary_prompt(make_run(URL))[0]
+
+
 def test_xun_finishes_when_the_question_is_answered_and_answers_first():
     run = make_run(URL)
     system = plan_prompt(run, ["finish"], goal=GOAL)[0]

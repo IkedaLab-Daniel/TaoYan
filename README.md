@@ -54,11 +54,12 @@ Talk to it in your own words, for example:
 - "Only look at /login" opens the home page and `/login`. "Leave the admin area alone" has no path that TaoYan could
   close, so the model decides which pages you mean. To be certain, name the path.
 - It only looks at a target that you typed yourself, with its port, in one message.
-- "Scan my network and find my other MacBook" [scans your network](#scan-your-network). For every port of one
-  device, type its address.
+- "Scan my network and find my other MacBook" [scans your network](#scan-your-network), and so does "recon our network".
+  For every port of one device, type its address.
 - If a local machine or your network is not registered yet, it asks you first. A public site has to be registered
   with `taoyan target add`.
 - It cannot test for vulnerabilities yet.
+- It answers in English, or in your language if you write in another one.
 - Runs made with `--no-ai` or `taoyan scan` stay on your computer: the chat does not list or open them.
 - The conversation is not saved. Runs and the audit log are. Ctrl-C stops a recon, and `/quit` ends the chat.
 
@@ -266,7 +267,7 @@ The tests use no internet and no Groq quota.
 
 ## Measure the chat
 
-Does a change to the prompts, or another model, make the chat decide better? This asks Groq what to do with 24 messages
+Does a change to the prompts, or another model, make the chat decide better? This asks Groq what to do with 26 messages
 and shows which decisions were right:
 
 ```sh

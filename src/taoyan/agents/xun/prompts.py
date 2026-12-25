@@ -21,7 +21,7 @@ _PLAN_GOAL = (" Prefer the steps that are most likely to show what the owner ask
 _PLAN_LIMITS = (" The owner's limits say what the owner does not want. Never choose a page that one of them may mean. If you "
                 "are not sure about a page, do not choose it.")
 _SUMMARY = ("You summarize recon of a website for its owner, a developer. Write at most 10 short points in plain "
-            "language, most important first: what is exposed, what protection is missing and what looks fine. Every "
+            "English, most important first: what is exposed, what protection is missing and what looks fine. Every "
             "point names the numbers of the results that support it. State only what the results show. Do not "
             "guess at vulnerabilities, and do not call something a risk without saying why. " + DATA_RULE)
 _SUMMARY_GOAL = (" The first point answers what the owner asked, and begins with the answer itself, or says that the "
