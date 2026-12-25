@@ -8,6 +8,7 @@ import httpx
 import pytest
 from pydantic import BaseModel
 
+from taoyan.agents.taoyan.front import Chat, Move, decide
 from taoyan.llm.provider import InvalidAnswer, Model, ModelUnavailable, make_chat
 from taoyan.llm.settings import LlmSettings
 
@@ -34,8 +35,8 @@ class FakeChat:
         self.efforts.append(effort)
         return self
 
-    def with_structured_output(self, schema, *, method, include_raw):
-        assert (method, include_raw) == ("function_calling", True)
+    def with_structured_output(self, schema, *, include_raw, **form):
+        assert include_raw
         return self
 
     def invoke(self, messages):
@@ -131,8 +132,9 @@ def test_unparsable_answer(model):
         ask(m)
 
 
-def test_badly_formed_tool_call(model):
-    m, _ = model(api_error(groq.BadRequestError, 400, body={"error": {"code": "tool_use_failed"}}))
+@pytest.mark.parametrize("code", ["json_validate_failed", "tool_use_failed"])
+def test_an_answer_that_groq_refuses(model, code):
+    m, _ = model(api_error(groq.BadRequestError, 400, body={"error": {"code": code}}))
     with pytest.raises(InvalidAnswer):
         ask(m)
 
@@ -165,33 +167,60 @@ def groq_api(monkeypatch):
     server.server_close()
 
 
-def completion(arguments):
+def completion(answer, strict, end=None):
+    """How Groq sends an answer that was asked for in the strict form, or else as a function to call."""
+    called = [{"id": "c", "type": "function", "function": {"name": "Pick", "arguments": answer}}]
     return {"id": "x", "object": "chat.completion", "created": 1, "model": "m",
             "usage": {"prompt_tokens": 40, "completion_tokens": 2, "total_tokens": 42},
-            "choices": [{"index": 0, "finish_reason": "tool_calls", "message": {
-                "role": "assistant", "content": None, "tool_calls": [{
-                    "id": "c", "type": "function", "function": {"name": "Pick", "arguments": arguments}}]}}]}
+            "choices": [{"index": 0, "finish_reason": end or ("stop" if strict else "tool_calls"), "message": {
+                "role": "assistant", "content": answer if strict else None} | ({} if strict else {"tool_calls": called})}]}
+
+
+both_forms = pytest.mark.parametrize("strict", [False, True])
 
 
 def real(clock):
     return Model(SETTINGS, None, clock.sleep, clock.monotonic)
 
 
-def test_real_client_sends_and_parses(groq_api, clock):
-    groq_api.reply = (200, {}, completion('{"action": "go"}'))
-    assert ask(real(clock)) == Pick(action="go")
+@both_forms
+def test_real_client_sends_and_parses(groq_api, clock, strict):
+    groq_api.reply = (200, {}, completion('{"action": "go"}', strict))
+    assert real(clock).ask("sys", "user", Pick, 500, strict) == Pick(action="go")
     [(path, key, body)] = groq_api.requests
     assert path.endswith("/chat/completions") and key == "Bearer gsk_secret"
     assert (body["model"], body["reasoning_effort"]) == ("openai/gpt-oss-120b", "low")
     assert 500 in (body.get("max_tokens"), body.get("max_completion_tokens"))
     assert [m["role"] for m in body["messages"]] == ["system", "user"]
     assert "gsk_secret" not in json.dumps(body)
+    assert ("tools" in body, "response_format" in body) == (not strict, strict)
 
 
-def test_real_client_bad_arguments(groq_api, clock):
-    groq_api.reply = (200, {}, completion('{"nope": 1}'))
+def test_no_part_of_a_decision_can_be_left_out(groq_api, clock):
+    """A real model answered "hello" twice with a reply that had no text. As a function to call, it did so even when every
+    part was required."""
+    groq_api.reply = (200, {}, completion("{}", strict=True))
+    assert decide(real(clock), Chat([("owner", "hello")]), []) is None
+    form = groq_api.requests[0][2]["response_format"]["json_schema"]
+    assert form["strict"] is True and form["schema"]["additionalProperties"] is False
+    assert set(form["schema"]["required"]) == set(form["schema"]["properties"]) == set(Move.model_fields)
+
+
+@both_forms
+@pytest.mark.parametrize("answer", ['{"nope": 1}', "Hello!"])
+def test_real_client_bad_answer(groq_api, clock, answer, strict):
+    groq_api.reply = (200, {}, completion(answer, strict))
     with pytest.raises(InvalidAnswer):
-        ask(real(clock))
+        real(clock).ask("sys", "user", Pick, 500, strict)
+
+
+@both_forms
+@pytest.mark.parametrize("answer", ["", '{"action": "g'])
+def test_an_answer_that_was_cut_off(groq_api, clock, answer, strict):
+    """In the strict form, LangChain would close the second one, as if it were whole."""
+    groq_api.reply = (200, {}, completion(answer, strict, end="length"))
+    with pytest.raises(InvalidAnswer):
+        real(clock).ask("sys", "user", Pick, 500, strict)
 
 
 def test_real_client_does_not_retry_by_itself(groq_api, clock):

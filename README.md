@@ -58,7 +58,8 @@ Talk to it in your own words, for example:
   For every port of one device, type its address.
 - If a local machine or your network is not registered yet, it asks you first. A public site has to be registered
   with `taoyan target add`.
-- It cannot test for vulnerabilities yet.
+- It cannot test for vulnerabilities yet. "Attack localhost:8000" starts a recon and "attack our network" a scan, which
+  only look.
 - It answers in English, or in your language if you write in another one.
 - Runs made with `--no-ai` or `taoyan scan` stay on your computer: the chat does not list or open them.
 - The conversation is not saved. Runs and the audit log are. Ctrl-C stops a recon, and `/quit` ends the chat.
@@ -267,7 +268,7 @@ The tests use no internet and no Groq quota.
 
 ## Measure the chat
 
-Does a change to the prompts, or another model, make the chat decide better? This asks Groq what to do with 26 messages
+Does a change to the prompts, or another model, make the chat decide better? This asks Groq what to do with 30 messages
 and shows which decisions were right:
 
 ```sh
@@ -279,4 +280,4 @@ TAOYAN_LLM_MODEL=openai/gpt-oss-20b .venv/bin/python evals/chat.py
 It judges one decision for each message, not what the chat does after it. It contacts no site and opens none of your
 runs. It uses your key and up to about 50,000 tokens, and takes several minutes because of Groq's limit per minute. A
 difference of one or two messages can be chance. Another model has to accept a reasoning effort of `low`, `medium` or
-`high`, as Groq's two gpt-oss models do.
+`high`, and Groq's structured outputs (`json_schema`), as Groq's two gpt-oss models do.

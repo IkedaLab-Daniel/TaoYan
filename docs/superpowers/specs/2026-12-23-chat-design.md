@@ -94,13 +94,17 @@ What it is shown, at most 7,500 characters in total:
 - the list of the five newest runs: number, target, date and status. Runs made without AI are left out, because
   `--no-ai` promises that their results stay on the owner's computer.
 
+Groq holds the model to the form of the answer (strict structured outputs). As a function that it had to call, a real model
+answered "hello" without a text, or opened an earlier run. (Changed on 2026-12-26)
+
 If its answer is not in the expected form, it is asked once more. After that the chat asks the owner to say
 it in other words.
 
-After a recon there is no extra request for a reply: Xún's summary is the reply. To make it answer the
-question, Xún is given the owner's own message (at most 300 characters) as the goal of the run, both when
-it chooses pages and when it writes the summary. The goal is what the owner typed, never what the front
-model made of it. (Call)
+After a recon there is no extra request for a reply: Xún's summary is the reply. It is asked for as a function
+to call, because in the strict form Groq refused 3 of 8 real ones, and once more if it cannot be read. (Added on
+2026-12-26) To make it answer the question, Xún is given the owner's own message (at most 300 characters) as the
+goal of the run, both when it chooses pages and when it writes the summary. The goal is what the owner typed,
+never what the front model made of it. (Call)
 
 ## Starting a recon
 
@@ -108,7 +112,8 @@ The front model only proposes a target. The program then checks, in this order:
 
 0. If the model leaves out the target, it is the one in the owner's newest message that names any. If that message names
    several, TaoYan asks which one. If it cannot be used, TaoYan says why, and never takes an older one in its place.
-   (Added on 2026-12-25)
+   (Added on 2026-12-25) If the model gives only words, such as "my site", TaoYan asks for the address. If it gives an
+   address among other words, only the address counts, also for a scan. (Added on 2026-12-26)
 1. The target is a valid site, such as `localhost:8000`. A pasted URL is accepted, and its path is ignored.
 2. **The owner typed it in this chat.** The name must be in one of the owner's messages, and the port too if
    there is one, in the same message. This is what keeps a website or a mistaken model from choosing where

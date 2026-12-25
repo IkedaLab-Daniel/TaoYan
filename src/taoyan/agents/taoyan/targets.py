@@ -122,10 +122,15 @@ def scan_target(proposed: str | None, messages: Sequence[str]) -> str | None:
     return None if site is None else site.name
 
 
+def is_described(proposed: str | None) -> bool:
+    """Whether the model gave no address, but only words such as `network`, `MacBook` or `my site`, or nothing."""
+    return _site(proposed or "") is None and re.search(r"[.:/]", bare(proposed or "")) is None
+
+
 def why_no_scan(proposed: str | None, messages: Sequence[str]) -> str | None:
-    """Why the address that the model wants to scan cannot be scanned although the owner typed it. None for a mere word
-    such as `network` or `MacBook`: that is something to look for in the network."""
-    if not re.search(r"[.:/]", bare(proposed or "")) or _typed_network(proposed, messages) or _site(proposed):
+    """Why the address that the model wants to scan cannot be scanned although the owner typed it. None for mere words: they
+    are something to look for in the network."""
+    if is_described(proposed) or _typed_network(proposed, messages) or _site(proposed):
         return None
     return why_not(proposed, messages)
 

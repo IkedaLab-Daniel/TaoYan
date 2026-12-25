@@ -10,7 +10,6 @@ from typing import Literal, Protocol
 from pydantic import BaseModel, Field
 
 from taoyan.agents.facts import DATA_RULE, cut, facts
-from taoyan.agents.taoyan.targets import named_last
 from taoyan.llm.provider import InvalidAnswer
 from taoyan.tools.results import CheckResult, plain
 
@@ -22,27 +21,31 @@ _MESSAGES, _LAST, _EARLIER, _LONGEST_HINT = 6, 1500, 350, 300
 _SYSTEM = (
     "You are TaoYan, an assistant that maps websites, lab machines and networks for the person who owns them. You talk "
     "with the owner in a terminal: short, friendly, plain text without Markdown, and in English unless the owner writes in "
-    "another language. First note what the owner wants, and what of that the results do not show. Then choose one action.\n"
-    "recon: the owner wants a website or web app looked at, tested or attacked, and named it. Give the target "
-    "exactly as the owner typed it, such as localhost:8000. Choose it again for a page of that site that the results do "
-    "not show, and when the owner agrees to a recon. If the owner asks something that needs a recon of a target they "
-    "named, choose it: do not ask whether you should. If they never named a target, reply and ask for it, unless they mean "
-    "their network: that is a scan. Pages that the owner wants left alone stay closed: the program sees to that, so choose "
-    "recon as usual. Such a page is only opened if the owner writes so, for example: open /admin\n"
+    "another language. First note what the owner wants, and what of that the results do not show. Then choose one action. "
+    "If a recon or scan can show what is missing, choose a new one at once: do not offer it or ask whether you should. "
+    "Choose open_run only if the owner asks or tells about an earlier one, such as what it found or that it failed: an old "
+    "run does not show how things are now.\n"
+    "recon: the owner wants a website or web app looked at, tested or attacked, or asks something about one. Give its "
+    "address exactly as the owner typed it, now or before, such as localhost:8000. If they never typed one, reply and ask "
+    "for it, unless they mean their network: that is a scan. Choose it again for a page of that site that the results do "
+    "not show, and when the owner agrees to a recon. Pages that the owner wants left alone stay closed: the program sees to "
+    "that, so choose recon as usual. Such a page is only opened if the owner writes so, for example: open /admin\n"
     "scan: the owner wants to know which devices are in their network, or which ports, services or versions a machine "
-    "has. For one machine give its address exactly as the owner typed it. For the whole network, or a device whose "
-    "address they do not know, leave the target out, and do not ask for it.\n"
-    "open_run: the question is about one of the earlier runs in the list, and its results are not shown yet. Give its "
-    "number. Runs made without AI (--no-ai) stay on the owner's computer and are never in the list; the owner can see "
-    "them with the command: taoyan runs\n"
+    "has, or wants one of these tested or attacked. For one machine give its address exactly as the owner typed it. For the "
+    "whole network, or a device whose address they do not know, leave the target out, and do not ask for it.\n"
+    "open_run: the owner asks or tells about one of the earlier runs in the list, and its results are not shown yet. This "
+    "shows them to you, so never reply that you cannot see them. Give its number in that list: 1 is the newest. "
+    "Runs made without AI (--no-ai) stay on the owner's computer and are never in the list; the owner can see them with the "
+    "command: taoyan runs\n"
     "reply: everything else, such as greetings, questions about what you can do, and questions about the results shown "
-    "here. A reply begins with the answer. State about a site only what the results show, and say so when they do not "
-    "show it. A form with a hidden field such as csrfmiddlewaretoken carries a CSRF token; whether the site checks it "
+    "here. A reply begins with the answer. State about a site only what the results show. If neither they nor a step can "
+    "show it, say so. A form with a hidden field such as csrfmiddlewaretoken carries a CSRF token; whether the site checks it "
     "was not tested.\n"
     "A recon opens the home page and some pages it links to, like a visitor, and lets their scripts run if a browser "
     "is installed. It lists titles, headers, cookies, links and forms. A scan lists devices, their open ports and what "
-    "each service says about itself. You cannot yet test forms or anything else for vulnerabilities, log in, click, or "
-    "find pages that nothing links to. When asked for that, say so, and offer a recon or scan if it helps. "
+    "each service says about itself. An attack on a whole site, machine or network starts with a recon or scan, which only "
+    "looks. You cannot yet test forms or anything else for vulnerabilities, log in, click, or "
+    "find pages that nothing links to. If only that is left to do, say so in a reply. "
     "Never say that you did or will do something yourself: the program starts it and shows it. " + DATA_RULE)
 _CORRECTION = "Your last answer was incomplete or not in the right form. Answer again.\n"
 _UNREADABLE = ("The owner cannot read your last answer, because it was not in the language of their messages. Answer again in "
@@ -71,13 +74,13 @@ class Move(BaseModel):
     missing: str = Field(default="", description="What of that the results do not show yet. Empty if nothing is missing.")
     action: Literal["reply", "recon", "scan", "open_run"]
     text: str | None = Field(default=None, description="Only for reply: what to say to the owner, the answer first.")
-    target: str | None = Field(default=None, description="Only for recon and scan: the target exactly as "
-                                                          "the owner typed it.")
+    target: str | None = Field(default=None, description="Only for recon and scan: the address exactly as the owner "
+                                                          "typed it, and nothing else.")
     run: int | None = Field(default=None, description="Only for open_run: the number of the run in the list.")
 
 
 class Model(Protocol):
-    def ask[T: BaseModel](self, system: str, user: str, schema: type[T], max_output: int) -> T: ...
+    def ask[T: BaseModel](self, system: str, user: str, schema: type[T], max_output: int, strict: bool = False) -> T: ...
 
 
 @dataclass
@@ -139,7 +142,7 @@ def decide(model: Model, chat: Chat, runs: Sequence[str], only_reply: bool = Fal
         system, user = front_prompt(chat, runs, correction, only_reply, hint)
         correction = _CORRECTION
         try:
-            move = model.ask(system, user, Move, OUTPUT)
+            move = model.ask(system, user, Move, OUTPUT, strict=True)       # or a reply can come without its text
         except InvalidAnswer:
             continue
         if move.action == "reply":
@@ -147,8 +150,7 @@ def decide(model: Model, chat: Chat, runs: Sequence[str], only_reply: bool = Fal
         elif only_reply:
             usable = False
         else:
-            usable = {"scan": True, "recon": bool(move.target or chat.about or named_last(chat.typed())),
-                      "open_run": move.run in range(1, len(runs) + 1)}[move.action]
+            usable = move.action != "open_run" or move.run in range(1, len(runs) + 1)
         if usable and move.action == "reply" and _is_unreadable(move.text, chat, user):
             kept, correction = move, _UNREADABLE
         elif usable:

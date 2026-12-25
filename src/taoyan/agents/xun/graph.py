@@ -107,11 +107,20 @@ def run_xun(core: Core, run: Run, model: Planner, on_result: Callable[[CheckResu
     def fixed(state: XunState) -> XunState:
         return {} if run_fixed(core, run, on_result, pages=not limits) else {"stopped": run.results[-1].detail}
 
+    def summary() -> Summary:
+        """Now and then one cannot be read. The next one, for the same words, mostly can."""
+        try:
+            return model.ask(*summary_prompt(run, goal), Summary, SUMMARY_OUTPUT)
+        except InvalidAnswer:
+            if model.calls_left <= 0:
+                raise
+        return model.ask(*summary_prompt(run, goal), Summary, SUMMARY_OUTPUT)
+
     def summarize(state: XunState) -> XunState:
         end: XunState = {"limit": run.budget.reached()}
         if not state.get("model_down"):
             try:
-                end["summary"] = model.ask(*summary_prompt(run, goal), Summary, SUMMARY_OUTPUT)
+                end["summary"] = summary()
             except (ModelUnavailable, InvalidAnswer) as e:
                 end["summary_problem"] = str(e)
         return end

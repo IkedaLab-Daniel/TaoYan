@@ -5,7 +5,7 @@ import pytest
 from evals import chat as measure
 from typer.testing import CliRunner
 
-from taoyan.agents.taoyan.front import Move
+from taoyan.agents.taoyan.front import Move, front_prompt
 from taoyan.agents.taoyan.orders import order
 from taoyan.llm.provider import ModelUnavailable
 
@@ -18,6 +18,8 @@ def move_for(case, right=None):
     action, _, name = (right or case.right[0]).partition(" ")
     if action == "reply":
         return Move(action="reply", text=case.says[0] if case.says else "Hello!")
+    if action == "question":
+        return Move(action="recon", target="my site")
     return Move(action=action, run=int(name)) if action == "open_run" else Move(action=action, target=name or None)
 
 
@@ -32,8 +34,8 @@ class Made:
         self.calls_left = 8
         return self
 
-    def ask(self, system, user, schema, max_output):
-        case = max((c for c in measure.CASES if f"Owner: {c.message}\n" in user), key=lambda c: len(c.message))
+    def ask(self, system, user, schema, max_output, strict):
+        case = next(c for c in measure.CASES if user.startswith(front_prompt(c.chat(), c.runs, hint=c.hint)[1]))
         self.calls_left -= 1
         self.asked.append(case)
         answer = self.answer(case)
@@ -98,8 +100,25 @@ def test_other_wrong_decisions(run, move, shown):
 def test_messages_that_only_look_like_an_order_are_measured_too():
     """The rules leave these to the model, so its answer matters most here."""
     alike = [c for c in ASKED if c.message.startswith(("recon localhost:8000", "scan my network"))]
-    assert {c.right for c in alike} == {("reply",), ("recon localhost:8000",)} and len(alike) >= 3
+    assert {c.right[0] for c in alike} == {"reply", "recon localhost:8000"} and len(alike) >= 3
     assert any("no scan" in c.message and c.right == ("recon localhost:8000",) for c in ASKED)
+
+
+def test_a_greeting_is_measured_with_no_and_with_one_earlier_run():
+    """There a real model gave a reply without a text, and opened the run. With three it was right."""
+    assert [(len(c.runs), c.right) for c in ASKED if c.message == "hello"] == [(0, ("reply",)), (1, ("reply",))]
+
+
+def test_a_step_that_nobody_asked_for_is_measured_too():
+    """The model is told to choose a step instead of offering it. That must not make it start one for everything."""
+    named = [c for c in ASKED if "localhost:8000" in c.message and "recon localhost:8000" not in c.right]
+    assert len(named) >= 2
+
+
+def test_a_question_of_the_program_is_told_from_a_step_that_failed():
+    case = next(c for c in measure.CASES if c.message == "recon my site")
+    assert measure.did(case, Move(action="recon", target="my site")) == "question" and measure.wrong(case, move_for(case, "question")) is None
+    assert measure.did(case, Move(action="recon", target="localhost:1")).startswith("nothing: I only look at a target")
 
 
 def test_the_number_of_messages_is_said_right():

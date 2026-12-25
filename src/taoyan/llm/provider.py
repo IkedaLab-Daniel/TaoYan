@@ -15,6 +15,7 @@ from taoyan.llm.throttle import Throttle
 _TIMEOUT = 30.0
 _MAX_RETRY_WAIT = 60.0
 _CHARS_PER_TOKEN = 3        # low on purpose, so that estimates are high
+_NOT_IN_FORM = ("json_validate_failed", "tool_use_failed")
 
 
 class ModelUnavailable(Exception):
@@ -48,28 +49,31 @@ class Model:
         long it thinks."""
         return Model(self._settings, self._chat, self._sleep, throttle=self._throttle, effort=effort)
 
-    def ask[T: BaseModel](self, system: str, user: str, schema: type[T], max_output: int) -> T:
+    def ask[T: BaseModel](self, system: str, user: str, schema: type[T], max_output: int, strict: bool = False) -> T:
+        """Without `strict` the model may leave out parts of the answer. With it none is missing, but an answer with lists
+        fails too often: in 3 of 8 summaries a real model forgot a quote, and Groq refused them."""
         try:
-            return self._call(system, user, schema, max_output)
+            return self._call(system, user, schema, max_output, strict)
         except groq.RateLimitError as e:
             wait = _retry_after(e)
         if wait is None or self.calls_left <= 0:
             raise ModelUnavailable("Groq's limit is used up")
         self._sleep(wait)
         try:
-            return self._call(system, user, schema, max_output)
+            return self._call(system, user, schema, max_output, strict)
         except groq.RateLimitError:
             raise ModelUnavailable("Groq's limit is used up") from None
 
-    def _call[T: BaseModel](self, system: str, user: str, schema: type[T], max_output: int) -> T:
+    def _call[T: BaseModel](self, system: str, user: str, schema: type[T], max_output: int, strict: bool) -> T:
         if self.calls_left <= 0:
             raise ModelUnavailable("this run has used all its model calls")
         estimate = (len(system) + len(user)) // _CHARS_PER_TOKEN + max_output
         self._throttle.wait_for(estimate)
         self.calls_left -= 1
         used = estimate
+        form = {"method": "json_schema", "strict": True} if strict else {"method": "function_calling"}
         try:
-            chat = self._chat(max_output, self._effort).with_structured_output(schema, method="function_calling", include_raw=True)
+            chat = self._chat(max_output, self._effort).with_structured_output(schema, include_raw=True, **form)
             answer = chat.invoke([("system", system), ("user", user)])
             used = (getattr(answer["raw"], "usage_metadata", None) or {}).get("total_tokens") or estimate
         except groq.RateLimitError:
@@ -78,9 +82,14 @@ class Model:
             raise _problem(e, self._settings.model) from None
         finally:
             self._throttle.record(used)
-        if not isinstance(answer["parsed"], schema):
+        if not isinstance(answer["parsed"], schema) or _is_cut_off(answer["raw"]):
             raise InvalidAnswer("the model's answer was not in the expected form")
         return answer["parsed"]
+
+
+def _is_cut_off(raw: object) -> bool:
+    """Whether there was no room for the whole answer. LangChain closes it then, as if it were whole."""
+    return (getattr(raw, "response_metadata", None) or {}).get("finish_reason") == "length"
 
 
 def _retry_after(e: groq.RateLimitError) -> float | None:
@@ -93,7 +102,7 @@ def _retry_after(e: groq.RateLimitError) -> float | None:
 
 
 def _problem(e: Exception, model: str) -> Exception:
-    if isinstance(e, groq.BadRequestError) and _code(e) == "tool_use_failed":
+    if isinstance(e, groq.BadRequestError) and _code(e) in _NOT_IN_FORM:
         return InvalidAnswer("the model's answer was not in the expected form")
     if isinstance(e, (groq.AuthenticationError, groq.PermissionDeniedError)):
         return ModelUnavailable("Groq rejected the API key")

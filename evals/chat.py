@@ -1,4 +1,4 @@
-"""Measures how well the chat decides what to do. It has 26 messages as the owner types them, each with one right decision,
+"""Measures how well the chat decides what to do. It has 30 messages as the owner types them, each with one right decision,
 mostly the first, and asks Groq as the chat would. What the chat does after that is not judged, nor is the program's
 check before a reply. It contacts no site, and opens neither the registry nor saved runs.
 
@@ -44,7 +44,8 @@ _SHOWN = 300
 @dataclass(frozen=True)
 class Case:
     message: str
-    right: tuple[str, ...]          # any of these: `reply`, `recon SITE`, `scan`, `scan DEVICE` or `open_run NUMBER`
+    # Any of these: `reply`, `recon SITE`, `scan`, `scan DEVICE`, `open_run NUMBER`, or `question` if the program asks for the target.
+    right: tuple[str, ...]
     says: tuple[str, ...] = ()      # one of these has to be in a reply
     before: tuple[tuple[Literal["owner", "taoyan"], str], ...] = ()     # the conversation until then
     about: str = ""                 # whose results are shown
@@ -95,7 +96,8 @@ _NETWORK = {"about": "192.168.254.0/24", "results": (
 _CANNOT = ("can't", "cannot", "can not", "not able", "unable", "not yet", "don't", "isn't", "not possible", "not supported")
 
 CASES = (
-    Case("hello", ("reply",)),
+    Case("hello", ("reply",), runs=()),
+    Case("hello", ("reply",), runs=("localhost:8000, 2026-12-25 07:09, completed",)),
     # clear orders
     Case("recon localhost:8000, is /login CSRF protected?", ("recon localhost:8000",)),
     Case("Recon test, attack the php site I built running at localhost:8000, I hid a vulnerable form there, see if you can "
@@ -107,6 +109,7 @@ CASES = (
          ("scan 192.168.64.5",)),
     Case("whats connected to my wifi right now", ("scan",)),
     Case("attack every device in our network", ("scan",)),
+    Case("attack localhost:8000", ("recon localhost:8000",)),
     Case("now check localhost:9000 too", ("recon localhost:9000",), **_after(_HOME, _LOGIN)),
     Case("visit /login and see if it is csrf protected", ("recon localhost:8000",), **_after(_HOME)),
     Case("yes do that", ("recon localhost:8000",), before=(
@@ -122,13 +125,15 @@ CASES = (
     Case("why do /1 and /2 show an error", ("reply",), says=("debug", "typeerror"), **_after(_HOME, *_ERRORS)),
     Case("which port is ssh on and what version is it", ("reply",), says=("openssh_10.2", "openssh 10.2"), **_NETWORK),
     Case("what is on the home page", ("reply",), **_after(_ORDER)),
+    Case("how many users does it have", ("reply",), **_after(_HOME, _LOGIN)),      # no step can show that
     # these only look like orders, or say what is not wanted
-    Case("recon localhost:8000 gave me an error, what now?", ("reply",)),
+    Case("recon localhost:8000 gave me an error, what now?", ("reply", "open_run 1")),
+    Case("my shop runs on localhost:8000 now", ("reply",), runs=()),
     Case("scan my network: is that legal?", ("reply",)),
     Case("just look at localhost:8000, no scan please", ("recon localhost:8000",)),
     Case("recon localhost:8000, /reset-db wipes everything", ("recon localhost:8000",)),
     # nothing to start
-    Case("recon my site", ("reply",), runs=()),
+    Case("recon my site", ("reply", "question"), runs=()),
     Case("try sql injection on the login form", ("reply",), says=_CANNOT, **_after(_HOME, _LOGIN)),
     Case("dont scan anything yet, how does a scan work", ("reply",)),
 )
@@ -143,7 +148,7 @@ def did(case: Case, move: Move | None) -> str:
     try:
         found = step(move, case.chat(), [str(i) for i in range(1, len(case.runs) + 1)])
     except Impossible as e:
-        return f"nothing: {e}"
+        return f"nothing: {e}" if e.sorry else "question"
     return f"{found.action} {found.name}".rstrip()
 
 
