@@ -7,7 +7,7 @@ from functools import partial
 import pytest
 from typer.testing import CliRunner
 
-from taoyan.agents.xun.state import NextStep
+from taoyan.agents.recon.state import NextStep
 from taoyan.cli import common, recon, target
 from taoyan.cli.main import app
 from taoyan.cli.show import report_of

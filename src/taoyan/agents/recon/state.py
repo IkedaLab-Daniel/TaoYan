@@ -1,4 +1,4 @@
-"""What Xún keeps track of during a run."""
+"""What the recon agent keeps track of during a run."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -16,7 +16,7 @@ class NextStep(BaseModel):
     path: str | None = Field(default=None, description="Only for the action page: one path from the list.")
 
 
-class XunState(TypedDict, total=False):
+class ReconState(TypedDict, total=False):
     step: NextStep              # what to do next
     corrected: bool             # the model was already told once that its choice was not on the list
     fallback: str               # why the fixed order took over
@@ -28,7 +28,7 @@ class XunState(TypedDict, total=False):
 
 
 @dataclass(frozen=True)
-class XunOutcome:
+class ReconOutcome:
     summary: Summary | None
     note: str | None
     complete: bool              # False if the run was stopped before its end

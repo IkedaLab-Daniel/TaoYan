@@ -76,7 +76,7 @@ def test_core_never_imports_ai():
     ("scope/network.py", "import subprocess"),
     ("agents/x.py", "from taoyan.tools.http import url_recon"),
     ("agents/x.py", "from taoyan.tools import http"),
-    ("agents/xun/x.py", "from taoyan.tools.site_client import SiteClient"),
+    ("agents/recon/x.py", "from taoyan.tools.site_client import SiteClient"),
     ("cli/x.py", "def f():\n    import httpx"),
     ("cli/x.py", "from ..tools import http"),
     ("tools/browser.py", "from playwright.sync_api import sync_playwright"),
@@ -98,7 +98,7 @@ def test_checker_catches(path, source):
 @pytest.mark.parametrize("path, source", [
     ("tools/site_client.py", "import httpx, asyncio, ssl"),
     ("llm/provider.py", "from langchain_groq import ChatGroq"),
-    ("agents/xun/graph.py", "from langgraph.graph import StateGraph\nfrom taoyan.tools.run import Core"),
+    ("agents/recon/graph.py", "from langgraph.graph import StateGraph\nfrom taoyan.tools.run import Core"),
     ("cli/recon.py", "from taoyan.tools.results import CheckResult\nfrom taoyan.agents import fixed"),
     ("scope/x.py", "from urllib.parse import urlsplit"),
     ("tools/browser_process.py", "from playwright.sync_api import sync_playwright"),

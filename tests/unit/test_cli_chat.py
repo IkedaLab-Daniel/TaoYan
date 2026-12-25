@@ -9,7 +9,7 @@ from conftest import read_audit
 from fakes import NET, OTHER_ROUTER, ROUTER, link
 from lan import Lan, Service
 from taoyan.agents.taoyan.front import Move
-from taoyan.agents.xun.state import NextStep
+from taoyan.agents.recon.state import NextStep
 from taoyan.cli import common, recon, target
 from taoyan.cli.look import Look
 from taoyan.cli.main import app
@@ -39,7 +39,7 @@ def page(path):
 
 
 class Talker:
-    """A model with one script for the chat (`moves`) and one for Xún (`steps`)."""
+    """A model with one script for the chat (`moves`) and one for the recon (`steps`)."""
 
     def __init__(self, *moves, steps=(NextStep(action="finish"),), summary=("The form is at /hidden/feedback.php.", [1])):
         self.moves, self.steps, self.summary = list(moves), list(steps), summary

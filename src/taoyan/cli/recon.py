@@ -51,7 +51,7 @@ def perform(core: Core, name: str, model: Model | None, look: Look, problem: str
             pages: Sequence[str] = (), left_alone: LeftAlone = LeftAlone(), limits: Sequence[str] = (), only: bool = False) -> Performed:
     """One recon from its start to its saved end, with its progress on the screen. Raises Denied if the
     scope check does not allow it. `problem` is why there is no model. The rest is for a recon with one: what the owner
-    asked, the pages that they asked for, and as for `run_xun`, what they do not want."""
+    asked, the pages that they asked for, and as for `run_recon`, what they do not want."""
     notes = [f"ran without AI: {problem}"] if problem else []
     summary = None
     run = core.start_run(name, PLANNER if model else NO_MODEL, left_alone)
@@ -64,10 +64,10 @@ def perform(core: Core, name: str, model: Model | None, look: Look, problem: str
         elif limit:
             notes.append(f"reached {limit}")
     else:
-        from taoyan.agents.xun.graph import run_xun
+        from taoyan.agents.recon.graph import run_recon
         allowed = model.calls_left
         with look.recon(run, planned=True) as on_result:
-            outcome = run_xun(core, run, model, on_result, goal, pages, limits, only)
+            outcome = run_recon(core, run, model, on_result, goal, pages, limits, only)
         summary, complete = outcome.summary, outcome.complete
         notes += [outcome.note] if outcome.note else []
         look.asked(allowed - model.calls_left, allowed)
