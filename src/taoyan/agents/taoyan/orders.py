@@ -7,6 +7,7 @@ import re
 
 from taoyan.agents.taoyan.asking import is_about_a_site, only_pages
 from taoyan.agents.taoyan.front import Move
+from taoyan.agents.taoyan.pages import read
 from taoyan.agents.taoyan.targets import asks_for_scan, is_network, named_last, scan_target, typed_target
 from taoyan.agents.taoyan.words import (
     APP,
@@ -53,7 +54,11 @@ _DOUBT = re.compile(
 def order(message: str) -> Move | None:
     """The recon or scan that `message` clearly orders."""
     text = _APOSTROPHE.sub("", message.strip())
-    if is_pasted(text) or _DOUBT.search(text) or any(limits(part) for parts in sentences(text) for part in parts):
+    if is_pasted(text) or _DOUBT.search(text):
+        return None
+    rest = read(text, None).rest        # a run is told what to leave alone, so that needs no decision
+    text = text if rest is None else rest
+    if any(limits(part) for parts in sentences(text) for part in parts):
         return None
     head = _HEAD.match(text)
     named = named_last([text])

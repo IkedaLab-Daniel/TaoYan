@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
 
-from taoyan.agents.taoyan.pages import ANY, Read, Said, read
+from taoyan.agents.taoyan.pages import ANY, Only, Read, Said, read
 from taoyan.agents.taoyan.targets import named_last
 from taoyan.agents.taoyan.words import is_pasted
 from taoyan.scope.left_alone import LeftAlone, page_key
@@ -82,18 +82,21 @@ def asked_pages(messages: Sequence[str], site: str | None = None) -> list[str]:
 
 
 def _newest(messages: Sequence[str], found: Sequence[Read]) -> tuple[list[str], bool]:
-    """The pages that the newest message asks for that says something about pages, and whether it wants no others."""
+    """The pages that the newest message asks for that says something about pages, and whether no others are wanted."""
+    only = Only.no
     for i in reversed(range(max(0, len(messages) - _MESSAGES), len(messages))):
         here = found[i]
         if is_pasted(messages[i]):
             break
-        if here.named or here.only:
-            return [path for said, path in here.pages.values() if said in (Said.asked, Said.ordered) and ANY not in path], here.only
+        only = max(only, here.only)
+        if here.named or here.only is Only.none:
+            asked = [path for said, path in here.pages.values() if said in (Said.asked, Said.ordered) and ANY not in path]
+            return asked, only > (Only.no if asked else Only.maybe)
         if here.limits or here.refuses:
             break
         if named_last([messages[i]]) and named_last(messages[:i]):      # it is about another target than those before
             break
-    return [], False
+    return [], only > Only.maybe
 
 
 def _covers(left: LeftAlone, path: str) -> bool:

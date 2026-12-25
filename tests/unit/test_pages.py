@@ -795,6 +795,18 @@ def test_limits_without_a_page(message, limits):
     assert wishes([message], AT).limits == limits and wishes([message, "a", "b", "c", "d"], AT).limits == limits
 
 
+@pytest.mark.parametrize("message", ["recon localhost:8000 but leave /x alone. It wipes everything.", "don't open /x! It logs me out", "skip /x and /y. They delete things.",
+                                     "/x is off limits. This deletes the db", "/x? leave it alone. It wipes all."])
+def test_a_reason_in_the_next_sentence_is_no_other_limit(message):
+    found = wishes([message], AT)
+    assert found.limits == [] and "/x" in found.left_alone.paths and found.unclear == []
+
+
+def test_a_reason_for_nothing_is_a_limit():
+    assert wishes(["leave /x alone. The shop is live. It charges real cards"], AT).limits == ["It charges real cards"]
+    assert wishes(["recon localhost:8000. It wipes everything"], AT).limits == ["It wipes everything"]
+
+
 @pytest.mark.parametrize("message, only", [
     ("only look at /login", True), ("recon localhost:8000, only check /login", True), ("check /login only", True), ("only /login please", True),
     ("check /login, nothing else", True), ("check /login and no other pages", True), ("check /login and leave the rest alone", True),
@@ -807,6 +819,23 @@ def test_no_other_pages(message, only):
     message = message if AT in message else f"recon {AT}. {message}"
     assert wishes([message], AT).only is only and wishes([message, "yes, do that"], AT).only is only
     assert wishes([message, "recon localhost:9000"], "localhost:9000").only is False
+
+
+@pytest.mark.parametrize("messages, asked, only", [
+    # of a recon as such: no other step
+    (["recon localhost:8000, nothing else"], [], False), (["recon localhost:8000 and nothing more"], [], False), (["recon localhost:8000, leave the rest alone"], [], False),
+    (["recon localhost:8000, check /login", "recon localhost:8000 again, nothing else"], [], False),
+    # of pages, also those in the message before
+    (["is /login safe?", "recon localhost:8000, nothing else"], ["/login"], True),
+    (["is /login safe?", "yes, nothing else"], ["/login"], True), (["is /login safe?", "yes, no other pages please"], ["/login"], True),
+    (["is /login safe?", "yes, and don't open anything else"], ["/login"], True), (["recon localhost:8000 and don't open anything else"], [], True),
+    (["recon localhost:8000, no other pages"], [], True), (["I have a page /login", "yes, nothing else"], [], False),
+    # none at all
+    (["check /login", "only the home page"], [], True), (["check /login", "don't open any pages"], [], True),
+    (["check /login, nothing else", "is /about safe?"], ["/about"], False)])
+def test_what_nothing_else_is_about(messages, asked, only):
+    found = wishes(messages, AT)
+    assert (found.asked, found.only) == (asked, only)
 
 
 # --- pasted texts ---

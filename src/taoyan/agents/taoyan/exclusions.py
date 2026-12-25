@@ -91,6 +91,9 @@ _ABOUT_ME = re.compile(r"\b(?:i|we) (?!(?:(?:just|also|really|d|would|do not|don
 _IT_IS = re.compile(r"\b(?:it is|its|there is|theres|you are|youre) $")      # not allowed to open /a
 _ASKS = re.compile(LEAD + r"+(?:is|are|do|does|did|will|would|can|could|should|has|have|was|were|what|which|why|how|when|where|who|if)"
                           r"\b(?! n(?:ot|to)\b)")
+# What can stand around them if a part says nothing else.
+_POLITELY = frozenset("""and but so then also please pls plz just only ok okay well hi hey hello no btw first can could would you u i id
+    we want need like to that the too either thanks thank thx now at all for this time today""".split())
 _REQUEST = re.compile(r"(?:\w+ ){0,3}?(?:can|could|would|will) (?:you|u)\b")
 _AGREED = re.compile(r".* (?:ok|okay|alright|right|yes|please)$")                       # skip /a, ok?
 _CLAUSE = re.compile(r"\b(?:so|and|but|then|please|therefore)\b")
@@ -228,6 +231,12 @@ def gives_a_reason(part: Part) -> bool:
 def leaves_an_area(part: Part) -> bool:
     """Whether it is about another part of the site, and so not about a page that is named: `leave the admin area alone`."""
     return _LEAVE_AREA.search(part.text) is not None
+
+
+def says_no_more(part: Part) -> bool:
+    """Whether it leaves pages or an area alone, and that is all it says."""
+    rest = _LEAVE_AREA.sub(" ", _LEAVE.sub(" ", part.text))
+    return _ENDS.fullmatch(part.text) is not None or (rest != part.text and _POLITELY.issuperset(rest.split()))
 
 
 def _left_in(part: Part, after_all: bool) -> tuple[set[int], bool]:

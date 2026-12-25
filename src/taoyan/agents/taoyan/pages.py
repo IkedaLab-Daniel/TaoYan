@@ -32,6 +32,7 @@ from taoyan.agents.taoyan.exclusions import (
     is_request,
     leaves_an_area,
     leaves_it,
+    says_no_more,
 )
 from taoyan.agents.taoyan.targets import is_network, named_last, typed_host, typed_target
 from taoyan.agents.taoyan.words import FILE, LATER, LEAD, Part, is_pasted, joined, limits, sentences
@@ -58,16 +59,29 @@ _OTHER_STEP = re.compile(LEAD + r"(?:check|look|test|recon|inspect|analy[sz]e|re
 
 # --- before a message is read ---
 
-# That no other pages are wanted, and what is left of it in the message.
+class Only(IntEnum):
+    """Whether no other pages are wanted than those that were asked for."""
+    no = 0
+    maybe = 1           # `nothing else`. Without a page that is asked for it means: no other step
+    others = 2          # `no other pages`, than those of this message or of the one before
+    none = 3            # `only the home page`, and what this message asks for
+
+
+# How somebody says that, and what is left of it in the message.
 _NO_OTHERS = (
-    (re.compile(rf"\bnothing (?:else|more)(?=\s*(?:$|[.,;!)]))|\bno (?:other|more|further) (?:{KINDS}|ones)\b|"
-                rf"\b(?:leave|skip|ignore|avoid) (?:(?:all|everything|the|any) )*(?:else|others?|rest)(?: {KINDS})?(?: alone| out)?\b|"
-                rf"\b(?:do not|dont|never) {DO} (?:(?:any|the|all) )*(?:anything else|others?(?: {KINDS})?|rest)\b|"
-                rf"\b(?:do not|dont|never) {DO} (?:anything|(?:(?:any|the|all) )?(?:links?|pages?))(?=\s*(?:$|[.,;!)]))", re.IGNORECASE), " , "),
-    (re.compile(rf"\b(?:only|just) (?:{DO} )?(?:the |my )?(?:home|front|start|first|main) ?page\b|"
-                r"\b(?:home|front|start|main) ?page only\b", re.IGNORECASE), " , "),
-    (re.compile(rf"\bonly (?=(?:{DO} )?(?:the |my )?(?:page |form on )?\S*/\w)", re.IGNORECASE), ""),
-    (re.compile(r"(?<!\S)((?=\S*/\w)\S++) only(?=\s*(?:$|[.,;!)]))", re.IGNORECASE), r"\1"))
+    (Only.others, re.compile(
+        rf"\bno (?:other|more|further) (?:{KINDS}|ones)\b|"
+        rf"\b(?:leave|skip|ignore|avoid) (?:(?:all|the|any|every) )*(?:others?|rest of the) {KINDS}(?: alone| out)?\b|"
+        rf"\b(?:do not|dont|never) {DO} (?:(?:any|the|all) )*(?:anything else|others?(?: {KINDS})?|rest)\b", re.IGNORECASE), " , "),
+    (Only.maybe, re.compile(
+        r"\bnothing (?:else|more)(?=\s*(?:$|[.,;!)]))|"
+        r"\b(?:leave|skip|ignore|avoid) (?:(?:all|everything|the|any) )*(?:else|others?|rest)(?: alone| out)?\b", re.IGNORECASE), " , "),
+    (Only.none, re.compile(
+        rf"\b(?:do not|dont|never) {DO} (?:anything|(?:(?:any|the|all) )?(?:links?|pages?))(?=\s*(?:$|[.,;!)]))|"
+        rf"\b(?:only|just) (?:{DO} )?(?:the |my )?(?:home|front|start|first|main) ?page\b|"
+        r"\b(?:home|front|start|main) ?page only\b", re.IGNORECASE), " , "),
+    (Only.others, re.compile(rf"\bonly (?=(?:{DO} )?(?:the |my )?(?:page |form on )?\S*/\w)", re.IGNORECASE), ""),
+    (Only.others, re.compile(r"(?<!\S)((?=\S*/\w)\S++) only(?=\s*(?:$|[.,;!)]))", re.IGNORECASE), r"\1"))
 _NOT_ONLY = re.compile(r"(?:\bnot|nt|\bnever) (?:[\w/]+ ){0,2}only\b", re.IGNORECASE)
 # These only stress what follows, and `don't forget /a` asks for it.
 _STRESS = re.compile(r"\b(?:(?:make|be) sure (?:that )?(?:(?:you|to) )?|(?:do not|dont) forget to |remember to )", re.IGNORECASE)
@@ -100,8 +114,9 @@ class Read:
     pages: dict[str, tuple[Said, str]] = field(default_factory=dict)        # by `page_key`, with the path as it is written
     named: bool = False                                 # whether it names any page, also of another site
     limits: list[str] = field(default_factory=list)     # sentences that limit something else
-    only: bool = False                                  # no other pages
+    only: Only = Only.no
     refuses: bool = False                               # what was said before
+    rest: str | None = None                             # the message without the wishes above, if it says any of them
 
     def note(self, path: str, said: Said) -> None:
         before = self.pages.get(page_key(path), (said, path))
@@ -141,23 +156,32 @@ class _Reader:
         self._understood = True
         self._limited = False       # something is not wanted, until something new begins
         self._complete = False      # the last sentence left pages alone, and nothing else
+        self._explains = False      # it ended with something that is left alone, so `it wipes all` can be the reason
         self._whole = False         # a sentence without a page limits all pages of the message
+        self._rest: list[str] = []
+        self._shorter = False
 
     def _in_plain_words(self, message: str) -> str:
         text = re.sub(r"\S*/\S*", lambda m: _with_any(m[0]), joined(message))
-        for pattern, instead in _NO_OTHERS if not _NOT_ONLY.search(text) else ():
+        for only, pattern, instead in _NO_OTHERS if not _NOT_ONLY.search(text) else ():
             text, times = pattern.subn(instead, text)
-            self._read.only = self._read.only or times > 0
+            self._read.only = max(self._read.only, only if times else Only.no)
         return _NEW_ORDER.sub(" , ", _INCLUDE.sub("check ", _STRESS.sub("", text)))
 
     def sentence(self, parts: Sequence[Part], list_follows: bool) -> None:
+        mark = "?" if any(part.asks for part in parts) else "."
         if is_request(parts[0]):
             parts = [replace(part, asks=False) for part in parts]
         paths = [self._paths(part) for part in parts]
         lists = [only_pages(part) for part in parts]
         excluded = self._exclusions.find(parts, lists, list_follows)
         understood = [is_understood(part) for part in parts]
-        stopped = self._limits_all(parts, paths, excluded)
+        stopped, explained = self._limits_all(parts, paths, excluded)
+        kept = [part for part, found, here, is_list in zip(parts, paths, excluded, lists) if not (
+            here.pages and (is_list or says_no_more(part)) or not found and (
+                here.heading or (explained and gives_a_reason(part)) or (leaves_an_area(part) and says_no_more(part))))]
+        self._shorter = self._shorter or len(kept) < len(parts)
+        self._rest += [_text(kept) + mark] if kept else []
         # What stands after each part: whether that is understood, whether it is about later, and whether an `or` goes on.
         clear, later, either = [True], [False], [False]
         for k in reversed(range(len(parts))):
@@ -197,9 +221,12 @@ class _Reader:
                     self._read.named = True
         self._limited = self._limited or bool(excluded[-1].pages)       # for a list in the next sentence
         self._complete = excluded[-1].complete
+        self._explains = bool(excluded[-1].pages) or self._complete or leaves_an_area(parts[-1])
 
     def finish(self) -> Read:
         found = self._read
+        if self._shorter or found.only:
+            found.rest = " ".join(self._rest)
         for path in self._changed if self._again else ():
             found.note(path, Said.asked)
         if self._whole:
@@ -207,13 +234,14 @@ class _Reader:
                 found.note(path, Said.limited)
         if self._pasted:        # it is mostly not by the owner, so it only closes pages
             found.pages = {key: page for key, page in found.pages.items() if page[0] >= Said.limited}
-            found.limits, found.only = [], False
+            found.limits, found.only = [], Only.no
         return found
 
-    def _limits_all(self, parts: Sequence[Part], paths: Sequence[Sequence[_Path]], excluded: Sequence[Excluded]) -> bool:
-        """Whether a part without a page limits the whole sentence. Notes what is left alone as `it`, and other limits."""
+    def _limits_all(self, parts: Sequence[Part], paths: Sequence[Sequence[_Path]], excluded: Sequence[Excluded]) -> tuple[bool, bool]:
+        """Whether a part without a page limits the whole sentence, and whether something is left alone that a reason can be
+        about. Notes what is left alone as `it`, and other limits."""
         stopped = noted = named = reason = False
-        explained = any(here.pages for here in excluded)
+        explained = any(here.pages for here in excluded) or (self._explains and gives_a_reason(parts[0]))
         refused: list[str | None] = []
         for part, found, here in zip(parts, paths, excluded):
             sure = [f.path if f.here or f.can_be else None for f in found if f.sure]
@@ -243,8 +271,8 @@ class _Reader:
         self._read.named = self._read.named or named
         self._whole = self._whole or (stopped and not named)            # `Don't open these.`
         if noted:
-            self._read.limits.append(", ".join(" ".join(part.words) for part in parts))
-        return stopped
+            self._read.limits.append(_text(parts))
+        return stopped, explained
 
     def _paths(self, part: Part) -> list[_Path]:
         found = []
@@ -255,6 +283,10 @@ class _Reader:
                 here = self._site is None or not is_url or str(typed_target(word, [self.message])) == self._site
                 found.append(_Path(i, path, here and sure, here or _can_be(typed_host(word), self._site), sure))
         return found
+
+
+def _text(parts: Sequence[Part]) -> str:
+    return ", ".join(" ".join(part.words) for part in parts)
 
 
 def _path(word: str, is_url: bool) -> str | None:

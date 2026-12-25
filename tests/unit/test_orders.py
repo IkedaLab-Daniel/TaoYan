@@ -41,6 +41,32 @@ def test_clear_orders(message, action, target):
     assert move is not None and (move.action, move.target) == (action, target)
 
 
+@pytest.mark.parametrize("message", """
+recon localhost:8000 but leave /reset-db alone
+recon localhost:8000 but please leave /reset-db alone, it wipes everything
+recon localhost:8000 but don't open /reset-db. It wipes everything!
+recon localhost:8000, skip /logout
+recon localhost:8000. Skip /a, /b and /c.
+recon localhost:8000 and leave /a, /b and /c alone
+recon localhost:8000 except /reset-db
+recon localhost:8000 without /logout please
+Leave /reset-db alone. Recon localhost:8000
+recon localhost:8000. Off limits: /a, /b
+can you recon localhost:8000 but leave /reset-db alone?
+recon localhost:8000, is /login safe? And leave /reset-db alone
+recon localhost:8000 and leave the admin area alone
+recon localhost:8000 but don't open the checkout pages
+recon localhost:8000, nothing else
+recon localhost:8000, only the home page
+recon localhost:8000 and don't follow any links
+recon localhost:8000, only check /login, no other pages
+""".strip().splitlines())
+def test_what_is_left_alone_does_not_make_an_order_unclear(message):
+    """The run is told about it, so the model has nothing to decide."""
+    move = order(message)
+    assert move is not None and (move.action, move.target) == ("recon", AT)
+
+
 QUESTIONS = """
 Hello
 recon
@@ -114,8 +140,24 @@ don't scan my network
 dont scan my network
 recon localhost:8000? no, not yet
 recon anything except localhost:8000
-recon localhost:8000 but leave /reset-db alone
-recon localhost:8000, skip /logout
+recon localhost:8000 but leave /reset-db alone, not now
+recon localhost:8000 but leave /reset-db alone until I say so
+recon localhost:8000 but leave /reset-db alone and stop
+recon localhost:8000 but not now
+recon localhost:8000 but leave it alone
+recon localhost:8000 but not with the browser
+recon localhost:8000, it wipes everything
+recon localhost:8000, /reset-db wipes everything
+recon localhost:8000, careful with /reset-db
+don't recon localhost:8000, skip /logout
+leave /reset-db alone, and don't recon localhost:8000
+did you recon localhost:8000 but leave /reset-db alone?
+I recon localhost:8000 but leave /reset-db alone
+recon localhost:8000 but leave localhost:9000 alone
+leave localhost:8000 alone
+leave /reset-db alone
+nothing else
+don't open any pages of localhost:8000
 if I recon localhost:8000, what happens?
 should I recon localhost:8000?
 recon localhost:8000 or localhost:8000/admin?
