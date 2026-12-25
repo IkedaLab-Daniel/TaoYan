@@ -226,6 +226,8 @@ def _page(p: PageFact) -> Iterator[str]:
         why = _why_refused(p)
         refused = f"  (not followed: {why})" if why else ""
         yield f"      redirects to {p.redirect_to.value}{refused}"
+    if p.debug:
+        yield f"      {p.debug_note()}"
     if p.technologies:
         yield f"      technology: {_joined(p.technologies)}"
     if p.missing_security_headers:

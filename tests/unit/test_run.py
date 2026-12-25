@@ -7,7 +7,7 @@ from conftest import read_audit
 from fakes import NET, NOW, OTHER_ROUTER, FakeNetwork, link
 from taoyan.scope.models import Check, Denied, Reason
 from taoyan.tools import run as run_module
-from taoyan.tools.results import Summary, SummaryPoint, ToolOutcome
+from taoyan.tools.results import PageFact, Summary, SummaryPoint, ToolOutcome, UrlData, clean
 from taoyan.tools.run import open_core
 
 HOST = "a.example.com"
@@ -323,3 +323,33 @@ def test_a_network_is_in_the_log_before_it_counts(opened, monkeypatch):
         with pytest.raises(RuntimeError):
             core.add_network(new)
         assert core.registry.find(NET) is None
+
+
+# --- pages that the owner typed ---
+
+def allowing(core, robots=(), unread=(), base=f"https://{HOST}", links=()):
+    data = UrlData(base=base, pages=[PageFact(url=base + "/", status=200)], robots_disallowed=[clean(r) for r in robots], unread_files=list(unread))
+    replace_tool(core, Check.url_recon, lambda run, params: ToolOutcome("ok", "", data, frozenset(links)))
+    run = core.start_run(HOST, "none")
+    core.run_check(run, "url_recon")
+    return run
+
+
+def test_a_page_that_the_owner_typed_can_be_opened(core):
+    run = allowing(core, links=["/about"])
+    assert core.allow_page(run, "/login") is None and core.allow_page(run, "/about") is None
+    assert run.known_paths == {"/about", "/login"} and core.run_check(run, "url_recon", {"path": "/login"}).status == "ok"
+
+
+@pytest.mark.parametrize("path, state, why", [
+    ("/admin/x", {"robots": ["/admin"]}, "robots.txt disallows it"),
+    ("/login", {"unread": ["robots.txt"]}, "robots.txt could not be read"),
+    ("//evil.example.net/x", {}, "not a page"), ("/a b", {}, "not a page"), ("/" + "x" * 300, {}, "not a page"), ("/é", {}, "not a page"),
+    ("login", {}, "not a page"), ("/", {}, "not a page"), ("/a\\b", {}, "not a page")])
+def test_a_page_that_stays_closed(core, path, state, why):
+    run = allowing(core, **state)
+    assert why in core.allow_page(run, path) and run.known_paths == set()
+
+
+def test_no_page_before_the_home_page(core):
+    assert "did not answer" in core.allow_page(core.start_run(HOST, "none"), "/login")

@@ -239,3 +239,43 @@ def test_goal_reaches_the_model_each_time(xun):
     run = xun.core.start_run(HOST, "groq")
     run_xun(xun.core, run, model, lambda r: None, goal="find the login")
     assert len(model.asked) == 3 and all("find the login" in user for _, _, user, _ in model.asked)
+
+
+# --- pages that the owner asked for ---
+
+def asking(xun, model, *pages):
+    xun.shown.clear()
+    xun.run = xun.core.start_run(HOST, "groq")
+    return run_xun(xun.core, xun.run, model, xun.shown.append, "is it safe?", pages)
+
+
+def test_pages_that_were_asked_for_come_first_and_cost_no_decision(xun):
+    """`/hidden` is linked nowhere."""
+    xun.web.pages["/hidden"] = Page(200, "<title>Hidden</title>", HTML)
+    model = Script(step("finish"))
+    out = asking(xun, model, "/hidden", "/news", "/")
+    assert [p for _, _, p, _ in xun.web.seen if p in ("/hidden", "/news", "/about")] == ["/hidden", "/news"]
+    assert len(model.planned) == 1 and '"Hidden"' in model.planned[0][2] and out.note is None
+
+
+def test_a_page_that_was_not_opened_is_in_the_note(xun):
+    xun.web.pages["/robots.txt"] = Page(200, "User-agent: *\nDisallow: /admin", [("Content-Type", "text/plain")])
+    out = asking(xun, Script(step("finish")), "/admin", "/about")
+    assert out.note == "/admin was not opened: robots.txt disallows it"
+    assert "/admin" not in [p for _, _, p, _ in xun.web.seen] and "/about" in [p for _, _, p, _ in xun.web.seen]
+
+
+def test_asked_pages_without_a_model(xun):
+    model = Script(ModelUnavailable("Groq could not be reached"))
+    xun.web.pages["/z/deep/page"] = Page(200, "x", HTML)
+    asking(xun, model, "/z/deep/page")
+    assert [p for _, _, p, _ in xun.web.seen if p in ("/z/deep/page", "/about")] == ["/z/deep/page", "/about"]
+
+
+def test_a_stop_while_asked_pages_are_opened(xun):
+    class Stopping(list):
+        def append(self, result):
+            (xun.root / "var" / "STOP").touch()
+    xun.run = xun.core.start_run(HOST, "groq")
+    out = run_xun(xun.core, xun.run, Script(step("finish")), Stopping().append, None, ["/about", "/news"])
+    assert not out.complete and "/about" not in [p for _, _, p, _ in xun.web.seen]
