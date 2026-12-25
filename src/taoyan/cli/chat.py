@@ -13,6 +13,7 @@ _SHOWN = 2000               # characters of a pasted line that are shown
 _HELP = """Ask in your own words, for example:
   Recon localhost:8000, is /login CSRF protected?
   Recon test, look at localhost:8000. I hid a form there, see if you can find it.
+  Recon localhost:8000, but leave /reset-db alone.
   Does it set any cookies?
   What did the last run of a.example.com show?
   Scan my network and find my other MacBook.

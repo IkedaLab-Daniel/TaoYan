@@ -50,24 +50,37 @@ For a page that is named but neither clearly asked for nor clearly excluded, suc
 
 | Words | Meaning |
 |---|---|
-| "is /login CSRF protected?", "check /login", "I hid a form on /login" | **asked for**: opened first, as until now |
+| "is /login CSRF protected?", "check /login", "I hid a form on /login", "I fixed /login, recon again" | **asked for**: opened first, as until now |
 | "leave /reset-db alone", "don't open /a, /b or /c", "skip /x", "everything except /x", "/x is off limits" | **left alone** |
 | anything else that names a page: "/reset-db wipes everything", "open /x later", "/admin must not be public" | TaoYan asks once |
 
 - Both lists hold what is accepted. Words that nobody thought of lead to the question, never to the page.
 - The question comes after the one about registering, before anything is contacted:
-  `You named /reset-db. Open it too? [y/N]`. It is one question for all such pages. Enter means no, and then they are left
-  alone. A no does not stop the recon.
-- The question is not asked again for the same words, and not about a page that was opened in this chat already, unless the
-  new words sound like a limit.
+  `Not sure about /reset-db. Open it too? [y/N]`. It is one question for all such pages. Enter means no, and then they are
+  left alone. A no does not stop the recon.
+- The question is not asked again for the same words, and not about a page that the owner asked for before, unless the new
+  words sound like a limit. It is asked about a page that a recon found by itself: that may have done harm already, and no
+  rule knows every word for it.
 - Left alone counts for the whole chat, until the owner clearly orders the page: "open /reset-db". A question about it, such
-  as "what is on /reset-db?", does not open it. If that leads to a recon, TaoYan asks first. (Call)
+  as "what is on /reset-db?", does not open it. If that very message leads to a recon, TaoYan asks first. (Call)
 - If one message asks for a page and excludes it too, it is left alone.
-- "Only look at /login" and "nothing else" mean that the recon opens the home page and the pages that were asked for, and
-  no others. This counts for that recon, not for the whole chat. (Call)
+- An order with a clear exclusion, such as "recon localhost:8000 but leave /reset-db alone", starts at once. The model has
+  nothing to decide there.
+- "Only look at /login", or "nothing else" with a page, mean that the recon opens the home page and the pages that were asked
+  for, and no others. This counts for that recon, not for the whole chat. "Recon localhost:8000, nothing else" is a recon as
+  always. (Call)
 - In a pasted text, clear exclusions count, and pages near words that sound like a limit are asked about. All other paths in
   it, such as those of a log, mean nothing.
 - `reset.php` without a slash counts as `/reset.php`.
+
+### `it`, and answers to TaoYan
+
+- "Leave it alone" means the pages that TaoYan spoke of right before, or else the one that the owner named last.
+- "Check it" and "look at it again" are about the site, unless the same message names a page. "Open it" can be about a page
+  that is left alone, so it leads to the question.
+- TaoYan's words come from a model, and a site can influence that. So an answer to them can close a page or lead to the
+  question, but never open one: after "Shall I open /reset-db?", a no leaves it alone, "it wipes the db" and "later" lead to
+  the question, and so does a yes if the page was left alone before. (Call)
 
 ## Which addresses belong to a page
 
@@ -110,7 +123,9 @@ wishes, so it is not suggested once the owner limited anything.
 | `scope/left_alone.py` (new) | which addresses belong to a page |
 | `scope/site.py`, `scope/gate.py`, `scope/models.py` | the run's site knows them, the gate refuses them |
 | `tools/run.py`, `tools/http.py` | `start_run` takes them; they are no linked pages that can be opened |
-| `agents/taoyan/pages.py` (new) | what the owner's words say about pages, moved out of `orders.py` and extended |
+| `agents/taoyan/pages.py` (new) | reads one message: what it says about each page. The rules were in `orders.py` before |
+| `agents/taoyan/exclusions.py`, `agents/taoyan/asking.py` (new) | which words leave a page alone, and which ask for one |
+| `agents/taoyan/wishes.py` (new) | what all messages of the chat mean together |
 | `agents/fixed.py`, `agents/xun/` | "nothing else", and limits without a path |
 | `cli/session.py`, `cli/recon.py`, `cli/show.py` | the question, the memory of the chat, the notes |
 
@@ -128,5 +143,8 @@ As before: a failing test first, no internet, no Groq. The ones that matter most
 ## Known gaps
 
 - If an app does the same under an address of another name, only the owner can know that.
+- The home page itself cannot be left alone. Every recon begins with it.
+- A page that the owner asked for stays open in that chat until their words clearly take that back or sound like a limit.
+  A warning in words that no rule knows does not close it.
 - An area without a path is up to the model.
 - The rules know English. In other languages every named page leads to the question.
