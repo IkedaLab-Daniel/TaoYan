@@ -137,6 +137,8 @@ def run_xun(core: Core, run: Run, model: Planner, on_result: Callable[[CheckResu
     graph.add_edge("summarize", END)
     end = graph.compile().invoke({}, {"recursion_limit": _MAX_STEPS})
 
+    if only and unvisited(run):
+        notes.append("no other pages were opened, as you asked")
     if end.get("stopped"):
         notes.append(f"stopped early: {end['stopped']}")
     if end.get("limit"):

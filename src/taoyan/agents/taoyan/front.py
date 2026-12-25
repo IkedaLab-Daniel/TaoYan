@@ -25,7 +25,9 @@ _SYSTEM = (
     "recon: the owner wants a website or web app looked at, tested or attacked, and named it. Give the target "
     "exactly as the owner typed it, such as localhost:8000. Choose it again for a page of that site that the results do "
     "not show, and when the owner agrees to a recon. If the owner asks something that needs a recon of a target they "
-    "named, choose it: do not ask whether you should. If they never named a target, reply and ask for it.\n"
+    "named, choose it: do not ask whether you should. If they never named a target, reply and ask for it. Pages that the "
+    "owner wants left alone stay closed: the program sees to that, so choose recon as usual. Such a page is only opened if "
+    "the owner writes so, for example: open /admin\n"
     "scan: the owner wants to know which devices are in their network, or which ports, services or versions a machine "
     "has. For one machine give its address exactly as the owner typed it. For the whole network, or a device whose "
     "address they do not know, leave the target out.\n"
@@ -82,6 +84,17 @@ class Chat:
 
     def typed(self) -> list[str]:
         return [text for who, text in self.messages if who == "owner"]
+
+    def replies(self) -> list[str]:
+        """What TaoYan said right before each message of the owner."""
+        found, said = [], []
+        for who, text in self.messages:
+            if who == "owner":
+                found.append("\n".join(said))
+                said = []
+            else:
+                said.append(text)
+        return found
 
 
 def front_prompt(chat: Chat, runs: Sequence[str], corrected: bool = False, only_reply: bool = False,

@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from functools import cache
 from urllib.parse import unquote, urlsplit
 
+ANY = "%2A"         # `*` in a path that somebody named
 _ROUNDS = 3         # of decoding: a server does it once, and one behind another sometimes twice
 
 
@@ -20,6 +21,11 @@ class LeftAlone:
     def covers(self, url: str) -> bool:
         here = _names(urlsplit(url).path)
         return any(_page(path).search(here) for path in self.paths) and here not in map(_names, self.but)
+
+
+def as_named(path: str) -> str:
+    """`/users/*/delete`, for people"""
+    return path.replace(ANY, "*")
 
 
 def page_key(path: str) -> str:

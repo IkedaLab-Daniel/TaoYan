@@ -85,6 +85,7 @@ _IS_IT = re.compile(LEAD + rf"(?:(?:is|are) (?:it|they|(?:this|that)(?: one| pag
                            rf"use) {_THING})(?: (?:now|again|enough|yet))*$")
 _CHECK_IT = re.compile(LEAD + r"(?:check|test|try|open|visit|inspect|review|examine|audit|analy[sz]e|(?:take |have )?(?:a )?look at) "
                               r"(?:it|them|these|those|both|(?:this|that)(?: one| page)?)(?: (?:out|now|too|again|please|pls|first))*$")
+_OPEN_IT = re.compile(LEAD + r"(?:open|visit|load|go to) (?:it|them|these|those|both|(?:this|that)(?: one| page)?)\b")
 # These are about what is done with a page, not about what is on it: `will you open /x?`, `tell me how to open /x`. The `+`
 # takes a polite `can you` away from the start for good.
 _ABOUT_US = re.compile(
@@ -168,6 +169,11 @@ def asks_about_it(part: Part) -> bool:
 def orders_it(part: Part) -> bool:
     """`check it`"""
     return _CHECK_IT.match(part.text) is not None
+
+
+def opens_it(part: Part) -> bool:
+    """`open it`. Without a page before it in the message, `check it` is mostly about the site."""
+    return _OPEN_IT.match(part.text) is not None
 
 
 def _words(part: Part, start: int, end: int | None = None) -> list[str]:

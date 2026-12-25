@@ -660,16 +660,71 @@ def test_left_alone_counts_for_the_whole_chat():
 
 
 @pytest.mark.parametrize("later, now", [
-    ("open /reset-db", "asked"), ("open it", "asked"), ("please check it now", "asked"), ("please check /Reset-DB/ now", "asked"), ("recon localhost:8000 and open /reset-db", "asked"), ("can you open /reset-db?", "asked"),
+    ("open /reset-db", "asked"), ("please check /Reset-DB/ now", "asked"), ("recon localhost:8000 and open /reset-db", "asked"), ("can you open /reset-db?", "asked"),
     # a question is no order, and neither is what sounds like a limit
     ("what is on /reset-db?", "unclear"), ("tell me about /reset-db", "unclear"), ("show me what /reset-db does", "unclear"), ("is /reset-db linked?", "unclear"),
     ("you can open /reset-db now", "unclear"), ("I fixed /reset-db", "unclear"), ("/reset-db", "unclear"),
     ("did you leave /reset-db alone?", "left"), ("/reset-db is dangerous", "left"), ("never open /reset-db", "left"),
-    ("open /reset-db later", "unclear"), ("ok", "left"), ("what is on /login?", "left")])
+    ("open /reset-db later", "unclear"), ("ok", "left"), ("what is on /login?", "left"),
+    # `it` can be the page or the site
+    ("open it", "unclear"), ("ok, visit it now", "unclear"), ("please check it now", "left"), ("look at it again", "left"), ("test it", "left"), ("try it again", "left")])
 def test_what_can_open_a_page_again(later, now):
     asked, left, unclear = meant("leave /reset-db alone", later)
     here = {"asked": [p for p in asked if p != "/login"], "left": left, "unclear": unclear}
     assert [k for k, pages in here.items() if pages] == [now]
+
+
+def talked(*lines, **more):
+    """What the owner's messages mean at last. TaoYan says the lines that begin with `>`."""
+    messages, replies, said = [], [], ""
+    for line in lines:
+        if line.startswith(">"):
+            said += line[1:]
+        else:
+            messages, replies, said = [*messages, line], [*replies, said], ""
+    return meant(*messages, replies=replies, **more)
+
+
+@pytest.mark.parametrize("reply, answer", [
+    ("There is a link to /reset-db. Shall I open it?", "no"), ("Shall I open /reset-db?", "no thanks"), ("Shall I open /reset-db? It looks like a reset.", "nope, better not"),
+    ("Do you want me to look at /reset-db?", "no, leave it alone"), ("The site links to /reset-db.", "don't open that"), ("I can look at /about and /reset-db next.", "leave them alone"),
+    ("There is /reset-db, linked from /about. Do you want me to open that page?", "No!"), ("Shall I open /reset-db? Or scan your network?", "no"),
+    ("/reset-db seems to delete data. Should I leave it alone?", "yes"), ("Should I leave /reset-db alone?", "yes please"), ("I would leave /reset-db alone, ok?", "ok, thanks")])
+def test_an_answer_can_leave_a_page_alone_that_taoyan_named(reply, answer):
+    asked, left, unclear = talked("recon localhost:8000", ">" + reply, answer, ">Fine.", "recon it again")
+    assert "/reset-db" in left and asked == unclear == []
+
+
+@pytest.mark.parametrize("reply, answer", [
+    ("The site links to /about. Shall I scan your network too?", "no"), ("I looked at /about. Which site do you mean?", "no idea"), ("The form is at /about.", "no"),
+    ("Shall I open /about?", "yes"), ("Shall I open /about?", "what is on it?"), ("Shall I open /about?", "Hello"), ("", "no"), ("Shall I open it?", "no")])
+def test_other_answers_leave_nothing_alone(reply, answer):
+    assert talked("recon localhost:8000", ">" + reply, answer) == ([], [], [])
+
+
+def test_an_answer_that_is_not_clear():
+    assert talked(">Should I check /login on localhost:8000?", "no, on localhost:9000") == ([], [], ["/login"])
+    assert talked(">Shall I leave /reset-db alone?", "no") == ([], [], ["/reset-db"])
+    assert talked(">Shall I open /reset-db?", "no, look at /login") == (["/login"], [], ["/reset-db"])
+    assert talked(">Shall I open /reset-db?", "no, open /reset-db later", "ok") == ([], [], ["/reset-db"])
+
+
+def test_no_to_a_page_that_was_opened_already():
+    assert talked("is /login safe?", ">Shall I open /login again?", "no", opened=["/login"]) == ([], [], [])
+
+
+def test_it_is_what_was_named_last():
+    leave = "leave /reset-db alone"
+    assert talked(leave, ">The site links to /about.", "open it") == ([], ["/reset-db"], [])
+    assert talked(leave, ">I left /reset-db alone, as you asked.", "open it") == ([], [], ["/reset-db"])
+    assert talked("is /login safe?", ">At which site?", "check it") == (["/login"], [], [])
+
+
+def test_a_long_reply_is_read_in_a_moment():
+    begin = time.perf_counter()
+    for reply in ("/a " * 40_000, "Shall I open /a? " * 8_000, "it that them " * 10_000):
+        talked("recon localhost:8000", ">" + reply, "no, leave it alone")
+    assert time.perf_counter() - begin < 5
 
 
 def test_an_area_and_what_is_in_it():
@@ -687,7 +742,9 @@ def test_what_the_owner_said_when_asked():
     said = ["/reset-db wipes everything", "recon localhost:8000"]
     assert meant(*said) == ([], [], ["/reset-db"])
     assert meant(*said, answers=[(2, "/reset-db", False)]) == ([], ["/reset-db"], [])
-    assert meant(*said, answers=[(2, "/reset-db", True)]) == ([], [], [])
+    assert meant(*said, answers=[(2, "/reset-db", True)]) == (["/reset-db"], [], [])
+    assert meant(*said, "ok", answers=[(2, "/reset-db", True)]) == ([], [], [])
+    assert meant("/users/{id}/delete wipes one", answers=[(1, "/users/%2A/delete", True)]) == ([], [], [])     # this is no page
     # what is said later counts again
     assert meant(*said, "check /reset-db", answers=[(2, "/reset-db", False)]) == (["/reset-db"], [], [])
     assert meant(*said, "careful with /reset-db", answers=[(2, "/reset-db", True)]) == ([], [], ["/reset-db"])

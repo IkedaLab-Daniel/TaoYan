@@ -298,7 +298,8 @@ def test_no_other_pages_than_those_asked_for(xun):
     """Then there is nothing to choose, so the model only writes the summary."""
     model = Script(step("page", "/news"))
     out = limited(xun, model, "/about", only=True)
-    assert opened(xun) == ["/about"] and model.planned == [] and (out.summary, out.note) == (SUMMARY, None)
+    assert opened(xun) == ["/about"] and model.planned == []
+    assert (out.summary, out.note) == (SUMMARY, "no other pages were opened, as you asked")
     assert limited(xun, Script(step("page", "/news")), only=True).complete and opened(xun) == ["/about"]
 
 

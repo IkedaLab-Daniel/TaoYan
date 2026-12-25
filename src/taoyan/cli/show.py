@@ -218,6 +218,8 @@ def _url(data: UrlData) -> Iterator[str]:
 def _why_refused(p: PageFact) -> str | None:
     if p.redirect_disallowed:
         return "robots.txt disallows it"
+    if p.redirect_refused is Reason.left_alone:
+        return "you asked to leave it alone"
     if p.redirect_refused is Reason.outside_run:
         here = _there(p.url)
         return ("it leads away from this machine and port" if here and here.local

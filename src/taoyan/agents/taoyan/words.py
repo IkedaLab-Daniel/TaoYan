@@ -35,7 +35,7 @@ LATER = (r"\b(?:when|once(?! more)|after|before|until|later|tomorrow|tonight|soo
 POLITE = re.compile(r"(?:(?:and|again|now|right now|too|also|as well|please|pls|plz|thanks|thank you|thx|for (?:me|us)|ok|okay|"
                     r"quickly|asap|once more|hi|hey|hello|yes)(?: |$))+")
 
-_NO = (r"\b(?:no|not|nto|never|none|nothing|neither|nor|cannot|nope|"
+_NO = (r"\b(?:no|not|nto|never|none|nothing|neither|nor|cannot|nope|nah|"
        r"(?:do|does|did|is|are|was|were|ca|wo|should|would|could|must|need|have|has|had|may|might)nt)\b")
 # These say nothing about what is wanted.
 _HARMLESS = re.compile(

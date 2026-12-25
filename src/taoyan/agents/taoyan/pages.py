@@ -17,6 +17,7 @@ from taoyan.agents.taoyan.asking import (
     is_understood,
     only_mentions,
     only_pages,
+    opens_it,
     orders_it,
     reopens,
     says_it_changed,
@@ -37,10 +38,9 @@ from taoyan.agents.taoyan.exclusions import (
 from taoyan.agents.taoyan.targets import is_network, named_last, typed_host, typed_target
 from taoyan.agents.taoyan.words import FILE, LATER, LEAD, Part, is_pasted, joined, limits, sentences
 from taoyan.scope.hostname import HostnameError
-from taoyan.scope.left_alone import page_key
+from taoyan.scope.left_alone import ANY, page_key
 from taoyan.scope.site import parse_site
 
-ANY = "%2A"                 # stands for anything in a path. It is not `*`, because marks around a word are taken away
 _MAX_PATH = 200
 
 # --- what limits something ---
@@ -50,9 +50,12 @@ _SCANS = frozenset("scan scans scanning".split())
 _ABOUT_SCANS = _SCANS | frozenset("""no not dont do never need want to run start for a any the my this that port ports network device
     machine host wifi lan please just only now yet without and but so ok okay""".split())
 # What refuses the pages that were talked about: `no`, `better not`, `just kidding`.
-_REFUSAL = frozenset("""no nope not never dont do nto don it that this them these those yet now wait stop hold on please better rather
-    lets let us never mind forget leave alone cancel open touch sorry hm hmm oh ok okay well but and just kidding joking scratch
-    strike nvm undo""".split())
+_REFUSAL = frozenset("""no nope nah not never dont do nto don it that this them these those yet now wait stop hold on please better
+    rather lets let us never mind forget leave alone cancel open touch sorry hm hmm oh ok okay well but and just kidding joking
+    scratch strike nvm undo thanks thank thx you need needed necessary thats its""".split())
+_AGREED = frozenset("""yes yeah yep yup sure ok okay right alright exactly correct good fine great absolutely definitely of course please
+    do that it so thanks thank thx you and""".split())
+_IT = re.compile(r"\b(?:it|that|this|them|these|those|both|ones?)\b")
 # In front of an order after `don't open /a, ...`, these show that it is another one. `visit /b or load /c` can belong to that.
 _ANEW = frozenset(("but", "just", "only", "please", "then"))
 _OTHER_STEP = re.compile(LEAD + r"(?:check|look|test|recon|inspect|analy[sz]e|review|examine|tell|show|see|compare|focus)\b")
@@ -108,6 +111,14 @@ class Said(IntEnum):
     left = 4            # clearly to be left alone
 
 
+@dataclass(frozen=True)
+class Offer:
+    """What TaoYan said about pages right before a message: `There is /a. Shall I open it?`"""
+    pages: tuple[str, ...] = ()
+    asks: bool = False          # whether to open them,
+    leaves: bool = False        # or to leave them alone
+
+
 @dataclass
 class Read:
     """What one message says about pages."""
@@ -116,6 +127,7 @@ class Read:
     limits: list[str] = field(default_factory=list)     # sentences that limit something else
     only: Only = Only.no
     refuses: bool = False                               # what was said before
+    it: list[str] = field(default_factory=list)         # what `open it` can mean, apart from the site
     rest: str | None = None                             # the message without the wishes above, if it says any of them
 
     def note(self, path: str, said: Said) -> None:
@@ -123,9 +135,23 @@ class Read:
         self.pages[page_key(path)] = max(before[0], said), before[1]
 
 
-def read(message: str, site: str | None, before: Sequence[str] = ()) -> Read:
-    """What a message says about the pages of `site`. `before` are those that `it` can mean if the message names none."""
-    reader = _Reader(message, site, before)
+def offer(reply: str, site: str | None) -> Offer:
+    """What TaoYan said last about pages of `site`."""
+    reader, last = _Reader(reply, site), Offer()
+    for parts in sentences(reader.message):
+        pages = tuple(reader.pages(parts))
+        if any(part.asks for part in parts) and (pages or any(_IT.search(part.text) for part in parts)):
+            leaves = any(map(limits, parts))
+            last = Offer(pages or last.pages, not leaves, leaves)
+        elif pages:
+            last = Offer(pages)
+    return last
+
+
+def read(message: str, site: str | None, before: Sequence[str] = (), offered: Offer = Offer()) -> Read:
+    """What a message says about the pages of `site`. If it names none, `it` can mean those that TaoYan offered, or else
+    those that the owner named `before`."""
+    reader = _Reader(message, site, before, offered)
     found = [cut(parts) for parts in sentences(reader.message)]
     for parts, following in zip(found, [*found[1:], None]):
         reader.sentence(parts, following is not None and only_pages(following[0]))
@@ -144,13 +170,14 @@ class _Path:
 class _Reader:
     """Goes over a message once, and keeps what one part means for those after it."""
 
-    def __init__(self, message: str, site: str | None, before: Sequence[str]) -> None:
-        self._read, self._pasted, self._site = Read(), is_pasted(message), site
+    def __init__(self, message: str, site: str | None, before: Sequence[str] = (), offered: Offer = Offer()) -> None:
+        self._read, self._pasted, self._site, self._offered = Read(), is_pasted(message), site, offered
         self.message = self._in_plain_words(message)
         self._exclusions = Exclusions()
-        self._last: list[str | None] = list(before)     # what `it` and `them` can mean. None is a page of another site
+        self._last: list[str | None] = list(offered.pages or before)    # what `it` and `them` can mean. None is a page of another site
         self._mentioned: list[str] = []                 # what `is it safe?` can ask for
-        self._nearest = list(before[-1:])               # what `check it` means
+        self._nearest: list[str] = []                   # what `check it` means
+        self._words: set[str] = set()
         self._changed: list[str] = []                   # what `recon again` is about,
         self._again = False                             # if the message says that too
         self._understood = True
@@ -170,6 +197,7 @@ class _Reader:
 
     def sentence(self, parts: Sequence[Part], list_follows: bool) -> None:
         mark = "?" if any(part.asks for part in parts) else "."
+        self._words.update(word for part in parts for word in part.plain)
         if is_request(parts[0]):
             parts = [replace(part, asks=False) for part in parts]
         paths = [self._paths(part) for part in parts]
@@ -219,6 +247,8 @@ class _Reader:
                 for path in self._nearest if orders_it(part) else self._mentioned:
                     self._read.note(path, Said.ordered if orders_it(part) else Said.asked)
                     self._read.named = True
+                if not self._read.named and opens_it(part):
+                    self._read.it = list(filter(None, self._last))
         self._limited = self._limited or bool(excluded[-1].pages)       # for a list in the next sentence
         self._complete = excluded[-1].complete
         self._explains = bool(excluded[-1].pages) or self._complete or leaves_an_area(parts[-1])
@@ -232,10 +262,21 @@ class _Reader:
         if self._whole:
             for _, path in list(found.pages.values()):
                 found.note(path, Said.limited)
+        if (answer := self._answer()) is not None:
+            for path in self._offered.pages:
+                found.pages.setdefault(page_key(path), (answer, path))
         if self._pasted:        # it is mostly not by the owner, so it only closes pages
             found.pages = {key: page for key, page in found.pages.items() if page[0] >= Said.limited}
             found.limits, found.only = [], Only.no
         return found
+
+    def _answer(self) -> Said | None:
+        """What the message says about the pages that TaoYan offered. It can only close them."""
+        if self._offered.leaves:
+            return Said.left if self._words <= _AGREED else Said.limited
+        if self._offered.asks and self._read.refuses:
+            return Said.left if self._words <= _REFUSAL else Said.limited       # `no, look at /login`
+        return None
 
     def _limits_all(self, parts: Sequence[Part], paths: Sequence[Sequence[_Path]], excluded: Sequence[Excluded]) -> tuple[bool, bool]:
         """Whether a part without a page limits the whole sentence, and whether something is left alone that a reason can be
@@ -250,6 +291,8 @@ class _Reader:
                 named = True
             if self._last and not here.heading and (start := leaves_it(part)) is not None:
                 explained = here.complete = True
+                if self._offered.pages and not (named or self._read.named):
+                    start = 0           # TaoYan may have named another page after the one that it asked about
                 for path in filter(None, self._last[-start:]):
                     self._read.note(path, Said.left)
             elif not (sure or here.pages or here.heading) and limits(part):
@@ -273,6 +316,10 @@ class _Reader:
         if noted:
             self._read.limits.append(_text(parts))
         return stopped, explained
+
+    def pages(self, parts: Sequence[Part]) -> list[str]:
+        """Those of the site that a sentence names."""
+        return [found.path for part in parts for found in self._paths(part) if found.here]
 
     def _paths(self, part: Part) -> list[_Path]:
         found = []
@@ -307,7 +354,7 @@ def _path(word: str, is_url: bool) -> str | None:
 
 
 def _with_any(word: str) -> str:
-    """`/users/{id}` as `/users/%2A`. Not `**/login**`, where the stars are marks."""
+    """`/users/{id}` and `/users/*` as `/users/%2A`, because marks around a word are taken away. So not `**/login**`."""
     at = word.find("/")
     if len(word) > 2 * _MAX_PATH or word[:at].endswith("*"):
         return word

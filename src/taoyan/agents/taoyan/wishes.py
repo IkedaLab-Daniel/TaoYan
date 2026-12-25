@@ -2,13 +2,13 @@
 decide about."""
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable, Sequence
-from dataclasses import dataclass
+from collections.abc import Collection, Sequence
+from dataclasses import dataclass, replace
 
-from taoyan.agents.taoyan.pages import ANY, Only, Read, Said, read
+from taoyan.agents.taoyan.pages import Offer, Only, Read, Said, offer, read
 from taoyan.agents.taoyan.targets import named_last
 from taoyan.agents.taoyan.words import is_pasted
-from taoyan.scope.left_alone import LeftAlone, page_key
+from taoyan.scope.left_alone import ANY, LeftAlone, page_key
 
 _PAGES, _MESSAGES = 10, 3
 _MANY = 200
@@ -24,10 +24,11 @@ class Wishes:
     only: bool                  # no other pages than those asked for
 
 
-def wishes(messages: Sequence[str], site: str, opened: Collection[str] = (),
-           answers: Iterable[tuple[int, str, bool]] = ()) -> Wishes:
-    """What all messages of the owner say, the newest last. `opened` are pages that TaoYan opened in this chat already. An
-    answer is what the owner said when asked about a page: after how many messages, the page, and whether to open it."""
+def wishes(messages: Sequence[str], site: str | None, opened: Collection[str] = (),
+           answers: Collection[tuple[int, str, bool]] = (), replies: Sequence[str] = ()) -> Wishes:
+    """What all messages of the owner say, the newest last, about the pages of `site`, or of any. `opened` are pages that
+    TaoYan opened in this chat already. An answer is what the owner said when asked about a page: after how many messages,
+    the page, and whether to open it. `replies` are what TaoYan said right before each message."""
     left: dict[str, str] = {}           # by `page_key`, as the next two
     wanted: dict[str, str] = {}
     unclear: dict[str, str] = {}
@@ -42,9 +43,10 @@ def wishes(messages: Sequence[str], site: str, opened: Collection[str] = (),
         where[page_key(path)] = path
 
     for i, message in enumerate(messages, 1):
-        here = read(message, site, last)
+        offered = _new(offer(replies[i - 1], site), known) if i <= len(replies) else Offer()
+        here = read(message, site, last, offered)
         found.append(here)
-        if here.refuses:
+        if here.refuses and not offered.asks:
             for path in [path for key, path in wanted.items() if path in last and key not in known]:
                 put(unclear, path)
         before = LeftAlone(tuple(left.values()))
@@ -65,12 +67,16 @@ def wishes(messages: Sequence[str], site: str, opened: Collection[str] = (),
                     put(wanted, path)
                 elif key not in wanted:
                     put(unclear, path)
+        for path in here.it:
+            if _covers(now, path):
+                put(unclear, path)
         for number, path, yes in answers:
             if number == i:
                 put(wanted if yes else left, path)
         last = [path for _, path in here.pages.values()] or last
     asked, only = _newest(messages, found)
-    return Wishes([path for path in asked if page_key(path) in wanted][:_PAGES],
+    asked += [path for number, path, yes in answers if yes and number == len(messages) and ANY not in path]
+    return Wishes([path for path in dict.fromkeys(asked) if page_key(path) in wanted][:_PAGES],
                   LeftAlone(tuple(left.values()), tuple(wanted.values())), list(unclear.values()),
                   [sentence for here in found for sentence in here.limits], only)
 
@@ -97,6 +103,12 @@ def _newest(messages: Sequence[str], found: Sequence[Read]) -> tuple[list[str], 
         if named_last([messages[i]]) and named_last(messages[:i]):      # it is about another target than those before
             break
     return [], only > Only.maybe
+
+
+def _new(offered: Offer, known: Collection[str]) -> Offer:
+    """Without pages that were opened already: `There is /a, linked from /login. Shall I open it?`"""
+    pages = tuple(path for path in offered.pages if page_key(path) not in known)
+    return replace(offered, pages=pages) if pages else replace(offered, asks=False)
 
 
 def _covers(left: LeftAlone, path: str) -> bool:

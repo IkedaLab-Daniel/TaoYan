@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import os
 import shlex
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
@@ -18,6 +18,7 @@ from taoyan.store.db import RunRow, StoreError
 from taoyan.tools.run import NO_MODEL, Core, NoDataError, open_core
 
 FAILED, USAGE, REFUSED = 1, 2, 3
+_MOST = 10                  # names in one line
 
 
 def data_root() -> Path:
@@ -54,6 +55,12 @@ def recent_runs(count: int) -> list[RunRow]:
             return [r for r in core.store.runs() if r.planner != NO_MODEL][:count]
     except (NoDataError, EngineLocked, AuditError, StateDirError, StoreError):
         return []
+
+
+def listed(names: Sequence[str]) -> str:
+    """`a, b and c`"""
+    shown = list(names) if len(names) <= _MOST else [*names[:_MOST], f"{len(names) - _MOST} more"]
+    return " and ".join([", ".join(shown[:-1]), shown[-1]] if len(shown) > 1 else shown)
 
 
 def log_help(path: Path) -> str:

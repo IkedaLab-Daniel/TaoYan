@@ -19,7 +19,7 @@ from taoyan.scope.models import Check
 from taoyan.state import StateDir
 from taoyan.tools.results import Summary, SummaryPoint, UrlData
 from taoyan.tools.run import open_core
-from web_server import Page
+from web_server import Page, redirect
 
 HTML = [("Content-Type", "text/html")]
 FORM = '<title>Feedback</title><form method=post><input name=msg value="s3cret"></form>'
@@ -366,7 +366,7 @@ def test_the_answer_to_which_site(app_with_login, answer, moves):
 def test_a_page_that_the_owner_excludes_is_not_opened(app_with_login):
     talk = app_with_login
     talk.site.pages["/reset-db"] = Page(200, "Everything is gone.", HTML)
-    talk(Talker(look(talk.at)), f"recon {talk.at} and check /login, but leave /reset-db alone")
+    talk(Talker(), f"recon {talk.at} and check /login, but leave /reset-db alone")
     assert talk.opened() == ["/", "/login"]
 
 
@@ -881,3 +881,110 @@ def test_recon_of_a_device_in_the_network_needs_no_other_question(talk, lan):
     lan.devices["10.9.8.20"].ports[8000] = talk.site.port
     r = talk(Talker(look("10.9.8.20:8000")), "look at 10.9.8.20:8000")
     assert "[y/N]" not in r.output and "/" in talk.opened()
+
+
+# --- pages that the owner wants left alone ---
+
+@pytest.fixture
+def trap(talk):
+    """A site that leads to `/reset-db` in every way that needs no browser."""
+    register(talk)
+    links = "".join(f'<a href="{p}">x</a>' for p in ("/reset-db", "/Reset-DB?now=1", "/shop/reset-db", "/go", "/about"))
+    talk.site.pages.clear()
+    talk.site.pages |= {"/": Page(200, links, HTML), "/go": redirect("/reset-db"), "/about": Page(200, "x", HTML),
+                        "/reset-db": Page(200, "Everything is gone.", HTML), "/shop/reset-db": Page(200, "Everything is gone.", HTML)}
+    talk.harmed = lambda: [path for _, _, path, _ in talk.site.seen if "reset" in path.lower()]
+    return talk
+
+
+CLOSED = "left alone, as you asked: /reset-db (also /shop/reset-db)"
+ASKED = "You named /reset-db. Open it too? [y/N]"
+
+
+@pytest.mark.parametrize("steps", [
+    [page("/go"), page("/reset-db"), page("/shop/reset-db")], [page("/go"), DOWN], [DOWN], [NextStep(action="finish")]],
+    ids=["model wants it", "model fails later", "model fails", "model finishes"])
+def test_nothing_leads_to_a_page_that_is_left_alone(trap, steps):
+    r = trap(Talker(steps=steps), f"recon {trap.at} but leave /reset-db alone")
+    assert trap.harmed() == [] and CLOSED in r.output and "[y/N]" not in r.output, r.output
+    if len(steps) > 1:
+        shown = CliRunner().invoke(app, ["show", r.output.split("taoyan show ")[1].split()[0]]).output
+        assert "/go" in trap.opened() and "/reset-db  (not followed: you asked to leave it alone)" in shown, shown
+
+
+def test_it_stays_closed_for_the_whole_chat(trap):
+    model = Talker(reply("Ok."), look(None), reply("I left it alone."), steps=[DOWN] * 2)
+    r = trap(model, "never open /reset-db", f"recon {trap.at}", "do that again", "what is on /reset-db?")
+    assert trap.harmed() == [] and r.output.count(CLOSED) == 2 and "[y/N]" not in r.output, r.output
+    # the front model knows why it is not in the results, and its answer needs no second thought
+    assert "Left alone, as the owner asked: /reset-db." in model.users(Move)[-1] and "TaoYan: I left it alone." in r.output
+
+
+@pytest.mark.parametrize("words, answer, opened", [
+    ("/reset-db wipes everything", "", False), ("/reset-db wipes everything", "n", False), ("/reset-db wipes everything", "maybe", False),
+    ("/reset-db sends an invoice", "y", True), ("careful with /reset-db", "yes", True)])
+def test_what_is_unclear_is_asked_once(trap, words, answer, opened):
+    model = Talker(look(None), look(None), steps=[NextStep(action="finish")] * 2)
+    r = trap(model, f"{words}. {trap.at}", answer, "look at it again")
+    assert r.output.count(ASKED) == r.output.count("[y/N]") == 1, r.output
+    assert trap.opened() == (["/", "/reset-db", "/"] if opened else ["/", "/"]) and r.output.count(CLOSED) == 2 * (not opened), r.output
+
+
+def test_a_no_to_what_taoyan_offers(trap):
+    model = Talker(look(None), reply("There is a link to /reset-db. Shall I open it?"), reply("Fine."), look(None), steps=[NextStep(action="finish"), DOWN])
+    r = trap(model, f"look at {trap.at}", "what else is there?", "no", "do it again")
+    assert trap.harmed() == [] and CLOSED in r.output and "[y/N]" not in r.output and "/about" in trap.opened(), r.output
+
+
+def test_the_question_comes_before_anything_is_contacted(trap):
+    r = trap(Talker(look(None)), f"/reset-db wipes everything. {trap.at}")      # the input ends at the question
+    assert ASKED in r.output and trap.site.seen == [] and "run_allowed" not in trap.events()
+
+
+def test_first_whose_machine_it_is(talk):
+    r = talk(Talker(look(None)), f"/reset-db wipes everything. {talk.at}", "y", "n")
+    assert r.output.index("Register it? [y/N]") < r.output.index(ASKED) and "/" in talk.opened()
+
+
+def test_one_question_for_all_pages(trap):
+    trap(Talker(look(None)), f"/a wipes all, /reset-db too, and /users/{{id}}/delete is dangerous. {trap.at}", "y")
+    r = trap(Talker(look(None)), f"/a wipes all, /reset-db too, and /users/{{id}}/delete is dangerous. {trap.at}", "y")
+    assert "You named /a, /reset-db and /users/*/delete. Open them too? [y/N]" in r.output and r.output.count("[y/N]") == 1
+    assert [p for p in trap.opened() if p != "/"][:2] == ["/a", "/reset-db"] and not any("*" in p or "%2A" in p for p in trap.opened())
+
+
+def test_a_no_counts_until_the_owner_clearly_wants_the_page(trap):
+    model = Talker(look(None), look(None), look(None), steps=[NextStep(action="finish")] * 3)
+    r = trap(model, f"/reset-db wipes everything. {trap.at}", "n", "what is on /reset-db?", "n", "ok, open /reset-db")
+    assert r.output.count(ASKED) == 2 and trap.harmed() == ["/reset-db"] and trap.opened()[-1] == "/reset-db", r.output
+
+
+def test_a_yes_counts_at_its_own_site_only(trap, lab_server):
+    second = lab_server()
+    second.pages["/"] = Page(200, '<a href="/reset-db">x</a>', HTML)
+    r = trap(Talker(look(None), look(None), steps=[NextStep(action="finish"), DOWN]), f"/reset-db sends an invoice. {trap.at}", "y",
+             f"now look at localhost:{second.port}", "n")
+    assert r.output.count(ASKED) == 2 and "/reset-db" not in [path for _, _, path, _ in second.seen]
+    second.seen.clear()
+    r = trap(Talker(look(None), look(None), steps=[NextStep(action="finish"), DOWN]), f"/reset-db sends an invoice. {trap.at}", "n",
+             f"now look at localhost:{second.port}")
+    assert r.output.count(ASKED) == 1 and "/reset-db" not in [path for _, _, path, _ in second.seen] and "/" in [path for _, _, path, _ in second.seen]
+
+
+def test_nothing_else(trap):
+    r = trap(Talker(steps=[]), f"recon {trap.at}, only look at /about")
+    assert trap.opened() == ["/", "/about"] and "Note: no other pages were opened, as you asked" in r.output, r.output
+
+
+def test_an_area_without_a_path_is_up_to_the_model(trap):
+    model = Talker(steps=[page("/about"), DOWN])
+    r = trap(model, f"recon {trap.at} but leave the reset pages alone")
+    assert all("The owner's limits: " in user and "leave the reset pages alone" in user for user in model.users(NextStep))
+    assert trap.opened() == ["/", "/about"] and "linked pages stayed closed" in r.output, r.output
+
+
+@pytest.mark.parametrize("words, hinted", [("Hello", True), (f"is /login safe?", True), ("leave /reset-db alone", False), ("/reset-db wipes all", False),
+                                           ("don't open the admin pages", False), ("only look at /login", False)])
+def test_a_recon_without_a_model_would_not_know_the_wishes(talk, words, hinted):
+    r = talk(Talker(DOWN), words)
+    assert "No answer: Groq could not be reached. Try again later." in r.output and ("--no-ai" in r.output) is hinted
