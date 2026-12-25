@@ -11,6 +11,7 @@ from lan import Lan, Service
 from taoyan.agents.taoyan.front import Move
 from taoyan.agents.xun.state import NextStep
 from taoyan.cli import common, recon, target
+from taoyan.cli.look import Look
 from taoyan.cli.main import app
 from taoyan.cli.show import closed_notes
 from taoyan.llm.provider import InvalidAnswer, ModelUnavailable
@@ -116,6 +117,31 @@ def test_a_question_about_a_page_of_the_same_site(talk):
     r = talk(model, f"recon {talk.at}", "y", "visit /login and see if it is csrf protected")
     assert "did not get that" not in r.output and "/login: POST to /login: csrfmiddlewaretoken (hidden)" in r.output, r.output
     assert "csrf protected" in model.users(NextStep)[-1] and "- page /login" in model.users(NextStep)[-1]
+
+
+def test_a_model_that_leaves_out_a_new_target(talk, lab_server):
+    """Then it is the one that the owner typed last, and not the one of the last run."""
+    second = lab_server()
+    second.pages["/"] = Page(200, "<title>Second</title>", HTML)
+    register(talk)
+    r = talk(Talker(look(talk.at), look(None), steps=[NextStep(action="finish")] * 2), f"look at {talk.at}",
+             f"now do a recon of localhost:{second.port}")
+    assert r.exit_code == 0 and talk.opened().count("/") == 1 and "/" in [path for _, _, path, _ in second.seen]
+
+
+@pytest.mark.parametrize("message, said", [
+    ("and what about other.example.com?", "taoyan target add other.example.com"), ("now myvm.local:8000", "use its IP"),
+    ("compare localhost:1 and localhost:2", "Which one do you mean: localhost:1 or localhost:2?")])
+def test_a_new_target_that_cannot_be_used_is_not_replaced(talk, message, said):
+    register(talk)
+    r = talk(Talker(look(talk.at), look(None)), f"look at {talk.at}", message)
+    assert said in r.output and talk.opened().count("/") == 1 and talk.events().count("run_allowed") == 1
+
+
+def test_yes_to_a_recon_before_anything_ran(talk):
+    register(talk)
+    r = talk(Talker(reply("Shall I do a recon of it?"), look(None)), f"my app is at {talk.at}", "yes please")
+    assert "did not get that" not in r.output and talk.opened() == ["/"]
 
 
 def test_no_target_at_all(talk):
@@ -326,6 +352,21 @@ def test_run_saved_from_the_chat_is_complete(talk):
     assert "s3cret" not in json.dumps(data) and "look at" not in json.dumps(data)      # the conversation is not kept
 
 
+@pytest.mark.parametrize("option", [[], ["--json"]])
+def test_other_commands_work_while_a_run_is_shown(talk, option):
+    """Its reader can wait for long, such as `less`."""
+    register(talk)
+    talk(Talker(look(talk.at)), f"look at {talk.at}")
+    run = CliRunner().invoke(app, ["runs"]).output.split()[2]
+    shown = []
+
+    def echo(text="", **kw):
+        with common.open_core(talk.root):
+            shown.append(text)
+    talk.monkeypatch.setattr(typer, "echo", echo)
+    assert CliRunner().invoke(app, ["show", run, *option]).exit_code == 0 and "Shop" in "".join(shown)
+
+
 # --- scans ---
 
 @pytest.fixture
@@ -423,6 +464,14 @@ def test_scans_made_without_ai_stay_here(talk, lan):
     model = Talker(reply())
     talk(model, "what did the last scan find?")
     assert "Earlier runs: none" in model.users(Move)[0]
+
+
+def test_the_report_of_a_scan_counts_its_steps(talk, lan):
+    reports = []
+    talk.monkeypatch.setattr(Look, "report", lambda look, report, saved=None: reports.append(report))
+    talk(Talker(sweep(), reply()), "scan my network", "y")
+    saved = json.loads(CliRunner().invoke(app, ["show", reports[0].id, "--json"]).output)["results"]
+    assert [r.checks for r in reports] == [len(saved)] and len(saved) > 2
 
 
 def test_a_scan_from_the_chat_can_be_opened_later(talk, lan):

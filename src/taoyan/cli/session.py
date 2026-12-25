@@ -6,7 +6,7 @@ from urllib.parse import urlsplit
 import typer
 
 from taoyan.agents.taoyan.front import Chat, Move, decide
-from taoyan.agents.taoyan.targets import asks_for_scan, scan_target, typed_target, why_no_scan, why_not
+from taoyan.agents.taoyan.targets import asks_for_scan, named_last, scan_target, typed_target, why_no_scan, why_not
 from taoyan.cli.common import fail, opened, recent_runs, refusal
 from taoyan.cli.look import Look, Report
 from taoyan.cli.recon import PLANNER, Performed, perform
@@ -21,6 +21,7 @@ from taoyan.tools.results import UrlData, plain
 from taoyan.tools.run import Core
 
 _RUNS = 5
+_CHOICES = 4
 _GOAL, _GOAL_MESSAGES = 300, 3
 _MAX_LINES, _MAX_LINE = 60, 2000
 
@@ -60,9 +61,12 @@ class Session:
             move = self._decide(listed, only_reply=True)
             self._say(move.text if move else "That is what the scan found.")
         else:
-            wanted = move.target or self._chat.about        # a question about a page of the same site
+            # Without a target, the one that the owner named last is meant, never an older one in its place.
+            wanted, *others = [move.target] if move.target else named_last(self._chat.typed()) or [self._chat.about]
             site = typed_target(wanted, self._chat.typed())
-            if site is None and (reason := why_not(wanted, self._chat.typed())):
+            if others:
+                self._say(f"Which one do you mean: {' or '.join([wanted, *others][:_CHOICES])}?")
+            elif site is None and (reason := why_not(wanted, self._chat.typed())):
                 self._say(f"I cannot look at that target: {reason}.", sorry=True)
             elif site is None:
                 self._say("I only look at a target that you typed yourself, with its port. "
@@ -114,7 +118,7 @@ class Session:
             except Denied as e:
                 fail(refusal(e))
         self._look.report(Report(done.run.id, name, [], [r.data for r in done.run.results if r.data is not None],
-                                 [[f"Note: {done.note}"]] if done.note else []),
+                                 [[f"Note: {done.note}"]] if done.note else [], len(done.run.results)),
                           f"Saved. To see it again: taoyan show {done.run.id[:8]}")
         self._chat.about, self._chat.results = name, done.run.results
         if pressed:

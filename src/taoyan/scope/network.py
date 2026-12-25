@@ -18,7 +18,7 @@ NOT_HERE = "this computer is not connected to that network now"
 ALLOW_IT = ("allow it for Python and for the app that runs TaoYan in System Settings, Privacy & Security, Local "
             "Network")
 UNKNOWN_ROUTER = ("macOS hides the hardware address of the router now, so TaoYan cannot tell whether this is the network "
-                  "that was registered. Register it again to use it until tonight")
+                  "that was registered. Register it again to use it until tonight: taoyan target add ")
 UNSEEN = "unseen "
 OTHER_ROUTER = "this is another network with the same numbers: its router is not the one of the entry"
 
@@ -83,5 +83,5 @@ def links_of(entry: Target, links: Sequence[Link]) -> list[Link]:
     same = [x for x in there if entry.router in (x.mark, x.router and f"{UNSEEN}{x.router}")]
     if not same:
         unknown = any(x.router is not None and x.router_id is None for x in there)
-        raise Denied(Reason.wrong_network, UNKNOWN_ROUTER if unknown else OTHER_ROUTER, entry.hostname)
+        raise Denied(Reason.wrong_network, UNKNOWN_ROUTER + entry.hostname if unknown else OTHER_ROUTER, entry.hostname)
     return same

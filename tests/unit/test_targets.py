@@ -1,6 +1,6 @@
 import pytest
 
-from taoyan.agents.taoyan.targets import asks_for_scan, scan_target, typed_sites, typed_target, why_no_scan, why_not
+from taoyan.agents.taoyan.targets import asks_for_scan, named_last, scan_target, typed_sites, typed_target, why_no_scan, why_not
 
 
 @pytest.mark.parametrize("message, sites", [
@@ -91,3 +91,17 @@ def test_a_typed_target_that_cannot_be_scanned(proposed, message, why):
     ("myserver", "scan myserver"), ("10.9.8.20", "scan 10.9.8.20"), ("8.8.8.8", "scan my network"), ("Marks-MacBook.local", "scan the MacBook")])
 def test_targets_that_need_no_such_answer(proposed, message):
     assert why_no_scan(proposed, [message]) is None
+
+
+@pytest.mark.parametrize("messages, named", [
+    (["look at localhost:8000", "now recon localhost:9000"], ["localhost:9000"]),
+    (["look at localhost:8000", "and /login? It was 12:30, see port:x"], ["localhost:8000"]),
+    (["localhost:8000", "what about other.example.com?"], ["other.example.com"]),
+    (["localhost:8000", "and myvm.local:8000"], ["myvm.local:8000"]), (["localhost:8000", "try 0.0.0.0:9000"], ["0.0.0.0:9000"]),
+    (["localhost:8000", "try 8.8.8.8 or 192.168.8.0/24"], ["8.8.8.8", "192.168.8.0/24"]),
+    (["http://localhost:8000/login and localhost:8000/register"], ["http://localhost:8000/login"]),
+    (["localhost, I mean localhost:8000"], ["localhost:8000"]), (["on localhost port 8000"], ["localhost"]),
+    (["localhost:8000 or localhost:9000"], ["localhost:8000", "localhost:9000"]), (["Hello", "open index.php"], []), ([], []),
+])
+def test_what_the_owner_named_last(messages, named):
+    assert named_last(messages) == named

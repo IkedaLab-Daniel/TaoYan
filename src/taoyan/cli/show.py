@@ -60,10 +60,12 @@ def show(run_id: str = typer.Argument(help="The run's id, or the start of it."),
         matches = [r for r in core.store.runs() if run_id and r.id.startswith(run_id)]
         if len(matches) != 1:
             fail("more than one run starts with that id" if matches else "there is no such run")
-        if as_json:
-            typer.echo(_as_json(core, matches[0]))
-        else:
-            choose(plain).report(report_of(core, matches[0].id))
+        found = _as_json(core, matches[0]) if as_json else report_of(core, matches[0].id)
+    # Not before the data is free again: whoever reads this can wait for long, such as `less`.
+    if isinstance(found, str):
+        typer.echo(found)
+    else:
+        choose(plain).report(found)
 
 
 def _as_json(core: Core, run: RunRow) -> str:

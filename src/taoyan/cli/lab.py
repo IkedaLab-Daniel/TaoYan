@@ -2,14 +2,17 @@
 none out. All text goes through `Text`: what a site, a device or a model wrote is never read as markup."""
 from __future__ import annotations
 
+import os
 import re
+import signal
+import threading
 import time
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 
 from rich.box import ROUNDED
 from rich.cells import cell_len
-from rich.console import Console, ConsoleOptions, Group, RenderableType, RenderResult
+from rich.console import Console, ConsoleOptions, ConsoleRenderable, Group, RenderableType, RenderResult
 from rich.live import Live
 from rich.padding import Padding
 from rich.panel import Panel
@@ -18,20 +21,23 @@ from rich.text import Text
 
 from taoyan.cli.crew import ASLEEP, CE, CREW, TAOYAN, XUN, Member
 from taoyan.cli.devices import count, devices_of, missing, ports
-from taoyan.cli.keyboard import unseen
+from taoyan.cli.keyboard import in_front, unseen
 from taoyan.cli.look import Look, Report, checked, scanned, starting
 from taoyan.scope.models import Check
 from taoyan.tools.results import CheckResult, DeviceData, NetworkData, plain
 from taoyan.tools.run import Run, Watcher
 
 _PER_SECOND = 8             # how often moving lines are drawn
+_LOCKED = 0.5               # seconds at most that Ctrl-Z waits for a drawing to be complete
 _WAKES = 0.15               # seconds between two that wake up
 _SIDE = 2                   # cells left of everything
 _BESIDE = 22                # cells for a name and a face
+_NARROW = 20                # with fewer cells beside them, a text starts below them
 _THREE = 76                 # cells for three agents beside each other
 _LONGEST_BAR = 30
 _NARROWEST = 40             # cells inside a card
 _LISTED = 30                # so many open ports of a device in a network get a line each
+_LEAST = 2                  # cells of a line, so that every character fits
 _FURTHER = 4                # cells that a long fact goes on to the right of its beginning, where no other fact begins
 _MAX_PATH = 200
 _POINT = re.compile(r"(?:[-*•✓✗]|\d{1,2}[.)]) ")      # of a list
@@ -119,9 +125,9 @@ class Lab(Look):
     @contextmanager
     def _moving(self, draw: Callable[[], RenderableType], **kw: bool) -> Iterator[Live]:
         """Shows what `draw` gives, again and again. Nothing may be asked meanwhile."""
-        live = Live(get_renderable=lambda: Trimmed(draw()), console=self._console, refresh_per_second=_PER_SECOND, **kw)
+        live = Moving(get_renderable=lambda: Trimmed(draw()), console=self._console, refresh_per_second=_PER_SECOND, **kw)
         try:
-            with unseen(), live:
+            with unseen() as live.hide, live.stoppable(), live:
                 yield live
         finally:            # also if Ctrl-C came just while it began or ended
             live.stop()
@@ -156,13 +162,15 @@ class Lab(Look):
 
     def _line(self, who: Member, face: str, lines: Sequence[str], width: int) -> RenderableType:
         """Name, face and text. Further lines start below the text, so that they cannot look like someone else's."""
-        width = max(width - _BESIDE, 1)
+        sign = who.sign + " " * (4 - cell_len(who.sign))
+        name = Text.assemble(" " * _SIDE, (f"{sign} {who.name:<6} ", f"bold {who.color}"), (face, who.color))
+        if width < _BESIDE + _NARROW:
+            return Group(name, *(row for line in lines for row in rows(self._console, line, width)))
+        width -= _BESIDE
         grid = Table.grid()
         grid.add_column(width=_BESIDE, no_wrap=True)
         grid.add_column(width=width, overflow="fold")
-        sign = who.sign + " " * (4 - cell_len(who.sign))
-        grid.add_row(Text.assemble(" " * _SIDE, (f"{sign} {who.name:<6} ", f"bold {who.color}"), (face, who.color)),
-                     Group(*(row for line in lines for row in rows(self._console, line, width))))
+        grid.add_row(name, Group(*(row for line in lines for row in rows(self._console, line, width))))
         return grid
 
     def _boot(self, awake: Sequence[Member]) -> RenderableType:
@@ -177,6 +185,66 @@ class Lab(Look):
         for i in range(below):
             crew.add_row(*(_badge(who, who in awake) for who in CREW[i::below]))
         return Padding(Group(Text(), top, Text(), crew), (0, 0, 0, _SIDE + 1))
+
+
+class Moving(Live):
+    """Lines that move only while this program has the terminal. After Ctrl-Z, and in the background, the shell has it."""
+
+    def __init__(self, **kw: object) -> None:
+        super().__init__(**kw)
+        self.hide: Callable[[bool], None] = lambda hidden: None     # what is typed
+        self._away = False
+        try:
+            self._terminal = self.console.file.fileno()
+        except OSError:         # not a real one
+            self._terminal = None
+
+    def refresh(self) -> None:
+        with self._lock:
+            if self._terminal is None or in_front(self._terminal):
+                if self._away:
+                    self._away = False
+                    self.hide(True)
+                    self.console.show_cursor(False)
+                super().refresh()
+            else:
+                self._leave()
+
+    def process_renderables(self, renderables: list[ConsoleRenderable]) -> list[ConsoleRenderable]:
+        return renderables if self._away else super().process_renderables(renderables)
+
+    def _leave(self) -> None:
+        """Forget what was drawn: other lines are below it now."""
+        self._away, self._live_render._shape = True, None
+
+    @contextmanager
+    def stoppable(self) -> Iterator[None]:
+        """Ctrl-Z removes the moving lines before it stops the program."""
+        ours = threading.current_thread() is threading.main_thread() and signal.getsignal(signal.SIGTSTP) is signal.SIG_DFL
+        if not ours or self._terminal is None:
+            yield
+            return
+        signal.signal(signal.SIGTSTP, self._stop)
+        try:
+            yield
+        finally:
+            signal.signal(signal.SIGTSTP, signal.SIG_DFL)
+
+    def _stop(self, *_: object) -> None:
+        # The program was interrupted anywhere, maybe while it draws. So this does not wait without an end, and writes
+        # past everything that could be half done.
+        locked = self._lock.acquire(timeout=_LOCKED)
+        try:
+            if not self._away:
+                os.write(self._terminal, f"{self._live_render.position_cursor()}\x1b[?25h".encode())
+                self._leave()
+            self.hide(False)
+            signal.signal(signal.SIGTSTP, signal.SIG_DFL)
+            signal.raise_signal(signal.SIGTSTP)         # stops here, until the shell lets it go on
+            signal.signal(signal.SIGTSTP, self._stop)
+        finally:
+            if locked:
+                self._lock.release()
 
 
 class Experiment(Watcher):
@@ -202,9 +270,10 @@ class Experiment(Watcher):
         if isinstance(d, NetworkData):
             self._who, self._left = CE, [x.address for x in d.devices]
             self._total, self._what = len(d.devices), " device" if len(d.devices) == 1 else " devices"
-        elif isinstance(d, DeviceData) and self._left:
+        elif self._left:                    # also a device that could not be looked at
             self._left.pop(0)
-            self._done, self._open = self._done + 1, self._open + len(d.ports) + d.more
+            self._done += 1
+            self._open += len(d.ports) + d.more if isinstance(d, DeviceData) else 0
         if self._left:
             self._doing = f"Looking at {self._left[0]}"
 
@@ -353,9 +422,9 @@ def rows(console: Console, line: str, width: int, further: int = 0) -> list[Text
     parts = [Text(part) for part in (_COMMAND.split(text, 1) if left + cell_len(text) > width else [text])]
     if text[:1] in _MARKS and text[1:3] == " [":
         parts[0].stylize(_MARKS[text[0]], 0, 1)
-    first, *others = parts[0].wrap(console, width - left)
+    first, *others = parts[0].wrap(console, max(width - left, _LEAST))
     if others:                          # there is less room for them
         rest = parts[0][len(first):]
         parts[0] = rest[len(rest) - len(rest.plain.lstrip()):]
-    others = [line for part in parts[0 if others else 1:] for line in part.wrap(console, width - left - further)]
+    others = [line for part in parts[0 if others else 1:] for line in part.wrap(console, max(width - left - further, _LEAST))]
     return [Text(" " * left) + first, *(Text(" " * (left + further)) + other for other in others)]

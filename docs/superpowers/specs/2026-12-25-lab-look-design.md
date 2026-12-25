@@ -109,7 +109,8 @@ A result:
 - **Commands to copy**, such as `taoyan target add NAME`, are not broken in the middle when they fit on a line.
 - **While something moves** nothing is asked. The moving lines are gone before a question, an error or the prompt appears,
   and the cursor is back after Ctrl-C. What is typed meanwhile is not shown, but it is there at the next prompt, as
-  before.
+  before. Ctrl-Z removes them too, and in the background nothing moves until `fg`.
+- **A narrow window.** With less than 42 columns, what an agent says starts below its name.
 - **Faces** use characters that are one cell wide in every usual font, no emoji. Colors are only used for names, faces,
   frames and the flask, with a contrast of about 3 to 1 or more on black and on white. (Call)
 - The boot-up takes about half a second.
@@ -130,3 +131,9 @@ A result:
 - Text that contains markup, control characters, very long words, Chinese characters and imitations of the crew.
 - Ctrl-C, errors and questions while something moves. Narrow and small windows, `NO_COLOR`, files and pipes.
 - Real programs at a pseudo-terminal, and pictures of the real output, looked at.
+
+## Known gaps
+
+- Ctrl-C in the fraction of a millisecond in which moving lines begin or end can leave the terminal without a cursor.
+  `reset` in the shell helps.
+- An error while the lab draws would hide the report of a finished run. No such error is known. The run is saved.

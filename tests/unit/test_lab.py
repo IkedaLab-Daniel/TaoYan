@@ -239,6 +239,27 @@ def test_a_network(stage):
                            "  测   Cè     (;-_-)  ✗ [3]  STOP file"]
 
 
+def test_a_device_that_could_not_be_looked_at(stage):
+    """The next one is named, and it counts as done."""
+    there = [FoundFact(address=f"10.9.8.{i}", role=None) for i in (1, 4, 20)]
+    with stage.lab.scan() as watcher:
+        watcher.started("10.9.8.0/24")
+        watcher.found(step(1, NetworkData(network="10.9.8.0/24", tried=253, has_router=True, devices=there)))
+        watcher.found(step(2, None, "failed", "it stopped unexpectedly"))
+        stage.until("Looking at 10.9.8.4")
+        stage.until("1 / 3 devices   0 open")
+        watcher.found(step(3, device("10.9.8.4")))
+        stage.until("2 / 3 devices   2 open")
+
+
+@pytest.mark.parametrize("width", range(6, 60))
+def test_taoyan_can_be_read_in_a_window_that_was_made_narrow(width):
+    stage = Stage(width)
+    stage.lab.say(["- hello world, how are you", "", "✓ [1] one"])
+    assert bare("".join(stage.lines)).endswith("(^ω^)" + bare("- hello world, how are you ✓ [1] one"))
+    assert max(map(cell_len, stage.lines)) <= width or width < 22
+
+
 @pytest.mark.parametrize("devices", [0, 1, 256])
 @pytest.mark.parametrize("width, height", [(60, 24), (80, 8), (80, 3), (20, 5), (200, 60)])
 def test_no_window_is_too_small(width, height, devices):
@@ -536,6 +557,52 @@ def test_a_job_in_the_background_of_a_shell(tmp_path):
         shell.type("sleep 0.5; jobs; echo 'the' end\n")
         shell.until("the end\n")
         assert "topped" not in shell.shown
+    finally:
+        shell.close()
+
+
+def test_ctrl_z_and_the_background(tmp_path):
+    """While it is stopped or in the background, the terminal belongs to the shell."""
+    code = ("import pathlib, time; from taoyan.cli.look import choose\n"
+            "with choose(False).scan() as watcher:\n"
+            "    watcher.started('10.9.8.20')\n"
+            "    while not pathlib.Path('done').exists(): time.sleep(0.05); watcher.progress(1, 2, 0)\n"
+            "print('the', 'end')")
+    (tmp_path / "job.py").write_text(code)
+    shell = Terminal(f"import os, pty; os.chdir({str(tmp_path)!r}); pty.spawn(['/bin/sh', '-i'])", tmp_path,
+                     PYTHONPATH=os.pathsep.join(sys.path))
+
+    def cursor():
+        return shell.shown.rpartition("\x1b[?25")[2][0] == "h"
+
+    def works(word):
+        """What is typed can be seen, and nothing tears it apart."""
+        before = len(shell.shown)
+        shell.type(f"echo {word}'!'\n")
+        shell.until(f"{word}!\n")
+        shell.wait(0.5)
+        assert f"echo {word}'!'\n" in shell.shown[before:] and "\x1b[1A" not in shell.shown[before:] and cursor()
+    try:
+        shell.until("$ ")
+        shell.type(f"{sys.executable} job.py\n")
+        shell.until("Looking at every port", 2)
+        assert not cursor()
+        shell.type("\x1a")
+        shell.until("Stopped")
+        works("stopped")
+        shell.type("bg\n")
+        works("behind")
+        before = shell.shown.count("Looking at every port")
+        shell.type("fg\n")
+        shell.until("Looking at every port", before + 2)
+        assert not cursor()
+        shell.type("\x1a")                  # and once more
+        shell.until("Stopped", 2)
+        shell.type("bg\n")
+        works("again")
+        (tmp_path / "done").touch()         # it ends in the background
+        shell.until("the end\n")
+        works("over")
     finally:
         shell.close()
 

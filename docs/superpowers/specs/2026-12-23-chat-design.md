@@ -105,6 +105,9 @@ model made of it. (Call)
 
 The front model only proposes a target. The program then checks, in this order:
 
+0. If the model leaves out the target, it is the one in the owner's newest message that names any. If that message names
+   several, TaoYan asks which one. If it cannot be used, TaoYan says why, and never takes an older one in its place.
+   (Added on 2026-12-25)
 1. The target is a valid site, such as `localhost:8000`. A pasted URL is accepted, and its path is ignored.
 2. **The owner typed it in this chat.** The name must be in one of the owner's messages, and the port too if
    there is one, in the same message. This is what keeps a website or a mistaken model from choosing where

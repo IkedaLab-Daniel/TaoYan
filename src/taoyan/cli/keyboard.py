@@ -6,7 +6,7 @@ import select
 import sys
 import termios
 import tty
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 
 _QUIET = 0.3        # seconds without anything new that end a paste. A busy computer can pause for 0.1
@@ -32,19 +32,24 @@ def read_ahead() -> str:
 
 
 @contextmanager
-def unseen() -> Iterator[None]:
-    """What is typed meanwhile is not shown, because it would tear moving lines apart. The next prompt still gets it."""
+def unseen() -> Iterator[Callable[[bool], None]]:
+    """What is typed meanwhile is not shown, because it would tear moving lines apart. The next prompt still gets it.
+    Gives what shows it again for a while (False) and hides it once more (True)."""
     if not sys.stdin.isatty() or not in_front(sys.stdin.fileno()):
-        yield
+        yield lambda hidden: None
         return
     terminal = sys.stdin.fileno()
     normal = termios.tcgetattr(terminal)
-    try:
-        termios.tcsetattr(terminal, termios.TCSANOW, [*normal[:3], normal[3] & ~termios.ECHO, *normal[4:]])
-        yield
-    finally:
+
+    def hide(hidden: bool) -> None:
         if in_front(terminal):
-            termios.tcsetattr(terminal, termios.TCSANOW, normal)
+            modes = [*normal[:3], normal[3] & ~termios.ECHO, *normal[4:]] if hidden else normal
+            termios.tcsetattr(terminal, termios.TCSANOW, modes)
+    try:
+        hide(True)
+        yield hide
+    finally:
+        hide(False)
 
 
 def in_front(terminal: int) -> bool:

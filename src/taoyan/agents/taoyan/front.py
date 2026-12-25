@@ -9,6 +9,7 @@ from typing import Literal, Protocol
 from pydantic import BaseModel, Field
 
 from taoyan.agents.facts import DATA_RULE, cut, facts
+from taoyan.agents.taoyan.targets import named_last
 from taoyan.llm.provider import InvalidAnswer
 from taoyan.tools.results import CheckResult, plain
 
@@ -95,7 +96,7 @@ def decide(model: Model, chat: Chat, runs: Sequence[str], only_reply: bool = Fal
         elif only_reply:
             usable = False
         else:
-            usable = {"scan": True, "recon": bool(move.target or chat.about),
+            usable = {"scan": True, "recon": bool(move.target or chat.about or named_last(chat.typed())),
                       "open_run": move.run in range(1, len(runs) + 1)}[move.action]
         if usable:
             return move

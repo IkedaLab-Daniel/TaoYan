@@ -181,6 +181,8 @@ Found by the final review and not fixed:
 - If the computer changes its network while devices are looked for, addresses from the new place can be in the list. None of
   them is looked at.
 - `taoyan target remove 192.168.254.20` does not say that an entry for the whole network still allows that device.
+- If macOS hides the router's hardware address, and this computer is in two networks with the same numbers and the same
+  router address, one entry counts for both. The question before registering does not say so.
 
 Decided while fixing the review's findings:
 

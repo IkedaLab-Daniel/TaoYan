@@ -351,7 +351,7 @@ def test_a_device_in_a_registered_network(net):
 @pytest.mark.parametrize("links, why", [
     ([link(router_id=OTHER_ROUTER)], "another network with the same numbers"),
     ([link(router=None, router_id=None)], "another network with the same numbers"),
-    ([link(router_id=None)], "Register it again"), ([link("10.9.7.0/24", "10.9.7.4", "10.9.7.1")], "not connected"), ([], "not connected")])
+    ([link(router_id=None)], f"until tonight: taoyan target add {NET}"), ([link("10.9.7.0/24", "10.9.7.4", "10.9.7.1")], "not connected"), ([], "not connected")])
 def test_the_same_numbers_somewhere_else(net, links, why):
     net.network.here = links
     reason, detail = reasons(net)
