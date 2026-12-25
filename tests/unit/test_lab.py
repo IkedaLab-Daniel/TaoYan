@@ -11,6 +11,7 @@ import pytest
 from rich.cells import cell_len
 from rich.color import Color
 
+from taoyan.agents.taoyan.words import NAMES
 from taoyan.cli.crew import CHARACTER, CREW, DAISY, DANDELION, TAOYAN, Says
 from taoyan.cli.lab import Lab, flask
 from taoyan.cli.look import Look, Report
@@ -85,6 +86,10 @@ def test_everyone_who_is_awake_has_something_to_say():
     for says in (who_says for who in (TAOYAN, DANDELION, DAISY) for who_says in (who.begins, who.ends)):
         assert len(set(says.lines)) == len(says.lines) == 5
     assert len({line for _, _, line in FIXED}) == 30
+
+
+def test_who_is_awake_can_be_called_by_name():
+    assert {who.name.lower() for who in (TAOYAN, *CREW) if who.awake} == set(NAMES.split("|"))
 
 
 def test_nobody_says_the_same_twice_in_a_row():

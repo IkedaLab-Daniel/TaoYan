@@ -12,7 +12,7 @@ from taoyan.agents.taoyan.orders import order, orders_scan
 from taoyan.agents.taoyan.steps import Impossible, Step, step
 from taoyan.agents.taoyan.targets import asks_for_scan, named_last, typed_target
 from taoyan.agents.taoyan.wishes import Wishes, asked_pages, wishes
-from taoyan.agents.taoyan.words import wanted
+from taoyan.agents.taoyan.words import unaddressed, wanted
 from taoyan.cli.common import fail, listed, opened, recent_runs, refusal
 from taoyan.cli.look import Look, Report
 from taoyan.cli.recon import PLANNER, Performed, perform
@@ -46,7 +46,7 @@ class Session:
         """Do what one message asks for. Whatever goes wrong is said, and the chat can go on."""
         self._chat.messages.append(("owner", message))
         try:
-            self._act(message)
+            self._act(unaddressed(message))
         except ModelUnavailable as e:
             typer.echo(f"No answer: {e}. Try again later." + (
                 "" if self._is_limited() else " Without a model: taoyan recon NAME --no-ai"))
@@ -106,7 +106,7 @@ class Session:
             if now.action == "open_run":
                 self._open(now.name)
             elif now.action == "recon":
-                self._recon(now.site, message)
+                self._recon(now.site)
             else:
                 # What a site or a device said may have led the model here. Then a word such as `devices` is no order.
                 strict = later or bool(self._chat.results)
@@ -142,7 +142,7 @@ class Session:
         sites = [typed_target(word, [message]) for word in named_last([wanted(message)])]
         return any(site is not None and str(site) not in seen for site in sites)
 
-    def _recon(self, site: Site, message: str) -> None:
+    def _recon(self, site: Site) -> None:
         with opened(create=site.local) as core:
             if not core.registry.entries(site.name):    # with one that does not count here and now, the gate says why
                 if not site.local:
@@ -151,7 +151,7 @@ class Session:
                 register_local(core, site.name)
             found = self._decided(str(site))
             try:
-                done = perform(core, site.typed, self._model.fresh(), self._look, goal=self._goal(message), pages=found.asked,
+                done = perform(core, site.typed, self._model.fresh(), self._look, goal=self._goal(), pages=found.asked,
                                left_alone=found.left_alone, limits=found.limits, only=found.only)
             except Denied as e:
                 fail(refusal(e))
@@ -221,10 +221,10 @@ class Session:
             self._chat.about, self._chat.results = row.hostname, core.saved_results(run)
         typer.echo(f"  Opened the run of {row.hostname} from {row.started_at:%Y-%m-%d %H:%M}.")
 
-    def _goal(self, message: str) -> str:
-        """The owner's words: this message, and the ones before it as far as there is room."""
-        goal = message
-        for earlier in self._chat.typed()[-_GOAL_MESSAGES:-1][::-1]:
+    def _goal(self) -> str:
+        """The owner's own words: the last message, and the ones before it as far as there is room."""
+        *before, goal = [text for who, text in self._chat.messages if who == "owner"][-_GOAL_MESSAGES:]
+        for earlier in before[::-1]:
             if len(earlier) + len(goal) + 3 > _GOAL:
                 break
             goal = f"{earlier} / {goal}"

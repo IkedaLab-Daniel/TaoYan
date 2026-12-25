@@ -961,9 +961,10 @@ def test_what_is_unclear_is_asked_once(trap, words, answer, opened):
     assert trap.opened() == (["/", "/reset-db", "/"] if opened else ["/", "/"]) and r.output.count(CLOSED) == 2 * (not opened), r.output
 
 
-def test_a_no_to_what_taoyan_offers(trap):
+@pytest.mark.parametrize("no", ["no", "no, TaoYan!", "no taoyan", "TaoYan, no", "taoyan leave it alone"])
+def test_a_no_to_what_taoyan_offers(trap, no):
     model = Talker(look(None), reply("There is a link to /reset-db. Shall I open it?"), reply("Fine."), look(None), steps=[NextStep(action="finish"), DOWN])
-    r = trap(model, f"look at {trap.at}", "what else is there?", "no", "do it again")
+    r = trap(model, f"look at {trap.at}", "what else is there?", no, "do it again")
     assert trap.harmed() == [] and CLOSED in r.output and "[y/N]" not in r.output and "/about" in trap.opened(), r.output
 
 
@@ -1019,6 +1020,32 @@ def test_an_area_without_a_path_is_up_to_the_model(trap):
 def test_a_recon_without_a_model_would_not_know_the_wishes(talk, words, hinted):
     r = talk(Talker(DOWN), words)
     assert "No answer: Groq could not be reached. Try again later." in r.output and ("--no-ai" in r.output) is hinted
+
+
+# --- by name ---
+
+
+@pytest.mark.parametrize("message", ["Daisy, scan my network", "daisy scan my network", "Hey Dandelion! Recon our network please", "scan my network, Daisy"])
+def test_who_should_do_it_needs_no_thought(talk, lan, message):
+    """One question, whether the devices are the owner's. The model only says what was found."""
+    model = Talker(reply("Three devices."))
+    r = talk(model, message, "y")
+    assert r.output.count("[y/N]") == 1 and f"{NET}: 3 devices" in r.output and "come from a step" in model.users(Move)[0]
+
+
+@pytest.mark.parametrize("message", ["Dandelion, recon {} but leave /reset-db alone", "dandelion recon {} but never open /reset-db", "recon {}, but leave /reset-db alone, Dandelion"])
+def test_what_is_left_alone_by_name(trap, message):
+    model = Talker(steps=[page("/go"), page("/reset-db"), page("/shop/reset-db")])
+    r = trap(model, message.format(trap.at))
+    assert trap.harmed() == [] and CLOSED in r.output and "[y/N]" not in r.output, r.output
+    assert all(message.format(trap.at) in user for user in model.users(NextStep))       # the model sees what the owner wrote
+
+
+@pytest.mark.parametrize("who", ["you", "Dandelion", "taoyan"])
+def test_a_question_about_what_was_done_opens_nothing(trap, who):
+    model = Talker(look(None), reply("No."), look(None), steps=[NextStep(action="finish")] * 2)
+    r = trap(model, f"look at {trap.at}", f"did {who} open /reset-db?", "look at it again", "n")
+    assert trap.harmed() == [] and r.output.count(ASKED) == 1, r.output
 
 
 # --- with the crew ---

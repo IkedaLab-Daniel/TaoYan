@@ -10,6 +10,7 @@ from typing import Literal, Protocol
 from pydantic import BaseModel, ConfigDict, Field
 
 from taoyan.agents.facts import DATA_RULE, cut, facts
+from taoyan.agents.taoyan.words import unaddressed
 from taoyan.llm.provider import InvalidAnswer
 from taoyan.tools.results import CheckResult, plain
 
@@ -103,7 +104,8 @@ class Chat:
     remarks: dict[int, str] = field(default_factory=dict)           # by the place of the answer in `messages`
 
     def typed(self) -> list[str]:
-        return [text for who, text in self.messages if who == "owner"]
+        """The owner's messages, as the rules read them."""
+        return [unaddressed(text) for who, text in self.messages if who == "owner"]
 
     def replies(self) -> list[str]:
         """What TaoYan said right before each message of the owner, without the remarks."""

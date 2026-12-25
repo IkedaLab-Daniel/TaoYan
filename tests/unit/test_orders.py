@@ -48,6 +48,9 @@ AT = "localhost:8000"
     ("attack 192.168.254.0/24 and find my other MacBook", "scan", "192.168.254.0/24"),
     ("attack localhost:8000", "recon", AT), ("Attack the php site I built at localhost:8000 and tell me what you find", "recon", AT),
     ("attack localhost:8000/login", "recon", "localhost:8000/login"), ("i want you to attack localhost:8000, is /login safe?", "recon", AT),
+    # with the name of who should do it
+    ("Hello! Daisy, scan my network", "scan", None), ("please daisy scan 192.168.64.5", "scan", "192.168.64.5"),
+    ("TaoYan recon localhost:8000", "recon", AT), ("ok Dandelion, can you recon localhost:8000?", "recon", AT),
 ])
 def test_clear_orders(message, action, target):
     move = order(message)
@@ -252,8 +255,9 @@ def test_when_in_doubt_the_model_is_asked(message):
     ("scan my network and recon localhost:8000", False, True), ("recon localhost:8000 and then scan the wifi", False, True),
     ("look at localhost:8000 and then start a recon on our network", False, True),
     ("look at 192.168.64.5:8000 and scan 192.168.64.5", True, False), ("look at it, then scan the ports and services of 192.168.64.5", True, False), ("which ports of 192.168.64.5 are open?", True, False),
+    ("Dandelion, look at localhost:8000 and then daisy scan my network", False, True),
     # not these
-    ("just look at 192.168.64.5:8000, no scan please", False, False), ("recon 192.168.64.5:8000 but do not scan my network", False, False),
+    ("just look at 192.168.64.5:8000, no scan please", False, False), ("look at it, Daisy scans my network later", False, False), ("recon 192.168.64.5:8000 but do not scan my network", False, False),
     ("look at 192.168.64.5:8000, my shop for smart home devices", False, False), ("it lists the wifi routers that I sell", False, False),
     ("192.168.64.5:8000 shows which ports my app uses", False, False), ("what did the last scan of my network find?", False, False),
     ("look at the MacBook too", False, False), ("Hello", False, False), ("look at it. If it is up, scan my network", False, False),
